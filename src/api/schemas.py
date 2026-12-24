@@ -1,0 +1,52 @@
+"""Webhook boundary schemas (SPEC Section 4.1).
+
+Strict parsing at the HTTP boundary: extra fields are tolerated (never
+rejected for being present), every required field is typed, and the
+normalization happens in the supervisor pipeline, not in the schema.
+"""
+
+from pydantic import BaseModel, ConfigDict, Field
+
+MAX_EVENT_ID_CHARS: int = 64
+"""The event id length cap (SPEC Section 4.1)."""
+
+
+class WebhookEventIn(BaseModel):
+    """One inbound event object; extras ride along without breaking intake."""
+
+    model_config = ConfigDict(extra="allow")
+
+    event_id: str = Field(min_length=1, max_length=MAX_EVENT_ID_CHARS)
+    tenant: str = Field(min_length=1)
+    from_: str = Field(min_length=1, alias="from")
+    seq: int = Field(gt=0)
+    sent_at: str = Field(min_length=1)
+    text: str = Field(min_length=1)
+
+
+class WebhookReplyAction(BaseModel):
+    """One action entry in the webhook response (SPEC Section 4.1)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: str
+    action_id: str | None = None
+    order_id: str | None = None
+    amount_bdt: int | None = None
+    status: str | None = None
+    reason: str | None = None
+
+
+class WebhookResponse(BaseModel):
+    """The 200 response shape (SPEC Section 4.1)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    event_id: str
+    status: str
+    duplicate: bool
+    language: str
+    reply: str
+    actions: list[WebhookReplyAction] = []
+    policy_version: str | None = None
+    decision_id: str | None = None

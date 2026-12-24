@@ -1,0 +1,48 @@
+"""Confirmation gate primitives (ED-16, ED-26, SPEC Section 12.4).
+
+A quoted action is stored on the conversation row (single pending action,
+TTL) and executes only on the customer's deterministic affirmative. The
+match is exact token comparison, never an LLM judgment: a wrong intent costs
+at most one awkward turn, never a moved taka. Token comparison ignores case
+and surrounding whitespace so a capitalized reply still confirms, while
+anything else (yes please, yesss, ok) does not.
+"""
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from src.domain.language import Language
+from src.domain.templates import render_template
+
+CONFIRMATION_MATCH_TRIM: str = ""
+
+
+class PendingQuote(BaseModel):
+    """One quoted action awaiting the customer's deterministic affirmative."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    action_type: str = Field(min_length=1)
+    order_id: str = Field(min_length=1)
+    item: str
+    amount_bdt: int | None = Field(default=None, ge=0)
+    idempotency_key: str = Field(min_length=1)
+
+
+def build_confirmation_quote(quote: PendingQuote, language: Language) -> str:
+    """Render the confirmation quote text in the customer's language."""
+    summary = f"cancel order {quote.order_id} ({quote.item})"
+    if quote.amount_bdt is not None:
+        summary = (
+            f"refund {quote.amount_bdt} BDT for order {quote.order_id} ({quote.item})"
+        )
+    return render_template("confirmation-quote", language, action_summary=summary)
+
+
+def is_affirmative(text: str, affirmative_tokens: tuple[str, ...]) -> bool:
+    """Whether the message is exactly one configured affirmative token.
+
+    The match is deterministic: trim and case fold, then exact equality
+    against one token. Anything else declines (EC-M-20).
+    """
+    candidate = text.strip().casefold()
+    return any(candidate == token.casefold() for token in affirmative_tokens)

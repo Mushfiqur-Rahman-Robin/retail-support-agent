@@ -1,0 +1,1 @@
+To confirm: {action_summary}. Reply with yes to proceed or no to cancel.
