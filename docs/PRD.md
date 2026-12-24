@@ -155,7 +155,7 @@ Product owner engineering requirements (Section 7) and the documentation set (PR
 | Dashboard with cost, latency, failures, pending approvals per brand, with alerts | 2 | The analytics page covers most of this. Alerts are the incremental part |
 | Automated red team generator for injection and data leak attacks | 2 | Same gate |
 
-Bonus items never offset a safety failure. If time runs short, bonuses are dropped first, in this order: red team generator, voice, vision, alerts.
+The product owner plans all four. The attempt order, strictly behind a green core, is: alerts increment, vision, voice, red team generator. Bonus items never offset a safety failure. If the timebox threatens the core, bonuses drop in the reverse order.
 
 ## 6. Functional requirements
 
@@ -386,7 +386,7 @@ These are the product owner's standing requirements for this repository, recorde
 | U-04 | Use provider prompt or prefix caching where supported (Gemini implicit and explicit context caching, OpenRouter pass through with sticky routing and `cached_tokens` accounting) so repeated system prompt and policy tokens cost a fraction. Cached token counts are recorded per call |
 | U-05 | Retries with backoff, maximum two retries, fail closed afterwards. No infinite retry loops anywhere |
 | U-06 | Prompt versioning. Every prompt is a versioned artifact with an id and version recorded on each decision, so any past reply can be reproduced and audited |
-| U-07 | Structured logging plus OpenTelemetry traces and spans (FR-23). Pydantic Logfire is an acceptable viewer through configuration, not a hard dependency |
+| U-07 | Structured logging plus OpenTelemetry traces and spans (FR-23). Stack resolved on 2026-12-24: structlog JSON logs and OTLP spans are the portable core, and Pydantic Logfire attaches through configuration (structlog processor plus OTLP endpoint, free tier 10M records monthly). SDK imports stay isolated in the observability module so any OTLP backend is a config swap. Personal data is masked by default in exported logs and spans: phones masked, message text omitted or truncated, full fidelity stays in the local database for audit (FR-19) |
 | U-08 | Idempotency everywhere: events, actions, refunds, approvals, deployments |
 | U-09 | Lean codebase. Only required dependencies. Ruff for lint and format, vulture for dead code, mypy and pyright strict, bandit and pip-audit for security, pre-commit hooks, commitizen conventional commits |
 | U-10 | pytest for tests: unit, integration and end to end, plus a small smoke module. Coverage gate at least 80 percent overall and at least 85 percent for the money and identity critical core (refunds, approvals, isolation, dedup, ordering) |
@@ -915,19 +915,18 @@ Each item lists the options and a recommendation. The product owner signs off ea
 | OQ-5 | Deployment target | Own VPS subdomain for the live URL now, Vercel stays possible later. The payment provider mock and the Postgres backed queue run best on the VPS, deploy scripts and rollback are the house pattern, and the adapter boundaries keep a Vercel move possible with the background workers re-hosted |
 | OQ-6 | Seed data in the repository | Commit a byte identical copy of the invented sample data under `data/seed/` with provenance stated in the documentation. The README must run the stack in under 10 minutes and the provider mock is required for refunds. The original brief stays in the private, gitignored provenance folder (U-19) |
 | OQ-7 | Default model provider | OpenRouter as the default adapter with a flash-lite class model, Gemini direct as the fallback provider (key already provisioned). The exact model id is pinned in configuration at implementation time with a price verification date recorded, never hardcoded. Provider prompt caching (`cached_tokens` accounting) serves U-01, U-04 and FR-25 |
+| OQ-8 | Ambiguous language fallback | Conversation fallback: mirror the message when detection is confident, else reuse the customer's last confident language in the conversation, else English. No extra round trip for a low value clarification |
+| OQ-9 | Policy silent actions | Route to handover, never invent. A generic retail default would be an invented policy, against the grounding bar |
+| OQ-10 | Return window anchor | Anchor on the order date, the closest available fact, and state the limitation in the reply where it changes the answer |
+| OQ-11 | Threshold semantics | Strict: refunds above BDT 2,000 need a human, BDT 2,000 itself auto approves. Prevents an off by one in code and tests |
+| OQ-12 | Grafana | Deferred. Logfire dashboards run over the same OTLP traces and the in app analytics page covers per brand KPIs. Grafana would add a service to run for little gain in the window |
+| OQ-13 | Lighthouse gate | Skipped for the lean server rendered UI. Revisit if the owner asks for it |
+| OQ-14 | Bonus timing | All four bonuses are planned and specified, attempted in this order strictly behind a green core: alerts increment, vision, voice, red team generator. The core outranks everything, and if the timebox threatens it, bonuses drop in the reverse order |
+| OQ-15 | Provenance folder visibility | Resolved by OQ-6 and U-19: `project_docs/` stays gitignored, the byte identical working copy lives under `data/seed/` |
 
-### 19.2 Pending (decide before the SPEC is written)
+### 19.2 Pending
 
-| Id | Decision | Options | Recommendation and why |
-|---|---|---|---|
-| OQ-8 | Ambiguous language fallback | (a) Last confident language in the conversation, then English (b) Always ask the customer | (a). Asking adds a round trip for a low value clarification and the conversation fallback is what a human agent does |
-| OQ-9 | Policy silent actions | (a) Route to handover, never invent (b) Apply a generic retail default | (a). The product bar is "using only that brand's policy". A default is an invented policy |
-| OQ-10 | Return window anchor | (a) Anchor on the order date, record the limitation (b) Refuse window answers when no delivery date exists | (a). The export has no delivery date, and the honest limitation stated in the reply matches the requirement to report what could not be decided |
-| OQ-11 | Threshold semantics | (a) "Above 2,000" is strict, 2,000 auto approves | (a). The requirement says "above BDT 2,000 need a human". Recorded to prevent an off by one in code and tests |
-| OQ-12 | Grafana | (a) Defer, in app analytics page covers it (b) Add Grafana now | (a). The analytics page delivers the visible requirement inside the 3 day window. Grafana is a config level addition later because traces are OpenTelemetry already |
-| OQ-13 | Lighthouse gate | (a) Skip for the lean server rendered UI (b) Add a Lighthouse CI job | (a). Three small pages with no build chain have little to optimize and the gate would add CI time. Revisit if the owner wants it |
-| OQ-14 | Bonus items | (a) Defer all four, attempt in listed priority order only if the core lands early (b) Commit to one bonus now | (a). Bonus items are gated behind a fully working core and never offset a safety failure |
-| OQ-15 | Provenance folder visibility | (a) Keep `project_docs/` gitignored as set, commit the working copy under `data/seed/` (see OQ-6) (b) Commit `project_docs/` as is | (a). Separates provenance material from the reproducible runtime data, and keeps the repository publishable (U-19) |
+None. Every decision is resolved as of 2026-12-24. New decisions during the build are recorded as engineering decisions (ED-xx) in docs/ENGINEERING_DECISIONS.md with the product owner's sign off.
 
 ## 20. Delivery checklist
 
