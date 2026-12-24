@@ -28,7 +28,7 @@ Self-maintaining session checklist. When the product owner corrects behavior or 
 | Dead code | vulture src (min confidence 80) |
 | Tests and coverage | pytest (gates: >= 80 overall, >= 85 money and identity core) |
 | Docs build | mkdocs build --strict |
-| Secrets scan | detect-secrets scan --baseline .secrets.baseline (zero new) |
+| Secrets scan | detect-secrets-hook --baseline .secrets.baseline $(git ls-files) (zero new, non-mutating) |
 | Integration stack | docker compose -f docker-compose.dev.yml up -d, then alembic upgrade head |
 
 A red gate is reported honestly. No suppression, no weakened thresholds, no skipped tests claimed as run.

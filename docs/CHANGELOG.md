@@ -12,6 +12,7 @@ All notable changes to this project are documented here. The format follows Keep
 
 ### Changed
 
+- Day 1 audit fixes (0 blockers, 2 majors, 9 minors, all applied): the approvals table gains the SPEC Section 6 optimistic concurrency guard as a database level UNIQUE constraint, the verification script's prose semicolon check is repaired (its exit signal was discarded by a pipe, so it could never fail), the secrets baseline check becomes non-mutating through the hook form, three nullable columns are tightened per the SPEC convention, the REDIS_URL dev empty mode and the nullability resolutions are recorded in ED-39, and the marker scan ignores the mktemp placeholder syntax.
 - Dev stack host ports remapped to Postgres 5434 and Redis 6381 (ED-37, owner decision): the original 5433 and 6380 belong to another project's running stack on this machine. MUST_DO_CHECKS Section 4 and the README quickstart carry the new values.
 - Quickstart runs the stack through the compose app service (migrations, ingestion and server in one step), with host-side alternatives documented for the remapped ports.
 

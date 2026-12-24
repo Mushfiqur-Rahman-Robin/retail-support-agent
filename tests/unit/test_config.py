@@ -394,6 +394,38 @@ class TestPricing:
 
 
 # ---------------------------------------------------------------------------
+# Resolved values: override or documented default
+# ---------------------------------------------------------------------------
+
+
+class TestResolvedProperties:
+    def test_openrouter_base_url_override_is_respected(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("OPENROUTER_BASE_URL", "https://openrouter.example/api/v1")
+        settings = Settings(_env_file=None)
+        assert (
+            settings.resolved_openrouter_base_url == "https://openrouter.example/api/v1"
+        )
+
+    def test_openrouter_base_url_default_applies_when_unset(self) -> None:
+        settings = Settings(_env_file=None)
+        assert settings.resolved_openrouter_base_url == "https://openrouter.ai/api/v1"
+
+    def test_banglish_lexicon_override_is_respected(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("BANGLISH_LEXICON", '["kotha", "lagche"]')
+        settings = Settings(_env_file=None)
+        assert settings.effective_banglish_lexicon == ("kotha", "lagche")
+
+    def test_banglish_lexicon_builtin_applies_when_unset(self) -> None:
+        settings = Settings(_env_file=None)
+        assert "kothay" in settings.effective_banglish_lexicon
+        assert len(settings.effective_banglish_lexicon) > 10
+
+
+# ---------------------------------------------------------------------------
 # Cached settings access (t-v1-config verification item)
 # ---------------------------------------------------------------------------
 

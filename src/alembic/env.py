@@ -22,18 +22,6 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 
-def include_object(
-    obj: object,
-    name: str | None,
-    type_: str,
-    reflected: bool,
-    compare_to: object,
-) -> bool:
-    """Keep autogenerate scope to our schema (nothing external is reflected)."""
-    _ = obj, name, type_, reflected, compare_to
-    return True
-
-
 def run_migrations_offline() -> None:
     """Emit SQL to stdout without a database connection.
 
@@ -44,7 +32,6 @@ def run_migrations_offline() -> None:
         url=render_database_url(build_database_url(get_settings())),
         target_metadata=None,
         literal_binds=True,
-        include_object=include_object,
         dialect_opts={"paramstyle": "named"},
     )
     with context.begin_transaction():
@@ -53,9 +40,7 @@ def run_migrations_offline() -> None:
 
 def do_run_migrations(connection: Connection) -> None:
     """Run migrations on one live connection."""
-    context.configure(
-        connection=connection, target_metadata=None, include_object=include_object
-    )
+    context.configure(connection=connection, target_metadata=None)
     with context.begin_transaction():
         context.run_migrations()
 

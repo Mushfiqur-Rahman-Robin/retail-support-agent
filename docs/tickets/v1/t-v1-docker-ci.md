@@ -15,7 +15,7 @@ Infrastructure as code: a pinned multi stage Dockerfile, dev and prod compose st
 - [x] Multi stage Dockerfile: uv install stage, slim runtime stage, non-root user, no build tools in the final image.
 - [x] docker-compose.dev.yml: postgres 16 pinned, redis pinned, mock-payments service running data/seed/mock_payments.py, app service with migrations then uvicorn.
 - [x] docker-compose.prod.yml: named project, internal network, 127.0.0.1 app port only, no published database or redis ports, log rotation, memory limits, IMAGE_TAG required with :? guards, healthchecks.
-- [x] .dockerignore keeps the image lean (tests, docs, caches, .agents, .secrets.baseline excluded; src, frontend, data/seed, pyproject included).
+- [x] .dockerignore keeps the image lean (tests, docs, caches, .agents, .secrets.baseline excluded, with src, frontend, data/seed, pyproject included).
 - [x] The empty root docker-compose.yml removed in favor of the two required files (U-11).
 Evidence: Dockerfile, both compose files, .dockerignore.
 
@@ -47,4 +47,4 @@ Evidence: .github/workflows/cicd.yml.
 ## Definition of Done
 - [x] All subticket checkboxes checked with evidence
 - [x] The two required compose files exist and parse
-- [x] No secrets in any IaC file (detect-secrets green; CI placeholders carry allowlist pragmas)
+- [x] No secrets in any IaC file (detect-secrets green, CI placeholders carry allowlist pragmas)

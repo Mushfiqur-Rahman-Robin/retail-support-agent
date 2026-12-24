@@ -173,7 +173,9 @@ if [[ -z "$TRACKED" ]]; then
 else
   # The gate script is excluded: its own check labels contain the marker words.
   marker_targets=$(printf '%s\n' $TRACKED | grep -v 'e2e_implementation_verification' || true)
-  markers=$(grep -nE '(TODO|FIXME|XXX|HACK)\b' $marker_targets 2>/dev/null || true)
+  # The marker scan excludes X run continuations so the standard mktemp
+  # placeholder syntax (XXX inside a longer X run) never reads as a marker.
+  markers=$(grep -nP '(?<![X])(TODO|FIXME|XXX|HACK)(?![X])' $marker_targets 2>/dev/null || true)
   if [[ -n "$markers" ]]; then
     report WARN "[dead-code-removal] TODO/FIXME/XXX/HACK markers present" "($(echo "$markers" | wc -l | tr -d ' ') occurrence(s); track or remove)"
   else
@@ -287,6 +289,19 @@ if [[ "$IN_GIT" -eq 1 ]]; then
   fi
 fi
 
+# Secrets baseline check (security-auditer / config-management). The hook form
+# is non-mutating: `detect-secrets scan --baseline` rewrites the baseline file
+# on every run (timestamp churn), so the gate never uses it.
+if command -v detect-secrets-hook >/dev/null 2>&1; then
+  if git ls-files >/dev/null 2>&1 && detect-secrets-hook --baseline .secrets.baseline $(git ls-files) >/dev/null 2>&1; then
+    report PASS "[security-auditer] detect-secrets baseline: zero new findings"
+  else
+    report FAIL "[security-auditer] detect-secrets baseline has new findings" "(run: detect-secrets-hook --baseline .secrets.baseline \$(git ls-files))"
+  fi
+else
+  report SKIP "[security-auditer] detect-secrets-hook not installed"
+fi
+
 # Style gates on the documentation (standing instruction).
 if [[ -n "$DOCS_MD" ]]; then
   bad_chars=$(grep -lP '[\x{2013}\x{2014}]' $DOCS_MD 2>/dev/null || true)
@@ -298,8 +313,9 @@ if [[ -n "$DOCS_MD" ]]; then
   semi_files=""
   for md in $DOCS_MD; do
     # Strip fenced code blocks first: code syntax (SQL, Python) legitimately
-    # uses semicolons. The style rule covers prose only.
-    if python3 - "$md" <<'PYEOF' 2>/dev/null | grep -q ';'
+    # uses semicolons. The style rule covers prose only. The Python program
+    # signals via exit status: 0 means a semicolon was found in prose.
+    if python3 - "$md" <<'PYEOF' 2>/dev/null
 import re, sys
 text = open(sys.argv[1], encoding="utf-8").read()
 text = re.sub(r"```.*?```", "", text, flags=re.S)
