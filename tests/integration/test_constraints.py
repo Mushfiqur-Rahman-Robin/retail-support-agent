@@ -66,19 +66,18 @@ class TestPrimaryKeyAndUniqueness:
     async def test_duplicate_order_across_tenants_is_allowed(
         self, database_connection: AsyncConnection
     ) -> None:
-        tenant = await _tenant_code(database_connection)
-        await _insert_order(database_connection, tenant)
+        await _insert_order(database_connection, "aurora", "ORD-TEST-COPY")
         rows = await database_connection.execute(
             text(
                 "INSERT INTO orders (tenant_code, order_id, phone_e164, item, "
                 "qty, total_bdt, order_date, status, payment_method) "
                 "SELECT 'greenleaf', order_id, phone_e164, item, qty, "
                 "total_bdt, order_date, status, payment_method FROM orders "
-                "WHERE tenant_code = :tenant LIMIT 1 RETURNING order_id"
+                "WHERE tenant_code = 'aurora' AND order_id = 'ORD-TEST-COPY' "
+                "RETURNING order_id"
             ),
-            {"tenant": tenant},
         )
-        assert rows.scalar_one() == "ORD-9000"
+        assert rows.scalar_one() == "ORD-TEST-COPY"
 
     async def test_duplicate_order_in_one_tenant_raises(
         self, database_connection: AsyncConnection

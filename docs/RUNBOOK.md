@@ -107,3 +107,7 @@ Set LOGFIRE_TOKEN and OTEL_EXPORTER_OTLP_ENDPOINT to the Logfire region endpoint
 ## 10. Backups
 
 Postgres volume: nightly pg_dump to the host, restorable test monthly. Never commit dumps. Seed data is versioned in the repository.
+
+## 11. Seed data provenance (ED-06)
+
+The files under `data/seed/` are the fixed sample dataset this service ships with: orders.csv, events.jsonl, the three brand policies, mock_payments.py, the payments refund reference, and the incident log. They are treated as frozen inputs: never edited, never regenerated in place, and byte identical to the source material they were copied from (verified by a byte comparison at copy time, recorded in the t-v1-seed-ingestion ticket). The seed is loaded by `python -m src.cli.ingest` (and at startup when SEED_INGEST_ON_START is true), and re-loading it changes nothing: the ingestion upsert never overwrites system mutations such as a customer address change (ED-40). The cleaning report at docs/reports/data-cleaning-report.md is regenerated identically by every run over the same file.
