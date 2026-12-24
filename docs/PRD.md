@@ -137,7 +137,6 @@ Product owner engineering requirements (Section 7) and the documentation set (PR
 |---|---|
 | Real WhatsApp, Messenger or Instagram connector | The webhook contract is the integration surface. Real channels are a connector adapter later |
 | End customer accounts or logins | Customers are identified by phone within a brand through the webhook envelope, exactly as the product requirements define |
-| Voice messages and photo damage checks | Bonus backlog, attempted only after the core passes everything |
 | Grafana or external dashboards | The in app analytics page covers the need. Grafana is deferred by product owner decision |
 | A real MCP server | An internal typed tool registry covers the need. An MCP wrapper is a later addition over the same tools |
 | Terraform and Kubernetes | Single host IaC is compose, nginx config and deploy scripts. Terraform returns when there is more than one host |
@@ -146,7 +145,9 @@ Product owner engineering requirements (Section 7) and the documentation set (PR
 | Push notifications to customers | The webhook is request and response only. The reply states the outcome, status questions re check live state |
 | Multi region deployment and active active setups | Covered as a scale out design in the scaling deliverable, not built |
 
-### 5.3 Bonus backlog (gated)
+### 5.3 Bonus backlog (in scope, gated)
+
+Owner instruction 2026-12-24: the four bonus items are in scope for this delivery. They are attempted strictly behind a green core, in the recorded order: alerts increment, vision, voice, red team generator. If the timebox threatens the core, they drop in the reverse order.
 
 | Bonus | Value | Gate |
 |---|---|---|
