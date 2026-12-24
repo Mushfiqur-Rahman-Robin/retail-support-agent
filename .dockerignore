@@ -20,6 +20,9 @@ docs
 tests
 load
 project_docs
+.agents
+.secrets.baseline
+load
 *.md
 !README.md
 docker-compose*.yml

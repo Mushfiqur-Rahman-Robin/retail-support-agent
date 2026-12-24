@@ -11,13 +11,13 @@ A byte identical copy of the invented sample data under data/seed/ with provenan
 
 ## Subtickets
 
-- [ ] data/seed/ populated byte identical from the provided pack (orders.csv, policies, events.jsonl, mock_payments.py, pr/refund.py, incident), README provenance note in docs.
+- [ ] data/seed/ populated byte identical from the source pack (orders.csv, policies, events.jsonl, mock_payments.py, pr/refund.py, incident), provenance note in the docs.
 - [ ] Ingestion CLI (python -m src.cli.ingest) and startup task behind SEED_INGEST_ON_START.
 - [ ] Cleaning rules per SPEC 4.5: phone normalization, date parsing (day first for slashes), rejects (negative total, impossible date, bad qty), quarantine (missing status, unknown values, non integral implied price), dedupe of exact rows.
 - [ ] Ingestion run recorded (counts, sha256 of the file), report generated at docs/reports/data-cleaning-report.md by one command.
 - [ ] Policy seeding into policy_versions preserving internal effective dates (aurora base 2026-03-01, notice 2026-11-15, bytekart 2026-10-10, greenleaf 2026-09-01).
 - [ ] Re-ingest idempotency: second run changes nothing and regenerates the same report.
-- [ ] Unit tests for every cleaning rule including the exact seed anomalies; integration test runs the pipeline against the database and asserts the report counts.
+- [ ] Unit tests for every cleaning rule including the exact seed anomalies, integration test runs the pipeline against the database and asserts the report counts.
 
 ## Out of scope
 - mock_payments runtime (compose service, t-v1-docker-ci).

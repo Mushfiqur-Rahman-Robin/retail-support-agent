@@ -1,0 +1,16 @@
+sequenceDiagram
+    participant CH as Channel
+    participant W as POST /webhook
+    participant DB as PostgreSQL
+    participant S as Supervisor
+    CH->>W: e01 (first delivery)
+    W->>DB: insert event, process fully, store outcome
+    CH->>W: e05 (seq 2, arrives before e04)
+    W->>DB: insert event
+    S->>DB: conversation last_seq 0, gap detected (e05 is seq 2)
+    S->>S: hold in reorder window (30s)
+    CH->>W: e04 (seq 1)
+    S->>S: window satisfied, process e04 then e05 in order
+    CH->>W: e01 again (redelivery)
+    W->>DB: unique conflict, load stored outcome
+    W-->>CH: same reply, duplicate true, zero effects

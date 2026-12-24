@@ -3,7 +3,7 @@
 Phase: Day 2 (pending)
 
 ## Source
-- PRD: FR-18, FR-22, FR-23, R5
+- PRD: FR-19, FR-23, FR-24, R5
 - SPEC: Sections 4.18, 15, 7
 
 ## Goal

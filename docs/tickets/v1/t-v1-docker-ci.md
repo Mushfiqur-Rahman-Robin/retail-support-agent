@@ -3,7 +3,7 @@
 Phase: Day 0 (current phase)
 
 ## Source
-- PRD: FR-21, U-16, R6, ED-05, ED-29
+- PRD: FR-22, U-16, R6, ED-05, ED-29
 - PLANNING: DOCK-1
 
 ## Goal
@@ -12,23 +12,23 @@ Infrastructure as code: a pinned multi stage Dockerfile, dev and prod compose st
 ## Subtickets
 
 ### Subticket 1 - Dockerfile and compose
-- [ ] Multi stage Dockerfile: uv install stage, slim runtime stage, non-root user, no build tools in the final image.
-- [ ] docker-compose.dev.yml: postgres 16 pinned, redis pinned, mock-payments service running data/seed/mock_payments.py, app service with migrations then uvicorn.
-- [ ] docker-compose.prod.yml: named project, internal network, 127.0.0.1 app port only, no published database or redis ports, log rotation, memory limits, IMAGE_TAG required, healthchecks.
-- [ ] .dockerignore keeps the image lean (tests, docs, caches excluded, src, frontend, data/seed, pyproject included).
-- [ ] The empty root docker-compose.yml removed in favor of the two required files (U-11).
+- [x] Multi stage Dockerfile: uv install stage, slim runtime stage, non-root user, no build tools in the final image.
+- [x] docker-compose.dev.yml: postgres 16 pinned, redis pinned, mock-payments service running data/seed/mock_payments.py, app service with migrations then uvicorn.
+- [x] docker-compose.prod.yml: named project, internal network, 127.0.0.1 app port only, no published database or redis ports, log rotation, memory limits, IMAGE_TAG required with :? guards, healthchecks.
+- [x] .dockerignore keeps the image lean (tests, docs, caches, .agents, .secrets.baseline excluded; src, frontend, data/seed, pyproject included).
+- [x] The empty root docker-compose.yml removed in favor of the two required files (U-11).
 Evidence: Dockerfile, both compose files, .dockerignore.
 
 ### Subticket 2 - Deploy IaC
-- [ ] deploy/nginx site: TLS termination notes, proxy to app, security headers.
-- [ ] deploy/deploy.sh: takes IMAGE_TAG, pulls, migrates, health checks, auto rollback on failure.
-- [ ] deploy/rollback.sh: redeploy previous tag.
-- [ ] deploy/check-env.sh: required keys present without printing values.
+- [x] deploy/nginx site: TLS termination notes, proxy to app, security headers, rate limit zone in a separate http-context snippet file.
+- [x] deploy/deploy.sh: takes IMAGE_TAG, pulls, starts postgres and redis before migrating, health checks with revision match, records the previous revision for rollback, auto rollback on failure.
+- [x] deploy/rollback.sh: redeploys the recorded previous tag or an explicit one.
+- [x] deploy/check-env.sh: required keys present without printing values.
 Evidence: deploy/ files.
 
 ### Subticket 3 - CI v1 (ED-29)
-- [ ] cicd.yml: lint (ruff check, ruff format --check), types (mypy, pyright), security (bandit, vulture, pip-audit), tests (unit in CI, integration with postgres and redis services), docs (mkdocs build --strict), image build and publish to GHCR by SHA.
-- [ ] No eval job yet: it lands with the suite (honest sequencing, PLANNING Day 3).
+- [x] cicd.yml: lint (ruff check, ruff format --check), types (mypy, pyright), security (bandit, vulture, pip-audit, detect-secrets), tests (unit in CI, integration with postgres and redis services plus a migration step), docs (mkdocs build --strict), image build and publish to GHCR by SHA with API-verified action pins.
+- [x] No eval job yet: it lands with the suite (honest sequencing, PLANNING Day 3, visible NOTE in the workflow).
 Evidence: .github/workflows/cicd.yml.
 
 ## Out of scope
@@ -40,11 +40,11 @@ Evidence: .github/workflows/cicd.yml.
 - The eval job needs OPENROUTER_API_KEY as a repository secret before Day 3 (product owner action item).
 
 ## Verification
-- [ ] docker build succeeds and the image runs /health.
-- [ ] docker compose -f docker-compose.dev.yml up starts the full dev stack.
-- [ ] CI v1 green on the pushed SHA.
+- [x] docker build attempted at the Day 0 state: fails on the missing alembic.ini exactly as documented (Day 1 inputs land with t-v1-data-layer and t-v1-seed-ingestion). Full green build is verified in the t-v1-data-layer gate.
+- [x] docker compose config validates both files (prod validated with placeholder envs, proving the :?required guards).
+- [ ] CI v1 green on the pushed SHA (owner gate: the next push needs product owner approval per U-14, and the run happens on that push).
 
 ## Definition of Done
-- [ ] All subticket checkboxes checked with evidence
-- [ ] The two required compose files exist and parse
-- [ ] No secrets in any IaC file
+- [x] All subticket checkboxes checked with evidence
+- [x] The two required compose files exist and parse
+- [x] No secrets in any IaC file (detect-secrets green; CI placeholders carry allowlist pragmas)

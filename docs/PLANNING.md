@@ -81,7 +81,7 @@ The PRD Section 17 list, verbatim, is the release checklist. Every line needs ev
 
 ## 5. Risks and mitigations
 
-Carried from the PRD Section 18 with two additions.
+Carried from the PRD Section 18 with one addition.
 
 | Risk | Impact | Mitigation |
 |---|---|---|

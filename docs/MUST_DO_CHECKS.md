@@ -4,7 +4,7 @@ Self-maintaining session checklist. When the product owner corrects behavior or 
 
 ## 0. Standing instructions (binding, from the product owner)
 
-1. Read everything first. All provided documents, the data pack, previous session claims. Re-verify claims before building on them. Nothing hallucinated, nothing invented, no fake green.
+1. Read everything first. All repository documents, the seed data, and previous session claims. Re-verify claims before building on them. Nothing hallucinated, nothing invented, no fake green.
 2. Documents before code. The approved doc set is the source of truth. Locked docs (PRD, SPEC, ARCHITECTURE, SYSTEM_DESIGN, PLANNING, ENGINEERING_DECISIONS) are never edited without the product owner's explicit instruction for that file. TASKS and tickets are tick only, with evidence.
 3. Never break working code, the server, or the agreed design. Destructive actions get asked first.
 4. Stay in scope. Inside the current ticket and phase. No build ahead, no over engineering.
@@ -52,9 +52,11 @@ A red gate is reported honestly. No suppression, no weakened thresholds, no skip
 git fetch --all --prune
 git checkout dev && git pull
 docker compose -f docker-compose.dev.yml up -d
-alembic upgrade head            # run inside the app container or the venv
+docker compose -f docker-compose.dev.yml exec app alembic upgrade head
 pytest -q                        # quick sanity before starting
 ```
+
+Host ports are remapped (Postgres 5433, Redis 6380). For host side commands set POSTGRES_HOST=localhost, POSTGRES_PORT=5433, REDIS_URL=redis://localhost:6380/0 first.
 
 Never hand edit schema or destroy volumes to fix migration drift. Stop and ask.
 

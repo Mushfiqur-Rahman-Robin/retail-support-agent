@@ -28,11 +28,14 @@ log "deploying ${IMAGE_TAG} (previous: ${PREVIOUS:-none})"
 log "pulling image"
 docker pull "ghcr.io/mushfiqur-rahman-robin/retail-support-agent:${IMAGE_TAG}"
 
+log "starting postgres and redis first (migrations need the database)"
+${COMPOSE} up -d --wait postgres redis
+
 log "running database migrations (expand-then-contract: app rollback never needs schema rollback)"
 ${COMPOSE} run --rm --no-deps app alembic upgrade head
 
-log "starting payments mock and dependencies"
-${COMPOSE} up -d --wait mock-payments postgres redis
+log "starting payments mock"
+${COMPOSE} up -d --wait mock-payments
 
 log "starting app at ${IMAGE_TAG}"
 ${COMPOSE} up -d --no-deps --wait app
@@ -46,6 +49,11 @@ if ! curl -fsS "${HEALTH_URL}" | grep -q "${IMAGE_TAG:0:7}"; then
         IMAGE_TAG="${PREVIOUS}" "$0"
     fi
     exit 1
+fi
+
+log "recording the previous revision for one command rollback"
+if [[ -n "${PREVIOUS}" ]]; then
+    printf '%s' "${PREVIOUS}" > "${DEPLOY_PATH}/.previous_revision"
 fi
 
 log "pruning old images for this project only"

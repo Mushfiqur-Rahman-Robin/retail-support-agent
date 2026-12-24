@@ -11,8 +11,8 @@ One typed settings module that reads the environment once. Feature code never to
 
 ## Subtickets
 
-- [ ] src/config/settings.py with pydantic-settings, strict types, enums for provider and environment choices, extra forbidden.
-- [ ] Every SPEC Section 18 key present with its default; required keys marked required.
+- [ ] src/config/settings.py with pydantic-settings, strict types, enums for provider and environment choices, extra fields forbidden.
+- [ ] Every SPEC Section 18 key present with its default, required keys marked required.
 - [ ] Parsed staff list model (STAFF_USERS_JSON) with argon2 hash fields (ED-25).
 - [ ] Pricing table model for LLM providers with verified_date (ED-07).
 - [ ] .env.example updated to match the final key set exactly, placeholders inert.

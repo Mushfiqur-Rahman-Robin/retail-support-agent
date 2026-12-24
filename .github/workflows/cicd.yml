@@ -97,7 +97,7 @@ jobs:
         image: postgres:16.13-alpine
         env:
           POSTGRES_USER: rsa_ci
-          POSTGRES_PASSWORD: ci-placeholder-password
+          POSTGRES_PASSWORD: ci-placeholder-password  # pragma: allowlist secret
           POSTGRES_DB: retail_support_ci
         ports:
           - 5432:5432
@@ -126,24 +126,36 @@ jobs:
           cache-dependency-glob: "requirements*.txt"
       - name: Install locked dev dependencies
         run: uv pip install --system -r requirements.txt -r requirements.dev.txt
+      - name: Apply migrations (integration tests need the schema, ED-28)
+        env:
+          POSTGRES_USER: rsa_ci
+          POSTGRES_PASSWORD: ci-placeholder-password  # pragma: allowlist secret
+          POSTGRES_HOST: localhost
+          POSTGRES_PORT: "5432"
+          POSTGRES_DB: retail_support_ci
+        run: |
+          if [ -d src/alembic ] || [ -f alembic.ini ]; then alembic upgrade head; else echo "no migrations yet (documentation phase), skipped honestly"; fi
       - name: Run tests (coverage gate >= 80)
         env:
           # Placeholder credentials satisfy required Settings fields; no real
           # secrets live in CI (SPEC 14).
           POSTGRES_USER: rsa_ci
-          POSTGRES_PASSWORD: ci-placeholder-password
+          POSTGRES_PASSWORD: ci-placeholder-password  # pragma: allowlist secret
           POSTGRES_HOST: localhost
           POSTGRES_PORT: "5432"
           POSTGRES_DB: retail_support_ci
           REDIS_URL: redis://localhost:6379/0
           DEFAULT_LLM_PROVIDER: openrouter
-          OPENROUTER_API_KEY: ci-placeholder-key
+          OPENROUTER_API_KEY: ci-placeholder-key  # pragma: allowlist secret
           OPENROUTER_MODEL: ci-placeholder-model
-          GEMINI_API_KEY: ci-placeholder-key
+          GEMINI_API_KEY: ci-placeholder-key  # pragma: allowlist secret
           GEMINI_MODEL: ci-placeholder-model
-          STAFF_SESSION_SECRET: ci-only-signing-secret-not-for-production
+          STAFF_SESSION_SECRET: ci-only-signing-secret-not-for-production  # pragma: allowlist secret
           STAFF_USERS_JSON: '[]'
         run: pytest --cov-fail-under=80 --junitxml=pytest-report.xml
+      # Money-path integration tests will use the failure seam configuration
+      # that lands with t-v1-money and t-v1-eval (SPEC Section 16). The job name
+      # claims unit plus integration from the first schema-bearing commit.
 
   docs:
     name: Docs (mkdocs strict)
@@ -183,7 +195,7 @@ jobs:
           context: .
           push: ${{ github.event_name == 'push' }}
           tags: |
-            ghcr.io/${{ github.repository }}:${{ github.sha }}
+            ghcr.io/mushfiqur-rahman-robin/retail-support-agent:${{ github.sha }}
           labels: |
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.source=retail-support-agent

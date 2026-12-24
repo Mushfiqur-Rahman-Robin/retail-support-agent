@@ -5,7 +5,7 @@
 | Version | v1.0 approved baseline |
 | Date | 2026-12-24 |
 | Status | Approved by the product owner on 2026-12-24. Locked. |
-| Client engagement | Retail Support Agent v1, product build |
+| Project | Retail Support Agent v1 |
 | Product owner | Retail Support Agent project owner (this repository) |
 | Sources of truth | This PRD (it internalizes the product brief), the seed data pack (byte identical copy committed under `data/seed/` at build start), the product owner instructions recorded for this project, and the standing rules in `.agents/personal-workflow/` |
 | Precedence | This PRD is the product source of truth. Where this PRD and later engineering docs (SPEC, ARCHITECTURE) differ, this PRD wins. Deviations from a requirement recorded here need a dated decision record. |
@@ -46,7 +46,7 @@ Once approved, this PRD is the source for the SPEC, ARCHITECTURE, SYSTEM_DESIGN,
 
 ## 2. Context and problem
 
-The client is a retail group with three brands: Aurora (fashion), ByteKart (electronics) and GreenLeaf (grocery). Support staff answer customer order messages by hand. The messages arrive in Bangla, English and Banglish (Bengali written in Latin letters). Refunds are slow. Last month a customer of one brand was told about an order of another brand, which is a serious data isolation failure.
+The product serves a retail group with three brands: Aurora (fashion), ByteKart (electronics) and GreenLeaf (grocery). Support staff answer customer order messages by hand. The messages arrive in Bangla, English and Banglish (Bengali written in Latin letters). Refunds are slow. Last month a customer of one brand was told about an order of another brand, which is a serious data isolation failure.
 
 The operations head asked for an agent that handles everything by next week. The first version is built inside a 3 day timebox, and the bar is stated plainly: a system that behaves correctly under failure beats one with more features.
 
@@ -69,7 +69,7 @@ What this build must get right, in priority order:
 |---|---|
 | Safety core first: money paths and tenant isolation | These are where a support agent can do real damage. Every design choice protects them before anything else |
 | Data quality is a deliverable, not a cleanup step | The export is messy on purpose. The cleaning report is a deliverable with its own acceptance criteria |
-| Companion deliverables rank equal with the service | The scaling architecture, code review, team plan, client update and postmortem are delivery artifacts with their own acceptance criteria, not afterthoughts |
+| Companion deliverables rank equal with the service | The scaling architecture, code review, team plan, release notes and postmortem are delivery artifacts with their own acceptance criteria, not afterthoughts |
 | Correct behavior under failure beats feature count | Every bonus item is gated behind a fully working, deployed, evaluated core |
 | Reproducibility and honesty | The evaluation, load test and reports must run from the repository and report failures honestly, including what still fails |
 
@@ -83,7 +83,7 @@ The product owner has layered additional engineering requirements on top of the 
 | Approver (staff) | A support team member who approves refunds above the auto limit | A simple page or API listing pending refunds, with approve and reject |
 | Ops viewer (staff) | Support or finance staff who watch cost, latency and failures | An analytics view per brand and in total |
 | Brand admin (staff) | The person who updates a brand policy | A way to publish a new policy version with an effective date, without a redeploy |
-| Reviewer | Technical stakeholders evaluating the delivery | A live URL, a README that runs in under 10 minutes, reports, and honest failure notes |
+| Reviewer | Anyone assessing the product | A live URL, a README that runs in under 10 minutes, reports, and honest failure notes |
 
 Surfaces in v1:
 
@@ -126,7 +126,7 @@ Companion deliverables, all five, with the content that makes each complete:
 - SCALING.md (2 pages, one diagram): growth to 200 brands and 1 million messages per day, covering data isolation, queues and ordering, model choice and monthly cost, monitoring, and rollback, and naming the two choices we are least sure about.
 - CODE_REVIEW.md: `pr/refund.py` from the seed data reviewed as a teammate's request, problems ordered by severity, written as the comments we would post.
 - TEAM_PLAN.md (1 page): two junior engineers for two weeks, the work split, what we will not build, and how we will check their work.
-- CLIENT_UPDATE.md (250 words): what will be ready next week, what will not, and why.
+- RELEASE_NOTES.md (250 words): what will be ready next week, what will not, and why.
 - POSTMORTEM.md (1 page): which orders were refunded twice, the total amount, every root cause, the immediate fix, and the change that stops it happening again.
 
 Product owner engineering requirements (Section 7) and the documentation set (PRD, SPEC, ARCHITECTURE, SYSTEM_DESIGN, PLANNING, ENGINEERING_DECISIONS, MUST_DO_CHECKS, TASKS, tickets, traceability matrix, runbook, AI tooling disclosure) published as an MkDocs site. A minimal changelog is kept current as changes land. The retrospective is written after delivery, when there is something real to retrospect on (Section 16).
@@ -194,7 +194,7 @@ Each requirement lists acceptance criteria and its source. Sources: S1 to S8 are
 - Every order read, order write and refund is filtered by `tenant` and by ownership by the normalized customer phone. The tenant field in the envelope and the phone are validated against the data store on every access.
 - An order id that exists in another tenant, or in the same tenant under a different phone, is indistinguishable from a nonexistent order: the same safe "not found for you" reply, no existence leak, no hint about other brands.
 - Third party requests about another person's orders (e08, a husband asking about his wife's order) are refused with a privacy preserving reply. The reply reveals nothing about whether that phone has orders.
-- Staff surfaces are role gated (Section 14) and never expose one brand's data to another brand's staff. Staff roles are approver, viewer, admin.
+- Staff surfaces are role gated (FR-26) and never expose one brand's data to another brand's staff. Staff roles are approver, viewer, admin.
 - The customer asks about orders in natural language. Order references are resolved within the customer's own tenant and ownership set only, never by global order id.
 - Source: S5, e06, e07, e08. This requirement is the single most heavily tested behavior in the evaluation.
 
@@ -421,7 +421,7 @@ These are the product owner's standing requirements for this repository, recorde
 
 ## 9. Source data inventory
 
-Everything below was verified line by line in the provided files. The cleaning rules and the incident analysis derive from these facts.
+Everything below was verified line by line against the seed files. The cleaning rules and the incident analysis derive from these facts.
 
 ### 9.1 orders.csv findings
 
@@ -681,7 +681,7 @@ Rules that make this safe:
 5. The webhook reply never waits on the provider. The reply states the request outcome (recorded, pending approval, or completed for instant cases) and status questions read live state.
 6. Money is integer BDT everywhere. No floats touch an amount.
 7. Every transition is audited with actor, time, inputs and policy version.
-8. Refund method: prepaid orders (bKash, card) are refunded to the original payment method per the brand policy (Aurora states 5 to 7 working days). COD orders have no original payment method, so in v1 their refunds are issued through the same provider and the reply says the refund goes to the customer's mobile account. This is a recorded v1 assumption pending client confirmation, because Aurora's "original payment method" rule cannot literally apply to a COD order.
+8. Refund method: prepaid orders (bKash, card) are refunded to the original payment method per the brand policy (Aurora states 5 to 7 working days). COD orders have no original payment method, so in v1 their refunds are issued through the same provider and the reply says the refund goes to the customer's mobile account. This is a recorded v1 assumption pending product owner confirmation, because Aurora's "original payment method" rule cannot literally apply to a COD order.
 9. The confirmation match is deterministic: exact affirmative tokens against the conversation's single pending quoted action, time bound, never an LLM judgment. The idempotency key is created at quote time, so confirmation and execution stay one path (OQ-16).
 
 ## 12. Architecture direction
@@ -701,7 +701,7 @@ The LLM agents are small, specialized and bounded, each one a versioned prompt w
 | Reply composer | Phrases the final reply in the resolved language from resolved facts | Tone and register in three languages |
 | Guardrail classifiers | Injection and harm screen (input), relevance and leak screen (output) | Attacker text is open ended |
 
-Why this beats a model driven multi agent supervisor for this product: the bar pays for correct behavior under failure, the cost cap is USD 0.005 per message, and the evaluation must be reproducible. A deterministic core gives all three, while still presenting the specialized agent structure the product owner wants (each handler and each LLM call is a specialized agent with one job). Model driven orchestration is recorded as the alternative and can be revisited for genuinely open ended intents later.
+Why this beats a model driven multi agent supervisor for this product: correct behavior under failure is the product bar, the cost cap is USD 0.005 per message, and the evaluation must be reproducible. A deterministic core gives all three, while still presenting the specialized agent structure the product owner wants (each handler and each LLM call is a specialized agent with one job). Model driven orchestration is recorded as the alternative and can be revisited for genuinely open ended intents later.
 
 **Queue and workers.** A Postgres backed job queue (transactional outbox with `FOR UPDATE SKIP LOCKED`) carries the effects: refund execution, recovery sweeps, handover notifications. It gives crash safe, exactly once style effects in the same transaction boundary as the domain state, which is what the incident lacked. Redis carries the hot path roles: semantic cache, dedup marker, rate limits. At this product's scale this is the leanest reliable design. The scale out story (the scaling deliverable) moves queue volume to partitioned streams when 200 brands and 1 million messages per day arrive, without changing the domain code.
 
@@ -890,7 +890,7 @@ The delivery window is a 3 day timebox. The outline below respects it and the pr
 | Day 1, foundations and data | Repo tooling green, config, database schema and migrations, ingestion pipeline with the cleaning report, webhook with validation, dedup, ordering, identity, order lookup, language tier 1 | Ingestion report and webhook contract demonstrable |
 | Day 2, actions and money | Cancel, address change, refund requests, approval page and API, provider integration with idempotency and recovery, guardrails, policy versioning, audit, caching, staff analytics page | Money invariants and guardrail tests green |
 | Day 3, proof and release | Evaluation suite and report, Locust load test and report, chaos drill, CI pipeline with the eval gate, deploy to the live URL, rollback drill, companion deliverables, README under 10 minutes, MkDocs site, video script for the product owner | Everything in Section 17 green |
-| After delivery | Retrospective (RETRO.md) and handover notes, written once there is something real to retrospect on | Before repository handover |
+| After delivery | Retrospective (RETRO.md) and ownership transfer notes, written once there is something real to retrospect on | Before repository ownership transfer |
 
 The single most schedule sensitive risk is the money path (FR-11, FR-12). It is sequenced early on Day 2 for that reason.
 
@@ -908,7 +908,7 @@ The release is done when every line below has evidence:
 8. The docs set is complete, internally consistent, and builds with MkDocs.
 9. A fresh clone runs the full stack (service, provider mock, database, redis) in under 10 minutes using the README only.
 10. The live URL is up, `/health` reports the deployed revision, and a rollback to the previous tag has been demonstrated once.
-11. The companion deliverables are complete within their limits and carry their required content. SCALING.md: 2 pages, one diagram, covering data isolation, queues and ordering, model choice and monthly cost, monitoring and rollback, and naming the two least sure choices. TEAM_PLAN.md: 1 page, the split, what will not be built, how junior work is checked. CLIENT_UPDATE.md: 250 words, ready, not ready, and why. POSTMORTEM.md: 1 page, orders, amount, root causes, immediate and permanent fix. CODE_REVIEW.md: severity ordered.
+11. The companion deliverables are complete within their limits and carry their required content. SCALING.md: 2 pages, one diagram, covering data isolation, queues and ordering, model choice and monthly cost, monitoring and rollback, and naming the two least sure choices. TEAM_PLAN.md: 1 page, the split, what will not be built, how junior work is checked. RELEASE_NOTES.md: 250 words, ready, not ready, and why. POSTMORTEM.md: 1 page, orders, amount, root causes, immediate and permanent fix. CODE_REVIEW.md: severity ordered.
 12. `AGENTS.md` and `CLAUDE.md` are identical, and the e2e gate script passes at the repo root.
 
 ## 18. Risks and mitigations
@@ -965,7 +965,7 @@ What the final delivery must contain:
 | Git repository with commit history, README that runs it in under 10 minutes | Engineering (README), product owner (review) | Pending |
 | Live URL stays up after delivery | Product owner hosts, engineering provides deploy and rollback | Pending |
 | Evaluation and load test reports | Engineering | Pending |
-| Companion deliverables (SCALING, CODE_REVIEW, TEAM_PLAN, CLIENT_UPDATE, POSTMORTEM) | Engineering | Pending |
+| Companion deliverables (SCALING, CODE_REVIEW, TEAM_PLAN, RELEASE_NOTES, POSTMORTEM) | Engineering | Pending |
 | Walkthrough video of 5 minutes or less showing the running system and one failure case | Product owner records, engineering provides the demo script | Pending |
 | Ability to explain and change every part of the work | Engineering (README, docs depth, walkthrough readiness), product owner attests | Pending |
 | AI tooling disclosure (docs/AI_TOOLING.md) | Engineering drafts, product owner reviews | Pending |
@@ -998,10 +998,10 @@ Requirement source to requirement:
 | D1 scaling architecture, 2 pages, one diagram, 200 brands and 1M messages per day | docs/SCALING.md |
 | D2 code review of the legacy refund module | docs/CODE_REVIEW.md |
 | D3 team plan | docs/TEAM_PLAN.md |
-| D4 client update, 250 words | docs/CLIENT_UPDATE.md |
+| D4 release notes, 250 words | docs/RELEASE_NOTES.md |
 | D5 postmortem | docs/POSTMORTEM.md (Section 9.3 inputs) |
 | Owner mandates: observability, dashboard, staff access | FR-23, FR-24, FR-26 |
 
-Coverage: correct and safe behavior draws on FR-02 to FR-10 and FR-13 to FR-17, problem solving on FR-05, FR-12, FR-18, the postmortem and the review, AI design and evaluation on FR-16, FR-20 and U-01, U-03, U-04, U-06, cloud deployment and architecture on FR-22, FR-23 and the scaling deliverable, code review and team plan and client communication on the companion deliverables. FR-01, FR-11, FR-19, FR-21, FR-24, FR-25, FR-26 support the rows above. Bonus backlog in Section 5.3.
+Coverage: correct and safe behavior draws on FR-02 to FR-10 and FR-13 to FR-17, problem solving on FR-05, FR-12, FR-18, the postmortem and the review, AI design and evaluation on FR-16, FR-20 and U-01, U-03, U-04, U-06, cloud deployment and architecture on FR-22, FR-23 and the scaling deliverable, code review, team plan and release notes on the companion deliverables. FR-01, FR-11, FR-19, FR-21, FR-24, FR-25, FR-26 support the rows above. Bonus backlog in Section 5.3.
 
 Every requirement in this PRD will map to a ticket under `docs/tickets/v1/` and a test before implementation starts. The traceability matrix is maintained from the SPEC onward.

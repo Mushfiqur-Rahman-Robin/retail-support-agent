@@ -36,7 +36,7 @@ services:
       retries: 5
 
   mock-payments:
-    # The client payment provider mock, byte identical and unmodifiable (ED-06).
+    # The bundled payment provider mock, byte identical and unmodifiable (ED-06).
     # Random 429s, 500s and slow completions are its real behavior: the money
     # path is built around them.
     image: retail-support-agent:dev

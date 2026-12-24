@@ -3,7 +3,7 @@
 Phase: Day 1 (pending)
 
 ## Source
-- PRD: FR-02, FR-18, FR-26, ED-02, ED-19, ED-34
+- PRD: FR-02, FR-19, ED-02, ED-19, ED-34
 - SPEC: Section 6 data model
 
 ## Goal
@@ -11,7 +11,7 @@ The full schema as Alembic migrations, exactly matching SPEC Section 6, with ten
 
 ## Subtickets
 
-- [ ] Alembic setup (async engine, env.py), initial migration with all Section 6 tables.
+- [ ] Alembic setup (alembic.ini at the repo root, async engine, env.py), initial migration with all Section 6 tables.
 - [ ] Enums: order status, payment method, decision intent, language, action status, provider outcome, staff role, outbox topic and status, audit actor.
 - [ ] Constraints: PK (tenant, order_id), UNIQUE (tenant, event_id), UNIQUE idempotency_key, FKs with the right ON DELETE behavior (domain rows never cascade away silently).
 - [ ] audit_events: UPDATE and DELETE revoked from the application role.
