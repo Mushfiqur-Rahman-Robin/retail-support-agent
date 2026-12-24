@@ -1,0 +1,107 @@
+# PLANNING - Retail Support Agent (v1)
+
+| Field | Value |
+|---|---|
+| Version | v1.0 |
+| Date | 2026-12-24 |
+| Status | Active. Extends the approved PRD. |
+| Window | 3 day timebox for the core, then a gated bonus stretch lane (ED-14) |
+
+## 1. Delivery overview
+
+The PRD is approved and locked. This plan turns it into ordered, gated work. Every task has a ticket under docs/tickets/v1/. Documentation and tests land in the same change as the code they cover. The five companion deliverables are real deliverables with their own gates, not afterthoughts.
+
+## 2. Phase gates
+
+| Phase | Content | Gate to pass | Status |
+|---|---|---|---|
+| Day 0, docs (now) | SPEC, ARCHITECTURE, SYSTEM_DESIGN, PLANNING, ENGINEERING_DECISIONS, MUST_DO_CHECKS, TASKS with tickets, AGENTS.md and CLAUDE.md, README, mkdocs, e2e gate customization, pyproject and requirement groups, compose and Dockerfile, .env.example, secrets baseline, CI v1 | Product owner approves the doc set before any code | in review |
+| Day 1, foundations and data | Config module, schema and migrations, seed ingestion with cleaning report, webhook with validation dedup ordering identity, LLM adapters with prompt store, order lookup, language tiers, observability records | Ingestion report matches the seed numbers, webhook contract demonstrable, integration tests green | pending |
+| Day 2, actions and money | Cancel with confirmation gate, address change, refund state machine with idempotency and recovery, approval page and API, guardrails, policy versioning, caching and rate limits, audit and KPI records, staff auth, analytics page | Money invariants and guardrail tests green, coverage gates met | pending |
+| Day 3, proof and release | Evaluation suite and report, Locust load test and report, chaos drill, CI v2 with the eval gate blocking release, image publish, live deploy with rollback drill, companion deliverables, README verified under 10 minutes, video script | Everything in PRD Section 17 green | pending |
+| Stretch, bonuses | Alerts increment, vision, voice, red team generator, in that order | Only when the core is deployed, evaluated, load tested, with time left. Drop in reverse order if the timebox threatens the core | pending |
+| After delivery | RETRO.md and handover notes | Before repository handover | pending |
+
+## 3. Work breakdown by day
+
+### Day 0 (current): documentation and scaffold
+
+| Task | Ticket | Notes |
+|---|---|---|
+| Doc set complete and grilled | t-v1-docs | This phase |
+| Tooling: pyproject, requirement groups, pre-commit, secrets baseline, e2e gate, mkdocs | t-v1-tooling | No application code |
+| Docker and IaC: Dockerfile, compose dev and prod, nginx site, deploy and rollback scripts, CI v1 | t-v1-docker-ci | CI v1 has no eval job yet (ED-29) |
+
+### Day 1: foundations and data
+
+| Task | Ticket |
+|---|---|
+| Config module with typed settings | t-v1-config |
+| Schema and migrations (all Section 6 tables) | t-v1-data-layer |
+| Seed data copy, provenance, ingestion pipeline, cleaning report | t-v1-seed-ingestion |
+| Webhook: validation, dedup, ordering, identity, conversation claims | t-v1-webhook-intake |
+| LLM adapters, prompt store, usage recording, failure seam hooks | t-v1-llm-layer |
+| Order lookup and templates | t-v1-lookup-templates |
+| Observability: logs, spans, KPI rows, masking | t-v1-observability |
+
+### Day 2: actions and money
+
+| Task | Ticket |
+|---|---|
+| Cancel with confirmation gate, address change, handover | t-v1-actions |
+| Refund state machine, provider adapter, idempotency, recovery, prune | t-v1-money |
+| Staff auth, approvals API and page | t-v1-staff-approvals |
+| Guardrails in and out | t-v1-guardrails |
+| Policy store, resolver, publish API, seed versions | t-v1-policy |
+| Semantic cache, dedup marker, rate limits | t-v1-cache-limits |
+| Audit and KPI wiring, analytics page | t-v1-analytics |
+
+### Day 3: proof and release
+
+| Task | Ticket |
+|---|---|
+| Evaluation suite (39 cases), harness, report | t-v1-eval |
+| Locust scenarios, invariant checks, report | t-v1-load |
+| CI v2 eval gate, live deploy, rollback drill | t-v1-release |
+| SCALING.md, CODE_REVIEW.md, TEAM_PLAN.md, CLIENT_UPDATE.md, POSTMORTEM.md | t-v1-companion |
+| README verified on a fresh clone, demo page polish, video script | t-v1-readme-demo |
+
+### Stretch: bonuses (ED-14)
+
+| Task | Ticket | Value |
+|---|---|---|
+| Alerts increment on the analytics page | t-v1-bonus-alerts | 2 |
+| Vision check of damaged item photo | t-v1-bonus-vision | 3 |
+| Bangla voice message | t-v1-bonus-voice | 3 |
+| Red team generator | t-v1-bonus-redteam | 2 |
+
+## 4. Definition of done (release)
+
+The PRD Section 17 list, verbatim, is the release checklist. Every line needs evidence: eval report committed, load invariants green, chaos drill documented, coverage 80 overall and 85 core, all linters and scanners green, no secrets anywhere, docs build, fresh clone under 10 minutes, live URL with revision, rollback demonstrated, companion deliverables complete, AGENTS.md identical to CLAUDE.md, e2e gate green.
+
+## 5. Risks and mitigations
+
+Carried from the PRD Section 18 with two additions.
+
+| Risk | Impact | Mitigation |
+|---|---|---|
+| Provider slowness breaks reply latency | High | Refunds fully async, reply never waits |
+| Banglish detection misfires | Medium | Heuristics first, classifier second, conversation fallback, eval coverage |
+| Cost cap breach | High | Small bounded calls, prompt caching, token budget, eval reports cost |
+| Cross tenant leak | Critical | Scoped queries by construction, attack cases at every tier, release blocker |
+| LLM output drift | Medium | Strict schemas, one repair, fail closed to templates |
+| Policy cache staleness | Medium | Namespace keyed to policy version, bump invalidates |
+| Single host saturation | Medium | Async intake, worker sizing, load test before delivery |
+| Timebox pressure | High | Scope frozen, bonuses drop first, docs fallback priority recorded |
+| Key leakage | Critical | Env only, inert placeholders, scans, history checks |
+| Redelivery storms | High | Dedup, serialization, idempotent actions |
+| Outbox bloat or WAL stall | Medium | Pruning, batched claims, autovacuum parameters, monitoring query, load assertion (ED-34) |
+| Provider secret missing in CI | Low | Eval job skips visibly without the secret (ED-29), owner adds it before Day 3 |
+
+## 6. Documentation duties (same change as the work)
+
+README, CHANGELOG [Unreleased], ARCHITECTURE checklist answers, the task's ticket ticked with evidence, and any diagram the change touches. MUST_DO_CHECKS updated the moment a new standing instruction appears.
+
+## 7. Git and delivery flow
+
+One branch per task: type/short-description. Commits conventional. Feature branch into dev, explicit merges to main, main is sacred. Every push requires the product owner's approval for that push (U-14). CI green on the pushed SHA before any task is called done.

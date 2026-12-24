@@ -1,0 +1,108 @@
+# RUNBOOK - Retail Support Agent
+
+Operational steps: local run, deployment, rollback, seed reload, policy publish, staff provisioning, health and monitoring, Logfire attach, incident basics.
+
+## 1. Local development
+
+```
+git clone git@github.com:Mushfiqur-Rahman-Robin/retail-support-agent.git
+cd retail-support-agent
+cp .env.example .env          # fill OPENROUTER_API_KEY (or GEMINI), POSTGRES_PASSWORD, REDIS_URL, STAFF_*
+uv sync --extra dev            # or: uv pip install -r requirements.txt -r requirements.dev.txt
+docker compose -f docker-compose.dev.yml up -d
+alembic upgrade head
+python -m src.cli.ingest       # loads the seed data, writes the cleaning report
+uvicorn src.api.main:app --reload --port 8000
+```
+
+Check: GET http://localhost:8000/health returns ok with the revision.
+
+Webhook smoke test (one seed line):
+
+```
+curl -s -X POST http://localhost:8000/webhook \
+  -H 'Content-Type: application/json' \
+  -d '{"event_id":"e01","tenant":"aurora","from":"+8801711000001","seq":1,"sent_at":"2026-12-21T10:00:00+06:00","text":"Amar saree ta te ekta chhera ache, taka ferot chai. ORD-2001"}'
+```
+
+## 2. Tests and programs
+
+```
+pytest                         # unit + integration (compose stack up first)
+pytest --cov=src --cov-fail-under=80
+python -m src.eval.run         # 39 case evaluation, writes docs/reports/eval-report.md
+locust -f load/locustfile.py --users 50 --run-time 5m   # load test
+./e2e_implementation_verification.sh                    # local gate
+```
+
+## 3. Deployment (VPS, ED-05)
+
+Prerequisites: the product owner provisions the VPS, the DNS subdomain, and the GitHub secrets (OPENROUTER_API_KEY for the eval job, an SSH deploy key for deploy.yml). CI publishes images to GHCR by commit SHA.
+
+```
+# on the server, first time
+./deploy/check-env.sh                  # verifies required env keys exist (never prints values)
+IMAGE_TAG=<sha> ./deploy/deploy.sh     # pull, migrate, health check, switch
+```
+
+deploy.sh behavior: pull the image by tag, run migrations, start the new app container on the internal network, health check /health (must report the same SHA), then switch nginx upstream. Health failure after switch triggers automatic rollback to the previous tag.
+
+## 4. Rollback
+
+```
+IMAGE_TAG=<previous-sha> ./deploy/deploy.sh   # same script, previous tag
+```
+
+Migrations follow expand then contract, so an application rollback never needs a schema rollback. Record every rollback in the incident log.
+
+## 5. Policy publish (no redeploy)
+
+```
+curl -X POST https://<subdomain>/api/v1/policies/aurora/versions \
+  -H "Authorization: Bearer <staff-token>" \
+  -H 'Content-Type: application/json' \
+  -d '{"content": "...", "effective_from": "2027-01-01"}'
+```
+
+Effective dates in the future keep the old version answering until the date. Publishing invalidates the tenant cache namespace. Every decision stores the version it used.
+
+## 6. Staff provisioning (ED-25)
+
+Generate an argon2id hash (one line, never committed):
+
+```
+python -c "from argon2 import PasswordHasher; print(PasswordHasher().hash('your-password'))"
+```
+
+Put the identity into STAFF_USERS_JSON in the server environment (username, role, active, password_hash). Restart the app. First admin provisions the rest through the API or by editing the env list.
+
+## 7. Health and monitoring
+
+- GET /health: app, database, redis, provider reachability, revision.
+- Outbox and WAL checks (ED-34 product owner condition), run on a schedule:
+
+```
+-- queue depth and age (alert if depth > 100 or oldest > 5 minutes)
+SELECT count(*), max(created_at) FROM outbox WHERE status = 'pending';
+-- dead tuples on churn tables (alert if > 10000)
+SELECT relname, n_dead_tup FROM pg_stat_user_tables WHERE relname IN ('outbox','events','kpi_messages');
+-- WAL size trend (alert on sustained growth)
+SELECT pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), '0/0'));
+```
+
+- Prune job runs every 10 minutes, retaining 24 hours of completed outbox rows.
+
+## 8. Logfire attach (ED-36)
+
+Set LOGFIRE_TOKEN and OTEL_EXPORTER_OTLP_ENDPOINT to the Logfire region endpoint. The observability module attaches the structlog processor and OTLP exporter. Everything exported is masked (phones masked, message text omitted or truncated). Removing Logfire is deleting two env keys.
+
+## 9. Incident basics
+
+1. Check /health and the app logs (json-file driver, rotated).
+2. Money path: query action_requests by status, check provider_calls, reconcile unknowns via the provider ledger GET /refunds.
+3. Kill or restart is safe: intake is idempotent, the recovery sweep resumes pending money actions with their original keys.
+4. Data isolation incident: treat as a release blocker, freeze deploys, audit the path, file an ED amendment.
+
+## 10. Backups
+
+Postgres volume: nightly pg_dump to the host, restorable test monthly. Never commit dumps. Seed data is versioned in the repository.
