@@ -3,7 +3,7 @@
 Phase: Day 3 (pending)
 
 ## Source
-- PRD: FR-19, S8, ED-28
+- PRD: FR-20, S8, ED-28
 - SPEC: Section 16
 
 ## Goal

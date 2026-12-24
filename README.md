@@ -1,6 +1,6 @@
 # Retail Support Agent
 
-An AI support agent for a retail group with three brands: Aurora (fashion), ByteKart (electronics), GreenLeaf (grocery). Customers write in Bangla, English or Banglish. The agent answers from that brand's policy and that customer's orders only, takes safe actions (lookup, cancel, address change, refund request, handover), and moves money only through gated paths that can never double refund.
+An AI support agent for a retail group with three brands: Aurora (fashion), ByteKart (electronics), GreenLeaf (grocery). Customers write in Bangla, English and Banglish. The agent answers from that brand's policy and that customer's orders only, takes safe actions (lookup, cancel, address change, refund request, handover), and moves money only through gated paths that can never double refund.
 
 Status: documentation phase. The full engineering documentation is under [docs/](docs/index.md). Application code lands after the doc set is approved.
 
@@ -20,15 +20,14 @@ Requirements: Python 3.13, uv, Docker with compose.
 ```bash
 git clone git@github.com:Mushfiqur-Rahman-Robin/retail-support-agent.git
 cd retail-support-agent
-cp .env.example .env          # fill OPENROUTER_API_KEY, POSTGRES_PASSWORD, REDIS_URL, STAFF_*
+cp .env.example .env          # fill OPENROUTER_API_KEY (or GEMINI), POSTGRES_PASSWORD, STAFF_*
 uv sync --extra dev
 docker compose -f docker-compose.dev.yml up -d
-alembic upgrade head
-python -m src.cli.ingest      # loads the sample data, writes the cleaning report
-uvicorn src.api.main:app --reload --port 8000
 ```
 
-Open http://localhost:8000/health, the demo chat at http://localhost:8000/, and the staff pages at /login.
+The compose app service applies migrations, ingests the sample data, and serves on port 8000. Open http://localhost:8000/health, the demo chat at http://localhost:8000/, and the staff pages at /login. Host ports are remapped to avoid clashes: Postgres 5433, Redis 6380, payments 9000.
+
+To run commands on the host instead of inside compose, point the environment at the remapped ports first: `POSTGRES_HOST=localhost`, `POSTGRES_PORT=5433`, `REDIS_URL=redis://localhost:6380/0`. Then `alembic upgrade head`, `python -m src.cli.ingest`, and `uvicorn src.api.main:app --reload --port 8000` on a free port.
 
 Send one sample message:
 

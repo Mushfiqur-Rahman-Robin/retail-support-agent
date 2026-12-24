@@ -50,8 +50,11 @@ deploy.sh behavior: pull the image by tag, run migrations, start the new app con
 ## 4. Rollback
 
 ```
-IMAGE_TAG=<previous-sha> ./deploy/deploy.sh   # same script, previous tag
+./deploy/rollback.sh                          # redeploys the recorded previous tag
+TAG=<sha> ./deploy/rollback.sh                # or an explicit tag
 ```
+
+deploy.sh records the previous revision in .previous_revision on every successful deploy, so rollback.sh always has a target. Migrations follow expand then contract, so an application rollback never needs a schema rollback. Record every rollback in the incident log.
 
 Migrations follow expand then contract, so an application rollback never needs a schema rollback. Record every rollback in the incident log.
 

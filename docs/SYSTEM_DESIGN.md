@@ -96,7 +96,7 @@ sequenceDiagram
     W->>DB: insert event, process fully, store outcome
     CH->>W: e05 (seq 2, arrives before e04)
     W->>DB: insert event
-    S->>DB: conversation last_seq 1, gap detected
+    S->>DB: conversation last_seq 0, gap detected (e05 is seq 2)
     S->>S: hold in reorder window (30s)
     CH->>W: e04 (seq 1)
     S->>S: window satisfied, process e04 then e05 in order
@@ -115,10 +115,11 @@ sequenceDiagram
     participant O as Outbox
     participant P as Worker
     participant M as mock_payments
-    C->>S: refund request (order 1600 BDT)
+    C->>S: refund request (own order, BDT 1,600)
     S->>DB: verify ownership, eligibility, amount from record
     S->>DB: action_request(requested, key created), save quote on conversation
     S-->>C: quote reply (order, item, amount, consequence)
+    Note over S,DB: request sits in awaiting_confirmation with the quote
     C->>S: "yes" (deterministic affirmative)
     S->>DB: match pending quote, auto_approved, audit
     S->>O: enqueue refund_execute (same transaction)
@@ -147,6 +148,8 @@ sequenceDiagram
         P->>DB: succeeded (never a second refund)
     else 409 or 400 (defect)
         P->>DB: permanent_rejected, hold, alert
+    else ledger mismatch on reconciliation
+        P->>DB: hold and alert, staff resolves with the audit trail
     end
 ```
 
@@ -177,7 +180,7 @@ sequenceDiagram
     participant DB as PostgreSQL
     participant A as Approver
     participant P as Worker
-    C->>S: refund request (saree 6800)
+    C->>S: refund request (saree order, BDT 6,800)
     S->>DB: action_request(pending_approval, no customer confirm needed)
     S-->>C: Banglish reply: requested, pending approval
     A->>DB: POST /api/v1/approvals/{id}/approve (version guard)
@@ -205,11 +208,11 @@ sequenceDiagram
 | Diagram | Covers |
 |---|---|
 | ER | Section 6 contracts, FR-04 scoping, FR-18 append only audit |
-| 2.1 | FR-01, FR-06, FR-13, FR-14, FR-17, FR-22 happy path |
+| 2.1 | FR-01, FR-06, FR-13, FR-14, FR-19, FR-23 happy path |
 | 2.2 | FR-02, FR-03 (EV-05, EV-12, EV-22, EV-23) |
 | 2.3 | FR-09, FR-12, ED-16 confirmation gate (EV-34, EV-38) |
 | 2.4 | FR-12 classification (EV-29 to EV-31, EC-Y-21, EC-Y-22) |
-| 2.5 | R2 crash safety (EV chaos) |
+| 2.5 | R2 crash safety (chaos drill, PRD Section 15.1) |
 | 2.6 | FR-11 approval (EV-01, EV-35) |
 | 2.7 | R4 policy versioning (EC-P-07 to EC-P-12) |
 

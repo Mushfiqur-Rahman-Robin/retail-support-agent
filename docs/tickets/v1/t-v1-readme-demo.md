@@ -3,7 +3,7 @@
 Phase: Day 3 (pending)
 
 ## Source
-- PRD: U-17, the README rule (runs in under 10 minutes)
+- PRD: U-17 (demo page), PRD Section 17 item 9 (fresh clone under 10 minutes)
 - PLANNING: Day 3
 
 ## Goal
@@ -20,7 +20,7 @@ A README that takes a fresh clone to a running full stack in under 10 minutes, a
 - The video recording itself (product owner).
 
 ## Edge cases
-- README must not assume pre-existing knowledge; every command copyable.
+- README must not assume pre-existing knowledge, every command copyable.
 
 ## Verification
 - [ ] Timed fresh-clone run under 10 minutes.

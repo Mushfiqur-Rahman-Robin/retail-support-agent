@@ -1,6 +1,6 @@
 # Retail Support Agent documentation
 
-The AI support agent for a retail group with three brands: Aurora (fashion), ByteKart (electronics), GreenLeaf (grocery). Customers write in Bangla, Banglish or English. The agent answers from that brand's policy and that customer's orders only, takes safe actions, and moves money only through gated paths that can never double refund.
+The AI support agent for a retail group with three brands: Aurora (fashion), ByteKart (electronics), GreenLeaf (grocery). Customers write in Bangla, English and Banglish. The agent answers from that brand's policy and that customer's orders only, takes safe actions, and moves money only through gated paths that can never double refund.
 
 ## Documentation map
 
@@ -22,4 +22,4 @@ The AI support agent for a retail group with three brands: Aurora (fashion), Byt
 
 ## The one paragraph version
 
-A deterministic supervisor runs every incoming message through the same stations: validate, dedup, order, guardrail, identity, intent, handler, output guardrail, composition, audit. Small specialized LLM agents handle language detection, intent extraction, reply composition, and classification. Money moves only through a Postgres outbox with immutable idempotency keys, human approval above BDT 2,000, and a quoted confirmation for the paths without another human gate. Tenant isolation is enforced inside every query. Every reply and refund can be explained from its audit chain.
+A deterministic supervisor runs every incoming message through the same stations: validate, dedup, order, guardrail, identity, intent, handler, output guardrail, composition, audit. Small specialized LLM agents handle language detection, intent extraction, reply composition and classification. Money moves only through a Postgres outbox with immutable idempotency keys, human approval above BDT 2,000, and a quoted confirmation for the paths without another human gate. Tenant isolation is enforced inside every query. Every reply and refund can be explained from its audit chain.

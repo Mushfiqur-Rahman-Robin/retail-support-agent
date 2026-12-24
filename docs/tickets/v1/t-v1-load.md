@@ -3,7 +3,7 @@
 Phase: Day 3 (pending)
 
 ## Source
-- PRD: FR-20, R3
+- PRD: FR-21, R3
 - SPEC: Section 17
 
 ## Goal
@@ -18,7 +18,7 @@ Locust scenarios proving 50 concurrent messages with duplicates, out-of-order ar
 - [ ] Report: docs/reports/load-test-report.md with throughput, p50/p95/p99, error rate, invariants, reproduction command.
 
 ## Out of scope
-- CI scheduling of the load test (release task decides; heavy runs stay manual or nightly).
+- CI scheduling of the load test (release task decides, heavy runs stay manual or nightly).
 
 ## Edge cases
 - Provider random failures during load: covered by the invariants (the mock is the real mock in load runs, the seam stays for eval).

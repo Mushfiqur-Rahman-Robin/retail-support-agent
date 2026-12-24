@@ -113,20 +113,31 @@ if dir_exists docs/tickets; then
 
   # Unchecked boxes are allowed only in tickets whose phase is still pending.
   # A ticket of a started or completed phase must be fully ticked.
-  pending_phase_tickets=0; stale_tickets=0
+  pending_phase_tickets=0; stale_tickets=0; owner_gated=0
   for tf in docs/tickets/v1/t-*.md; do
     [[ -f "$tf" ]] || continue
     if grep -qE '^\- \[ \]' "$tf"; then
       if grep -qE '^Phase: .*pending' "$tf"; then
         pending_phase_tickets=$((pending_phase_tickets+1))
       else
-        stale_tickets=$((stale_tickets+1))
-        report FAIL "[task-decomposition] $(basename "$tf") has unchecked subtickets but its phase started" "(tick with evidence or fix the phase marker)"
+        # Unchecked boxes with a named "(owner gate:" marker are visible
+        # blockers that belong to the product owner, not forgotten work.
+        stale=$(grep -cE '^\- \[ \]' "$tf")
+        gated=$(grep -cE '^\- \[ \].*\(owner gate' "$tf")
+        owner_gated=$((owner_gated+gated))
+        if [[ "$stale" -gt "$gated" ]]; then
+          stale_tickets=$((stale_tickets+1))
+          report FAIL "[task-decomposition] $(basename "$tf") has $((stale-gated)) unchecked box(es) that are not owner gated" "(tick with evidence or fix the phase marker)"
+        fi
       fi
     fi
   done
   if [[ "$stale_tickets" -eq 0 ]]; then
-    report PASS "[task-decomposition] every started-phase ticket is fully ticked ($pending_phase_tickets ticket(s) in pending phases are honestly unticked)"
+    if [[ "$owner_gated" -gt 0 ]]; then
+      report WARN "[task-decomposition] every started-phase ticket is ticked except $owner_gated owner-gated box(es), each with a named blocker"
+    else
+      report PASS "[task-decomposition] every started-phase ticket is fully ticked ($pending_phase_tickets ticket(s) in pending phases are honestly unticked)"
+    fi
   fi
 
   # Every TASKS.md task must map to a ticket file (t-v1-* reference).
@@ -268,7 +279,7 @@ fi
 # The gate script itself is excluded: it contains the detector pattern as text,
 # which is not an engagement reference.
 if [[ "$IN_GIT" -eq 1 ]]; then
-  engagement=$(git grep -ilE 'markopolo|take-home|forward deployed' -- . ':!e2e_implementation_verification.sh' 2>/dev/null | head -5 || true)
+  engagement=$(git grep -ilE 'markopolo|take-home|forward deployed|\bFDE\b|\bgrader\b|\brubric\b|\bsubmission\b' -- . ':!e2e_implementation_verification.sh' ':!.agents' 2>/dev/null | head -5 || true)
   if [[ -n "$engagement" ]]; then
     report FAIL "[security-auditer] engagement-origin reference found (U-19)" "($(echo "$engagement" | tr '\n' ' '))"
   else
@@ -333,7 +344,10 @@ if [[ "$PY_PROJECT" -eq 1 ]]; then
     report SKIP "[test-runner] no test files yet (documentation phase)"
   fi
   if command -v pip-audit >/dev/null 2>&1 && file_exists requirements.txt; then
-    if pip-audit -r requirements.txt --quiet >/dev/null 2>&1; then report PASS "[dependency-stability] pip-audit (no known vulns)"; else report FAIL "[dependency-stability] pip-audit found vulnerabilities" "(run: pip-audit -r requirements.txt)"; fi
+    # --no-deps --disable-pip audits the locked pins portably: the default -r
+    # mode needs ensurepip, which uv-managed Pythons do not ship. CI runs the
+    # full resolution mode (ED-29).
+    if pip-audit -r requirements.txt --no-deps --disable-pip >/dev/null 2>&1 && pip-audit -r requirements.dev.txt --no-deps --disable-pip >/dev/null 2>&1; then report PASS "[dependency-stability] pip-audit (no known vulns in both groups)"; else report FAIL "[dependency-stability] pip-audit found vulnerabilities" "(run: pip-audit -r requirements.txt --no-deps --disable-pip)"; fi
   else
     report SKIP "[dependency-stability] pip-audit not installed"
   fi

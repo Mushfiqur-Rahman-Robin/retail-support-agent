@@ -1,0 +1,25 @@
+sequenceDiagram
+    participant C as Customer
+    participant W as POST /webhook
+    participant S as Supervisor
+    participant G as Guardrail in
+    participant L as LLM agents
+    participant H as Handlers
+    participant DB as PostgreSQL
+    participant O as Guardrail out
+    C->>W: event line (bangla, honey delivery)
+    W->>DB: insert event (unique arbitrates)
+    W->>S: process
+    S->>DB: claim conversation, seq check
+    S->>G: screens (rule based)
+    G-->>S: pass
+    S->>L: language detect (heuristic: bn)
+    S->>L: intent extract (status)
+    S->>H: order_status(own scope)
+    H->>DB: scoped query (tenant, phone)
+    DB-->>H: order facts
+    S->>L: compose reply (facts, bn)
+    S->>O: check draft against facts
+    O-->>S: pass
+    S->>DB: decision + audit + kpi rows
+    S-->>C: 200 reply in Bangla

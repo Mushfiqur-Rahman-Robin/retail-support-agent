@@ -1,0 +1,20 @@
+sequenceDiagram
+    participant P as Worker
+    participant M as mock_payments
+    participant DB as PostgreSQL
+    P->>M: POST /refund (key K, attempt 1)
+    M--xP: 429 or 500 or read timeout
+    alt 429 or 500 (retryable, attempts < 2)
+        P->>M: POST /refund (same key K, attempt 2)
+        M-->>P: 200 record
+        P->>DB: succeeded
+    else read timeout (unknown)
+        P->>DB: provider_unknown, run_after backoff
+        P->>M: same key retry or GET /refunds reconcile
+        M-->>P: same record (idempotent) or ledger truth
+        P->>DB: succeeded (never a second refund)
+    else 409 or 400 (defect)
+        P->>DB: permanent_rejected, hold, alert
+    else ledger mismatch on reconciliation
+        P->>DB: hold and alert, staff resolves with the audit trail
+    end

@@ -1,0 +1,13 @@
+sequenceDiagram
+    participant Ops as Operator (or CI)
+    participant App as App container
+    participant DB as PostgreSQL
+    participant M as mock_payments
+    Ops->>App: kill -9 mid provider call
+    App->>DB: refund stuck provider_pending
+    Ops->>App: restart
+    App->>DB: startup recovery sweep (claim pending and unknown)
+    App->>M: POST /refund with original key
+    M-->>App: 200 same record (idempotent replay)
+    App->>DB: succeeded, audited
+    Note over App,M: every pending action finishes or reports correctly

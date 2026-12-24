@@ -1,0 +1,12 @@
+sequenceDiagram
+    participant C as Customer
+    participant S as Supervisor
+    participant DB as PostgreSQL
+    participant A as Approver
+    participant P as Worker
+    C->>S: refund request (saree order, BDT 6,800)
+    S->>DB: action_request(pending_approval, no customer confirm needed)
+    S-->>C: Banglish reply: requested, pending approval
+    A->>DB: POST /api/v1/approvals/{id}/approve (version guard)
+    DB->>P: outbox refund_execute (same transaction)
+    P->>P: provider call with idempotency key

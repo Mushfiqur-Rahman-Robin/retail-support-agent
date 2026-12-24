@@ -115,7 +115,7 @@ Use **Redis Stack** with RedisVL's `SemanticCache` for semantic caching of LLM r
 ### Architecture
 Implement a **layered cache**:
 1. **Tier 1 — exact-match cache** (Redis, content-hash key). Zero false positives, single-digit ms. Misses fall through.
-2. **Tier 2 — semantic cache** (Redis Stack vector search, cosine similarity). Catches paraphrased questions. 
+2. **Tier 2 — semantic cache** (Redis Stack vector search, cosine similarity). Catches paraphrased questions.
 3. **Tier 3 — the LLM** (after prefix caching discounts). On completion, write the response back to Tier 1 and Tier 2.
 
 ### Configuration

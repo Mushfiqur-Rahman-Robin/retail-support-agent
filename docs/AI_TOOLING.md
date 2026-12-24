@@ -14,11 +14,12 @@ This note says which AI coding tools helped build this repository, where they we
 | Product requirements (docs/PRD.md) | Drafted from the product brief and the product owner's instructions | Two independent audit passes, line by line against the shipped data, plus script verified counts. All findings fixed before review |
 | Data analysis (orders.csv, events.jsonl, the incident log) | Wrote the recount and normalization scripts, summarized the incident log | The scripts were run and their outputs read directly. Every number in the documentation traces to a script run or a file read |
 | Provider facts (caching behavior and pricing shape) | Collected current documentation claims | Recorded as configuration with a verification date, never hardcoded as truth in code |
+| Engineering doc set (SPEC, ARCHITECTURE, SYSTEM_DESIGN, PLANNING, decisions, tickets, tooling) | Drafted and structured | Three independent audit passes (requirements alignment, cross document consistency, style and public readiness): 73 findings, all applied before review. The e2e gate, mkdocs strict build, compose validation and pre-commit run as recorded evidence |
 | Repository scaffolding and workflow rules | Composed configuration and standing rules | Checked by running the gates (lint, pre-commit, secret scans) before anything landed |
 
 ## Where it was wrong
 
-Two concrete examples caught during the requirements review, both corrected before approval:
+Concrete examples caught during the documentation review, both corrected before approval:
 
 1. The draft PRD stated that 24 order rows had a missing status. A recount script run over orders.csv found 27 raw rows, which become 26 unique orders once the exact duplicate aurora ORD-1010 row is deduped. The document now carries the verified numbers.
 2. One audit pass claimed order ORD-2001 was a COD order, which would have broken the refund method rule for the flagship case. A direct check of orders.csv showed the payment method is bKash, so the claim was rejected and the rule was written against the real data instead.
