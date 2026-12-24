@@ -1,0 +1,463 @@
+"""Seed data ingestion cleaning pipeline (FR-05, SPEC Section 4.5).
+
+Pure domain logic: raw rows go in, a typed report with a decision per row
+comes out, and no function here performs I/O. Every raw row lands in exactly
+one of three buckets (fixed, rejected, undecided) whose counts always equal
+the raw row count exactly (AC-05.1). The bucket assignment rules, including
+the choices SPEC leaves open, are recorded in ED-40.
+"""
+
+import re
+from datetime import date
+from enum import StrEnum
+from fractions import Fraction
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from src.domain.errors import InvalidPhoneError
+from src.domain.phone import normalize_bangladeshi_phone
+from src.domain.values import OrderStatus, PaymentMethod
+
+KNOWN_TENANT_CODES: frozenset[str] = frozenset({"aurora", "bytekart", "greenleaf"})
+"""The three seed tenants (SPEC Section 6 tenants seed)."""
+
+SLASH_DATE_PATTERN: str = r"^(\d{2})/(\d{2})/(\d{4})$"
+ISO_DATE_PATTERN: str = r"^(\d{4})-(\d{2})-(\d{2})$"
+TEXTUAL_DATE_PATTERN: str = r"^(\d{1,2}) ([A-Za-z]{3}) (\d{4})$"
+MONTH_ABBREVIATIONS: dict[str, int] = {
+    "jan": 1,
+    "feb": 2,
+    "mar": 3,
+    "apr": 4,
+    "may": 5,
+    "jun": 6,
+    "jul": 7,
+    "aug": 8,
+    "sep": 9,
+    "oct": 10,
+    "nov": 11,
+    "dec": 12,
+}
+INTEGER_PATTERN: str = r"^-?\d+$"
+NON_NEGATIVE_INTEGER_PATTERN: str = r"^\d+$"
+
+
+class CleaningOutcome(StrEnum):
+    """The bucket a raw row lands in: accepted (fixed), rejected, quarantined."""
+
+    ACCEPTED = "accepted"
+    REJECTED = "rejected"
+    QUARANTINED = "quarantined"
+
+
+class CleaningChange(StrEnum):
+    """One recorded fix or flag on a raw row."""
+
+    PHONE_NORMALIZED = "phone_normalized"
+    ORDER_DATE_NORMALIZED = "order_date_normalized"
+    DUPLICATE_ROW_DEDUPLICATED = "duplicate_row_deduplicated"
+    MISSING_STATUS_LOADED_AS_UNKNOWN = "missing_status_loaded_as_unknown"
+
+
+class CleaningReason(StrEnum):
+    """Why a row is rejected or quarantined (never guessed values)."""
+
+    UNKNOWN_TENANT = "unknown_tenant"
+    INVALID_PHONE = "invalid_phone"
+    NON_INTEGER_QUANTITY = "non_integer_quantity"
+    NON_POSITIVE_QUANTITY = "non_positive_quantity"
+    NON_INTEGER_TOTAL = "non_integer_total"
+    NEGATIVE_TOTAL = "negative_total"
+    IMPOSSIBLE_DATE = "impossible_date"
+    ZERO_TOTAL = "zero_total"
+    MISSING_STATUS = "missing_status"
+    UNKNOWN_STATUS_VALUE = "unknown_status_value"
+    UNKNOWN_PAYMENT_VALUE = "unknown_payment_value"
+    MISSING_ITEM = "missing_item"
+    NON_INTEGRAL_UNIT_PRICE = "non_integral_unit_price"
+    INCONSISTENT_UNIT_PRICE = "inconsistent_unit_price"
+
+
+class QualityFlags(BaseModel):
+    """What was fixed on a row, or why it is quarantined (SPEC Section 6)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    changes: tuple[CleaningChange, ...] = ()
+    quarantine_reason: CleaningReason | None = None
+
+    def as_database_payload(self) -> dict[str, str | tuple[str, ...]]:
+        """Serialize to the orders.quality_flags jsonb shape."""
+        payload: dict[str, str | tuple[str, ...]] = {}
+        if self.changes:
+            payload["changes"] = tuple(change.value for change in self.changes)
+        if self.quarantine_reason is not None:
+            payload["quarantine_reason"] = self.quarantine_reason.value
+        return payload
+
+
+class CleanedOrder(BaseModel):
+    """One order row as it will be stored (strict, money integer BDT)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    tenant_code: str = Field(min_length=1)
+    order_id: str = Field(min_length=1)
+    phone_e164: str = Field(min_length=1)
+    item: str = Field(min_length=1)
+    qty: int = Field(gt=0)
+    total_bdt: int = Field(ge=0)
+    order_date: date
+    status: OrderStatus
+    payment_method: PaymentMethod
+    quality_flags: QualityFlags
+
+
+class RowDecision(BaseModel):
+    """The cleaning outcome for one raw row, with its evidence."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    row_number: int = Field(ge=1)
+    tenant_code: str = ""
+    order_id: str = ""
+    outcome: CleaningOutcome
+    changes: tuple[CleaningChange, ...] = ()
+    reason: CleaningReason | None = None
+    order: CleanedOrder | None = None
+
+
+class IngestionReport(BaseModel):
+    """The complete, deterministic result of one ingestion pass."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    raw_row_count: int = Field(ge=0)
+    source_sha256: str = Field(min_length=1)
+    fixed_count: int = Field(ge=0)
+    rejected_count: int = Field(ge=0)
+    undecided_count: int = Field(ge=0)
+    decisions: tuple[RowDecision, ...] = ()
+
+    @property
+    def stored_orders(self) -> tuple[CleanedOrder, ...]:
+        """The orders the pipeline writes: accepted plus quarantined rows."""
+        return tuple(
+            decision.order for decision in self.decisions if decision.order is not None
+        )
+
+
+def _parse_order_date(raw_date: str) -> date | None:
+    """Parse the three accepted date shapes, day first for slashes."""
+    iso_match = re.fullmatch(ISO_DATE_PATTERN, raw_date)
+    if iso_match:
+        try:
+            return date(
+                int(iso_match.group(1)),
+                int(iso_match.group(2)),
+                int(iso_match.group(3)),
+            )
+        except ValueError:
+            return None
+    slash_match = re.fullmatch(SLASH_DATE_PATTERN, raw_date)
+    if slash_match:
+        try:
+            return date(
+                int(slash_match.group(3)),
+                int(slash_match.group(2)),
+                int(slash_match.group(1)),
+            )
+        except ValueError:
+            return None
+    textual_match = re.fullmatch(TEXTUAL_DATE_PATTERN, raw_date)
+    if textual_match:
+        month = MONTH_ABBREVIATIONS.get(textual_match.group(2).lower())
+        if month is None:
+            return None
+        try:
+            return date(int(textual_match.group(3)), month, int(textual_match.group(1)))
+        except ValueError:
+            return None
+    return None
+
+
+def _clean_one_row(row_number: int, raw_row: dict[str, str]) -> RowDecision:
+    """Apply every cleaning rule to one raw row, collecting all evidence."""
+    _ = row_number
+    tenant_code = (raw_row.get("tenant") or "").strip()
+    order_id = (raw_row.get("order_id") or "").strip()
+    raw_phone = (raw_row.get("phone") or "").strip()
+    item = (raw_row.get("item") or "").strip()
+    raw_qty = (raw_row.get("qty") or "").strip()
+    raw_total = (raw_row.get("total_bdt") or "").strip()
+    raw_order_date = (raw_row.get("order_date") or "").strip()
+    raw_status = (raw_row.get("status") or "").strip()
+    raw_payment = (raw_row.get("payment") or "").strip()
+
+    reject_reasons: list[CleaningReason] = []
+    quarantine_reasons: list[CleaningReason] = []
+    changes: list[CleaningChange] = []
+
+    if tenant_code not in KNOWN_TENANT_CODES:
+        quarantine_reasons.append(CleaningReason.UNKNOWN_TENANT)
+
+    phone_e164: str | None = None
+    try:
+        phone_e164 = normalize_bangladeshi_phone(raw_phone)
+        if phone_e164 != raw_phone:
+            changes.append(CleaningChange.PHONE_NORMALIZED)
+    except InvalidPhoneError:
+        reject_reasons.append(CleaningReason.INVALID_PHONE)
+        phone_e164 = None
+
+    qty: int | None = None
+    if not re.fullmatch(NON_NEGATIVE_INTEGER_PATTERN, raw_qty):
+        reject_reasons.append(CleaningReason.NON_INTEGER_QUANTITY)
+    else:
+        parsed_qty = int(raw_qty)
+        if parsed_qty <= 0:
+            reject_reasons.append(CleaningReason.NON_POSITIVE_QUANTITY)
+        else:
+            qty = parsed_qty
+
+    total_bdt: int | None = None
+    if not re.fullmatch(INTEGER_PATTERN, raw_total):
+        reject_reasons.append(CleaningReason.NON_INTEGER_TOTAL)
+    else:
+        parsed_total = int(raw_total)
+        if parsed_total < 0:
+            reject_reasons.append(CleaningReason.NEGATIVE_TOTAL)
+        elif parsed_total == 0:
+            quarantine_reasons.append(CleaningReason.ZERO_TOTAL)
+        else:
+            total_bdt = parsed_total
+
+    order_date: date | None = None
+    parsed_order_date = _parse_order_date(raw_order_date)
+    if parsed_order_date is None:
+        reject_reasons.append(CleaningReason.IMPOSSIBLE_DATE)
+    else:
+        order_date = parsed_order_date
+        if parsed_order_date.isoformat() != raw_order_date:
+            changes.append(CleaningChange.ORDER_DATE_NORMALIZED)
+
+    status = OrderStatus.UNKNOWN
+    if not raw_status:
+        quarantine_reasons.append(CleaningReason.MISSING_STATUS)
+        changes.append(CleaningChange.MISSING_STATUS_LOADED_AS_UNKNOWN)
+    else:
+        try:
+            status = OrderStatus(raw_status.lower())
+        except ValueError:
+            quarantine_reasons.append(CleaningReason.UNKNOWN_STATUS_VALUE)
+            status = OrderStatus.UNKNOWN
+
+    payment_method = PaymentMethod.COD
+    try:
+        payment_method = PaymentMethod(raw_payment.lower())
+    except ValueError:
+        quarantine_reasons.append(CleaningReason.UNKNOWN_PAYMENT_VALUE)
+
+    if not item:
+        quarantine_reasons.append(CleaningReason.MISSING_ITEM)
+
+    if (
+        total_bdt is not None
+        and qty is not None
+        and Fraction(total_bdt, qty).denominator != 1
+    ):
+        reject_reasons.append(CleaningReason.NON_INTEGRAL_UNIT_PRICE)
+
+    if reject_reasons:
+        return RowDecision(
+            row_number=row_number,
+            tenant_code=tenant_code,
+            order_id=order_id,
+            outcome=CleaningOutcome.REJECTED,
+            changes=tuple(changes),
+            reason=reject_reasons[0],
+        )
+
+    quarantine_reason = quarantine_reasons[0] if quarantine_reasons else None
+    cleaned_order = CleanedOrder(
+        tenant_code=tenant_code,
+        order_id=order_id,
+        phone_e164=phone_e164 or "",
+        item=item,
+        qty=int(qty or 0),
+        total_bdt=int(total_bdt or 0),
+        order_date=order_date or date(1970, 1, 1),
+        status=status,
+        payment_method=payment_method,
+        quality_flags=QualityFlags(
+            changes=tuple(changes), quarantine_reason=quarantine_reason
+        ),
+    )
+    if quarantine_reason is not None:
+        return RowDecision(
+            row_number=row_number,
+            tenant_code=tenant_code,
+            order_id=order_id,
+            outcome=CleaningOutcome.QUARANTINED,
+            changes=tuple(changes),
+            reason=quarantine_reason,
+            order=cleaned_order,
+        )
+    return RowDecision(
+        row_number=row_number,
+        tenant_code=tenant_code,
+        order_id=order_id,
+        outcome=CleaningOutcome.ACCEPTED,
+        changes=tuple(changes),
+        reason=None,
+        order=cleaned_order,
+    )
+
+
+def _dedupe_exact_rows(
+    decisions: list[RowDecision], raw_rows: list[dict[str, str]]
+) -> None:
+    """Mark every exact duplicate copy as deduplicated (accepted, not stored)."""
+    seen_rows: set[tuple[tuple[str, str], ...]] = set()
+    for decision, raw_row in zip(decisions, raw_rows, strict=True):
+        fingerprint = tuple(
+            sorted((key, value.strip()) for key, value in raw_row.items())
+        )
+        if fingerprint in seen_rows:
+            deduplicated = decision.model_copy(
+                update={
+                    "outcome": CleaningOutcome.ACCEPTED,
+                    "changes": (
+                        *decision.changes,
+                        CleaningChange.DUPLICATE_ROW_DEDUPLICATED,
+                    ),
+                    "reason": None,
+                    "order": None,
+                }
+            )
+            decisions[decision.row_number - 1] = deduplicated
+        else:
+            seen_rows.add(fingerprint)
+
+
+def _enforce_unit_price_consistency(decisions: list[RowDecision]) -> None:
+    """Quarantine rows whose implied unit price is inconsistent for their item."""
+    prices_by_item: dict[tuple[str, str], set[int]] = {}
+    for decision in decisions:
+        order = decision.order
+        if order is None or decision.reason is not None:
+            continue
+        unit_price = order.total_bdt // order.qty
+        prices_by_item.setdefault((order.tenant_code, order.item.lower()), set()).add(
+            unit_price
+        )
+    for decision in decisions:
+        order = decision.order
+        if order is None or decision.reason is not None:
+            continue
+        unit_price = order.total_bdt // order.qty
+        item_prices = prices_by_item[(order.tenant_code, order.item.lower())]
+        if len(item_prices) > 1 and unit_price != min(item_prices):
+            quarantined = decision.model_copy(
+                update={
+                    "outcome": CleaningOutcome.QUARANTINED,
+                    "reason": CleaningReason.INCONSISTENT_UNIT_PRICE,
+                    "order": None,
+                }
+            )
+            decisions[decision.row_number - 1] = quarantined
+
+
+def clean_orders(raw_rows: list[dict[str, str]], source_sha256: str) -> IngestionReport:
+    """Clean every raw row and produce the deterministic report.
+
+    The per row decisions keep their file order, so the rendered report is
+    byte identical for the same input file.
+    """
+    decisions = [
+        _clean_one_row(row_number, raw_row)
+        for row_number, raw_row in enumerate(raw_rows, start=1)
+    ]
+    _dedupe_exact_rows(decisions, raw_rows)
+    _enforce_unit_price_consistency(decisions)
+    fixed_count = sum(
+        1 for decision in decisions if decision.outcome is CleaningOutcome.ACCEPTED
+    )
+    rejected_count = sum(
+        1 for decision in decisions if decision.outcome is CleaningOutcome.REJECTED
+    )
+    undecided_count = sum(
+        1 for decision in decisions if decision.outcome is CleaningOutcome.QUARANTINED
+    )
+    return IngestionReport(
+        raw_row_count=len(raw_rows),
+        source_sha256=source_sha256,
+        fixed_count=fixed_count,
+        rejected_count=rejected_count,
+        undecided_count=undecided_count,
+        decisions=tuple(decisions),
+    )
+
+
+def render_report_markdown(report: IngestionReport) -> str:
+    """Render the deterministic markdown report (same input, same bytes)."""
+    lines: list[str] = [
+        "# Data Cleaning Report",
+        "",
+        "| Field | Value |",
+        "|---|---|",
+        f"| Raw rows | {report.raw_row_count} |",
+        f"| Source sha256 | {report.source_sha256} |",
+        f"| Fixed (accepted) | {report.fixed_count} |",
+        f"| Rejected | {report.rejected_count} |",
+        f"| Undecided (quarantined) | {report.undecided_count} |",
+        f"| Accounting check | "
+        f"{report.fixed_count + report.rejected_count + report.undecided_count}"
+        f" == {report.raw_row_count} |",
+        "",
+    ]
+    changed = [
+        decision
+        for decision in report.decisions
+        if decision.changes
+        and not all(
+            change is CleaningChange.DUPLICATE_ROW_DEDUPLICATED
+            for change in decision.changes
+        )
+    ]
+    lines.append("## Fixed changes")
+    lines.append("")
+    lines.append("| Row | Tenant | Order | Change |")
+    lines.append("|---|---|---|---|")
+    for decision in changed:
+        for change in decision.changes:
+            if change is CleaningChange.DUPLICATE_ROW_DEDUPLICATED:
+                continue
+            lines.append(
+                f"| {decision.row_number} | {decision.tenant_code} | "
+                f"{decision.order_id} | {change.value} |"
+            )
+    lines.append("")
+    lines.append("## Rejected rows")
+    lines.append("")
+    lines.append("| Row | Tenant | Order | Reason |")
+    lines.append("|---|---|---|---|")
+    for decision in report.decisions:
+        if decision.outcome is CleaningOutcome.REJECTED:
+            lines.append(
+                f"| {decision.row_number} | {decision.tenant_code} | "
+                f"{decision.order_id} | {decision.reason.value if decision.reason else ''} |"
+            )
+    lines.append("")
+    lines.append("## Quarantined rows (undecided, fail closed)")
+    lines.append("")
+    lines.append("| Row | Tenant | Order | Reason |")
+    lines.append("|---|---|---|---|")
+    for decision in report.decisions:
+        if decision.outcome is CleaningOutcome.QUARANTINED:
+            lines.append(
+                f"| {decision.row_number} | {decision.tenant_code} | "
+                f"{decision.order_id} | {decision.reason.value if decision.reason else ''} |"
+            )
+    lines.append("")
+    return "\n".join(lines)

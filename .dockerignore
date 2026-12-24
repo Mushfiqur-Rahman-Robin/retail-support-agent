@@ -25,6 +25,7 @@ project_docs
 load
 *.md
 !README.md
+!data/seed/policies/*.md
 docker-compose*.yml
 Dockerfile
 .dockerignore
