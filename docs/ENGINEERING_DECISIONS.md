@@ -78,6 +78,8 @@ Every decision here is binding for the SPEC, ARCHITECTURE, tickets, and code. If
 
 **ED-36 Observability stack per U-07.** structlog JSON logs to stdout, OpenTelemetry spans on the OTLP protocol, exporter target from configuration. Pydantic Logfire attaches through the standard OTLP protocol by pointing the exporter at the Logfire region endpoint: no Logfire SDK is required in the application, keeping dependencies lean and the viewer swappable. Everything exported is masked: phones masked, message text omitted or truncated, full fidelity stays in the database for audit. Backed by: logging-and-tracing skill, PRD U-07.
 
+**ED-37 Dev stack host ports (owner decision, 2026-12-24).** The development stack maps Postgres to host port 5434 and Redis to host port 6381 (previously 5433 and 6380). The product owner chose the remap on 2026-12-24 because another project's dev database and Redis keep those original host ports on the same machine. Application port 8000 and the payments mock port 9000 are unchanged. Host side commands set POSTGRES_HOST=localhost, POSTGRES_PORT=5434, REDIS_URL=redis://localhost:6381/0, as MUST_DO_CHECKS Section 4 records.
+
 ## 3. Best practice guardrails (non negotiable)
 
 1. Docstrings on every public module, class, function, and method (PEP 257), no comments on the obvious, no commented out code.

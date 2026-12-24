@@ -11,6 +11,7 @@ All notable changes to this project are documented here. The format follows Keep
 
 ### Changed
 
+- Dev stack host ports remapped to Postgres 5434 and Redis 6381 (ED-37, owner decision): the original 5433 and 6380 belong to another project's running stack on this machine. MUST_DO_CHECKS Section 4 and the README quickstart carry the new values.
 - Quickstart runs the stack through the compose app service (migrations, ingestion and server in one step), with host-side alternatives documented for the remapped ports.
 
 ### Added

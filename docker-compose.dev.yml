@@ -1,7 +1,7 @@
 # ---------------------------------------------------------------------------
 # Retail Support Agent - full dev stack (backend + postgres + redis + payments).
 # Host ports are remapped so locally installed services never clash:
-# Postgres 5433, Redis 6380, app 8000, mock payments 9000.
+# Postgres 5434, Redis 6381, app 8000, mock payments 9000 (ED-37).
 # Secrets come from the repository .env (never hardcoded here).
 # ---------------------------------------------------------------------------
 services:
@@ -13,7 +13,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rsa_dev_password}
       POSTGRES_DB: ${POSTGRES_DB:-retail_support}
     ports:
-      - "5433:5432"
+      - "5434:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -26,7 +26,7 @@ services:
     image: redis/redis-stack-server:7.2.0-v10
     container_name: rsa_redis
     ports:
-      - "6380:6379"
+      - "6381:6379"
     volumes:
       - redis_data:/data
     healthcheck:
