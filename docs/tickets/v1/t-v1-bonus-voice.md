@@ -1,6 +1,6 @@
 # t-v1-bonus-voice: Bangla voice message (BON-3)
 
-Phase: Stretch (pending)
+Phase: Stretch (in scope, gated)
 
 ## Source
 - PRD: bonus item 2, ED-14

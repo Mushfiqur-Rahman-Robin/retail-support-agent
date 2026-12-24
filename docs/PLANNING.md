@@ -19,7 +19,7 @@ The PRD is approved and locked. This plan turns it into ordered, gated work. Eve
 | Day 1, foundations and data | Config module, schema and migrations, seed ingestion with cleaning report, webhook with validation dedup ordering identity, LLM adapters with prompt store, order lookup, language tiers, observability records | Ingestion report matches the seed numbers, webhook contract demonstrable, integration tests green | pending |
 | Day 2, actions and money | Cancel with confirmation gate, address change, refund state machine with idempotency and recovery, approval page and API, guardrails, policy versioning, caching and rate limits, audit and KPI records, staff auth, analytics page | Money invariants and guardrail tests green, coverage gates met | pending |
 | Day 3, proof and release | Evaluation suite and report, Locust load test and report, chaos drill, CI v2 with the eval gate blocking release, image publish, live deploy with rollback drill, companion deliverables, README verified under 10 minutes, video script | Everything in PRD Section 17 green | pending |
-| Stretch, bonuses | Alerts increment, vision, voice, red team generator, in that order | Only when the core is deployed, evaluated, load tested, with time left. Drop in reverse order if the timebox threatens the core | pending |
+| Stretch, bonuses | Alerts increment, vision, voice, red team generator, in that order | In scope per the owner instruction of 2026-12-24, gated: only when the core is deployed, evaluated, load tested, with time left. Drop in reverse order if the timebox threatens the core | pending |
 | After delivery | RETRO.md and handover notes | Before repository handover | pending |
 
 ## 3. Work breakdown by day
@@ -66,7 +66,7 @@ The PRD is approved and locked. This plan turns it into ordered, gated work. Eve
 | SCALING.md, CODE_REVIEW.md, TEAM_PLAN.md, CLIENT_UPDATE.md, POSTMORTEM.md | t-v1-companion |
 | README verified on a fresh clone, demo page polish, video script | t-v1-readme-demo |
 
-### Stretch: bonuses (ED-14)
+### Stretch: bonuses (ED-14, in scope per owner instruction 2026-12-24)
 
 | Task | Ticket | Value |
 |---|---|---|

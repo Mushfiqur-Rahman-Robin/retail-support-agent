@@ -1,6 +1,6 @@
 # t-v1-bonus-redteam: Red team generator (BON-4)
 
-Phase: Stretch (pending)
+Phase: Stretch (in scope, gated)
 
 ## Source
 - PRD: bonus item 4, ED-14
