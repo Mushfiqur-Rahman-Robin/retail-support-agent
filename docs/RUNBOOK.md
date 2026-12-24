@@ -56,8 +56,6 @@ TAG=<sha> ./deploy/rollback.sh                # or an explicit tag
 
 deploy.sh records the previous revision in .previous_revision on every successful deploy, so rollback.sh always has a target. Migrations follow expand then contract, so an application rollback never needs a schema rollback. Record every rollback in the incident log.
 
-Migrations follow expand then contract, so an application rollback never needs a schema rollback. Record every rollback in the incident log.
-
 ## 5. Policy publish (no redeploy)
 
 ```

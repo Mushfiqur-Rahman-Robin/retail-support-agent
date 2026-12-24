@@ -184,6 +184,13 @@ warn_unused_configs = true
 show_error_codes = true
 pretty = true
 
+[[tool.mypy.overrides]]
+# asyncpg 0.32 ships no py.typed marker; its API surface is exercised by the
+# integration tests against the real database, and the SQLAlchemy layer that
+# wraps it is fully typed.
+module = "asyncpg"
+ignore_missing_imports = true
+
 # ---------------------------------------------------------------------------
 # pyright: complementary strict checker
 # ---------------------------------------------------------------------------
@@ -214,6 +221,7 @@ addopts = [
     "--cov-report=xml",
 ]
 asyncio_default_fixture_loop_scope = "function"
+asyncio_mode = "auto"
 markers = [
     "slow: marks tests as slow (deselect with -m 'not slow')",
     "integration: marks tests that need the compose stack",

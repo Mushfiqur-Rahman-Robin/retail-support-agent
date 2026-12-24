@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows Keep
 
 ### Added
 
+- Initial schema migration (src/alembic, revision 0001): all 16 SPEC Section 6 tables as Postgres enums and constraints, tenant scoped keys with ON DELETE RESTRICT everywhere, the append only audit_events enforcement (revoke plus trigger), aggressive autovacuum on the outbox and events tables (ED-34), the five ticket named indexes, and the seed rows for the three tenants and the four policy versions with their internal effective dates. The two SPEC unspecified enum value sets are recorded in ED-38.
 - Typed configuration module (src/config): every SPEC Section 18 key parsed and validated at startup (ED-24), staff identity list with argon2id hash checks (ED-25), and the built-in LLM pricing table with provider rates verified on 2026-12-24 and pinned with that date (ED-07, ED-23).
 - Rendered PNG figures for all eight system design diagrams (2x scale), generated from the committed Mermaid sources by scripts/render-diagrams.sh, and embedded in docs/SYSTEM_DESIGN.md so every viewer shows them identically (ED-35).
 
