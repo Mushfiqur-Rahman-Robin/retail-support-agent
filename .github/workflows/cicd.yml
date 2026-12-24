@@ -133,6 +133,17 @@ jobs:
           POSTGRES_HOST: localhost
           POSTGRES_PORT: "5432"
           POSTGRES_DB: retail_support_ci
+          REDIS_URL: redis://localhost:6379/0
+          # Placeholders satisfy the required Settings fields; the pinned
+          # model id must exist in the pricing table so startup validation
+          # passes and cost accounting stays honest (ED-07, FR-25).
+          DEFAULT_LLM_PROVIDER: openrouter
+          OPENROUTER_API_KEY: ci-placeholder-key  # pragma: allowlist secret
+          OPENROUTER_MODEL: google/gemini-2.5-flash-lite
+          GEMINI_API_KEY: ci-placeholder-key  # pragma: allowlist secret
+          GEMINI_MODEL: gemini-2.5-flash-lite
+          STAFF_SESSION_SECRET: ci-only-signing-secret-not-for-production  # pragma: allowlist secret
+          STAFF_USERS_JSON: '[]'
         run: |
           if [ -d src/alembic ] || [ -f alembic.ini ]; then alembic upgrade head; else echo "no migrations yet (documentation phase), skipped honestly"; fi
       - name: Run tests (coverage gate >= 80)
@@ -147,9 +158,9 @@ jobs:
           REDIS_URL: redis://localhost:6379/0
           DEFAULT_LLM_PROVIDER: openrouter
           OPENROUTER_API_KEY: ci-placeholder-key  # pragma: allowlist secret
-          OPENROUTER_MODEL: ci-placeholder-model
+          OPENROUTER_MODEL: google/gemini-2.5-flash-lite
           GEMINI_API_KEY: ci-placeholder-key  # pragma: allowlist secret
-          GEMINI_MODEL: ci-placeholder-model
+          GEMINI_MODEL: gemini-2.5-flash-lite
           STAFF_SESSION_SECRET: ci-only-signing-secret-not-for-production  # pragma: allowlist secret
           STAFF_USERS_JSON: '[]'
         run: pytest --cov-fail-under=80 --junitxml=pytest-report.xml
