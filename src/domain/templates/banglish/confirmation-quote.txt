@@ -1,1 +1,1 @@
-Nishchit korte: {action_summary}. Egate yes likhun, batil korte no likhun.
+Nishchit korte: {action_summary}. Eta batil kora jabe na. Egate yes likhun, batil korte no likhun.

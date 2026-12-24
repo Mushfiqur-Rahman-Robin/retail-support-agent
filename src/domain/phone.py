@@ -15,7 +15,6 @@ ACCEPTED_FORMAT_DIGITS: str = r"\d"
 PLUS_FORM_PATTERN: str = r"^\+880(\d{10})$"
 BARE_COUNTRY_FORM_PATTERN: str = r"^880(\d{10})$"
 LOCAL_FORM_PATTERN: str = r"^0(\d{10})$"
-HYPHEN_LOCAL_FORM_PATTERN: str = r"^0(\d{2})-(\d{8})$"
 
 NORMALIZED_E164_PATTERN: str = r"^\+8801[3-9]\d{8}$"
 """+880 followed by a 1, an allocated operator digit (3 to 9) and 8 digits."""
@@ -34,10 +33,6 @@ def normalize_bangladeshi_phone(raw_phone: str) -> str:
         if match:
             digits = match.group(1)
             break
-    else:
-        hyphen_match = re.fullmatch(HYPHEN_LOCAL_FORM_PATTERN, raw_phone.strip())
-        if hyphen_match:
-            digits = hyphen_match.group(1) + hyphen_match.group(2)
     if digits is None:
         raise InvalidPhoneError(f"phone is not in an accepted format: {raw_phone!r}")
     normalized = f"+880{digits}"

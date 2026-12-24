@@ -9,12 +9,10 @@ supervisor, the config and the typed schemas, never infrastructure internals
 """
 
 import json
-import os
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from datetime import datetime
 
-import redis.asyncio as redis
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
@@ -35,17 +33,15 @@ from src.config import Settings, get_settings
 from src.domain.errors import InvalidPhoneError
 from src.domain.phone import normalize_bangladeshi_phone
 from src.infrastructure.database import build_engine
-
-APP_REVISION_ENV_KEY: str = "APP_REVISION"
-"""Build revision injected by the deployment; dev reports the literal dev."""
+from src.infrastructure.redis_client import build_redis_client
 
 HEALTHY: str = "ok"
 DEGRADED: str = "degraded"
 
 
-def read_revision() -> str:
+def read_revision(settings: Settings) -> str:
     """Report the deployed revision for /health and /version (FR-22)."""
-    return os.environ.get(APP_REVISION_ENV_KEY, "dev")
+    return settings.app_revision
 
 
 @asynccontextmanager
@@ -56,9 +52,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     app.state.engine = build_engine(settings)
     app.state.redis = None
     if settings.redis_url:
-        app.state.redis = redis.from_url(
-            settings.redis_url, socket_timeout=2, socket_connect_timeout=2
-        )
+        app.state.redis = build_redis_client(settings)
     try:
         yield
     finally:
@@ -87,6 +81,7 @@ def _build_routes() -> APIRouter:
 
 async def health(request: Request) -> JSONResponse:
     """Liveness plus dependency checks and the revision (SPEC Section 7)."""
+    settings: Settings = get_settings()
     engine: AsyncEngine = request.app.state.engine
     redis_client = request.app.state.redis
     dependencies: dict[str, str] = {}
@@ -109,7 +104,7 @@ async def health(request: Request) -> JSONResponse:
         status_code=200 if overall == HEALTHY else 503,
         content={
             "status": overall,
-            "revision": read_revision(),
+            "revision": read_revision(settings),
             "dependencies": dependencies,
         },
     )
@@ -117,7 +112,7 @@ async def health(request: Request) -> JSONResponse:
 
 async def version() -> dict[str, str]:
     """Report the build revision (FR-22)."""
-    return {"revision": read_revision()}
+    return {"revision": read_revision(get_settings())}
 
 
 async def _parse_webhook_body(request: Request) -> WebhookEventIn:

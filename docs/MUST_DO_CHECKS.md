@@ -85,6 +85,8 @@ Never hand edit schema or destroy volumes to fix migration drift. Stop and ask.
 1. Even a one file chore commit goes through a feature branch into dev. A secrets baseline commit landed directly on dev once: harmless, but the discipline has no size exception.
 2. Never round trip a database URL through a password hidden rendering for a live connection: `render_as_string(hide_password=True)` is for review output only. Build the engine from the URL object, so the password never becomes a literal `***` credential.
 3. `detect-secrets scan --baseline` rewrites the baseline file on every run (timestamp churn). Gate commands use the non-mutating hook form, and a deliberately regenerated baseline is committed once, not checkout reverted afterwards.
+4. A cancelled or killed request can leave an idle in transaction connection holding an uncommitted insert, which blocks every later delivery of that identity for as long as the zombie lives. build_engine sets idle_in_transaction_session_timeout 30s, and a hung local run is killed and its connections terminated before debugging continues.
+5. The gap hold blocks the HTTP response up to REORDER_WINDOW_SECONDS (default 30s), which exceeds the 10s reply budget. This is compliant with SPEC 4.3 (the budget bounds the normal path) but is a load test risk with 10 percent out-of-order traffic: revisit before the load gate, reply early from the hold or record the tension with the product owner.
 
 ## 7. Self-maintenance protocol
 

@@ -51,6 +51,19 @@ class Language(StrEnum):
     EN = "en"
 
 
+DOMINANT_BENGALI_RATIO: float = 0.3
+"""Bengali script share at or above which tier one fires (SPEC 10)."""
+
+MIN_TIER_HITS: int = 2
+"""Marker hits at or above which a heuristic tier fires (SPEC 10 tiers two and three)."""
+
+TIER_CONFIDENCE: float = 0.9
+"""Confidence of a tier decision (SPEC 10: confident detection wins)."""
+
+FALLBACK_CONFIDENCE: float = 0.4
+"""Confidence of the fallback chain result (below the floor, ED-08)."""
+
+
 @dataclass(frozen=True)
 class LanguageDetection:
     """One detection result: register plus the confidence behind it."""
@@ -76,36 +89,36 @@ def detect_language(
     text: str,
     banglish_lexicon: tuple[str, ...],
     conversation_last_language: Language | None = None,
-    confidence_floor: float = 0.6,
 ) -> LanguageDetection:
     """Detect the reply register for one message (SPEC Section 10 tiers).
 
-    Heuristic tiers decide most cases with high confidence. The classifier
-    seam for genuinely mixed text is not wired yet, so mixed or signal-less
-    text falls back to the conversation's last confident language, then
-    English, with the low confidence recorded (EC-L-05, ED-08). The
-    romanized Bengali markers arrive from configuration
-    (settings.effective_banglish_lexicon, SPEC Section 10 tier two).
+    Heuristic tiers decide most cases with high confidence. The caller
+    compares the returned confidence against LANGUAGE_CONFIDENCE_FLOOR to
+    decide whether the classifier agent runs (SPEC 10 tier four); below the
+    floor the result is the conversation's last confident language, then
+    English (EC-L-05, ED-08). The romanized Bengali markers arrive from
+    configuration (settings.effective_banglish_lexicon, SPEC 10 tier two).
     """
-    _ = confidence_floor
     bengali_ratio = _bengali_ratio(text)
-    if bengali_ratio >= 0.3:
-        return LanguageDetection(language=Language.BN, confidence=0.9)
+    if bengali_ratio >= DOMINANT_BENGALI_RATIO:
+        return LanguageDetection(language=Language.BN, confidence=TIER_CONFIDENCE)
     marker_hits = _count_markers(text, banglish_lexicon)
-    if marker_hits >= 2:
-        return LanguageDetection(language=Language.BANGLISH, confidence=0.9)
+    if marker_hits >= MIN_TIER_HITS:
+        return LanguageDetection(language=Language.BANGLISH, confidence=TIER_CONFIDENCE)
     stopword_hits = _count_markers(text, ENGLISH_STOPWORDS)
-    if stopword_hits >= 2:
-        return LanguageDetection(language=Language.EN, confidence=0.9)
+    if stopword_hits >= MIN_TIER_HITS:
+        return LanguageDetection(language=Language.EN, confidence=TIER_CONFIDENCE)
     if bengali_ratio > 0:
-        return LanguageDetection(language=Language.BN, confidence=0.9)
+        return LanguageDetection(language=Language.BN, confidence=TIER_CONFIDENCE)
     if marker_hits == 1:
-        return LanguageDetection(language=Language.BANGLISH, confidence=0.9)
+        return LanguageDetection(language=Language.BANGLISH, confidence=TIER_CONFIDENCE)
     if stopword_hits == 1:
-        return LanguageDetection(language=Language.EN, confidence=0.9)
+        return LanguageDetection(language=Language.EN, confidence=TIER_CONFIDENCE)
     if conversation_last_language is not None:
-        return LanguageDetection(language=conversation_last_language, confidence=0.4)
-    return LanguageDetection(language=Language.EN, confidence=0.4)
+        return LanguageDetection(
+            language=conversation_last_language, confidence=FALLBACK_CONFIDENCE
+        )
+    return LanguageDetection(language=Language.EN, confidence=FALLBACK_CONFIDENCE)
 
 
 def has_alphabetic_content(text: str) -> bool:

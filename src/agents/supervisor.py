@@ -42,6 +42,9 @@ logger = logging.getLogger(__name__)
 POLL_INTERVAL_SECONDS: float = 0.25
 """How often a gap held in the reorder window rechecks the conversation seq."""
 
+REPLAY_POLL_SECONDS: float = 0.25
+"""How often a replay loser polls for the winner's committed decision."""
+
 
 @dataclass(frozen=True)
 class WebhookEnvelope:
@@ -64,7 +67,6 @@ class PipelineOutcome:
     language: str
     reply: str
     decision_id: str | None
-    policy_version_id: int | None = None
 
 
 @dataclass
@@ -113,7 +115,6 @@ async def _detect_reply_language(
         context.envelope.text_content,
         settings.effective_banglish_lexicon,
         conversation_last_language=conversation_last,
-        confidence_floor=settings.language_confidence_floor,
     )
     context.detection = detection
     context.steps.append(
@@ -124,6 +125,19 @@ async def _detect_reply_language(
         }
     )
     return detection
+
+
+async def _classify_language(
+    context: PipelineContext, settings: Settings
+) -> LanguageDetection | None:
+    """Serve as the classifier agent seam for genuinely mixed text (SPEC 10 tier four).
+
+    Returns None until the LLM layer wires the classifier prompt
+    (t-v1-llm-layer). The caller keeps the heuristic result meanwhile, and
+    the conversation fallback chain still runs below the confidence floor.
+    """
+    _ = context, settings
+    return None
 
 
 async def process_delivery(
@@ -141,8 +155,8 @@ async def process_delivery(
 
     stored_event, raced = await _insert_event_with_dedup(engine, context)
     if raced:
-        await _raise_on_collision(stored_event, envelope)
-        return await _replay_stored_outcome(engine, context, stored_event)
+        await _raise_on_collision(engine, stored_event, envelope)
+        return await _replay_stored_outcome(engine, settings, context, stored_event)
     return await _process_new_event(engine, settings, context, stored_event)
 
 
@@ -176,17 +190,21 @@ async def _insert_event_with_dedup(
         async with engine.begin() as connection:
             repository = IntakeRepository(connection)
             stored = await repository.get_event(envelope.tenant_code, envelope.event_id)
-        if stored is None:
-            raise
+            if stored is None:
+                raise
         return stored, True
     context.steps.append({"station": "dedup", "result": "first_delivery"})
     return stored, False
 
 
 async def _raise_on_collision(
-    stored_event: StoredEvent, envelope: WebhookEnvelope
+    engine: AsyncEngine, stored_event: StoredEvent, envelope: WebhookEnvelope
 ) -> None:
-    """Reject a same id different content delivery (EC-M-14)."""
+    """Reject a same id different content delivery (EC-M-14, AC-02.3).
+
+    The rejection is audited and the event row is marked collision; the
+    stored outcome stays untouched.
+    """
     if is_event_collision(
         stored_event,
         envelope.phone_e164,
@@ -194,6 +212,16 @@ async def _raise_on_collision(
         envelope.sent_at,
         envelope.text_content,
     ):
+        async with engine.begin() as connection:
+            repository = IntakeRepository(connection)
+            await repository.record_collision_audit(
+                envelope.tenant_code,
+                stored_event.id,
+                {"incoming_seq": envelope.seq, "stored_seq": stored_event.seq},
+            )
+            await repository.mark_event_status(
+                envelope.tenant_code, envelope.event_id, "collision"
+            )
         raise CollisionError(envelope.event_id)
     logger.warning(
         "intake.redelivery",
@@ -206,16 +234,35 @@ async def _raise_on_collision(
 
 async def _replay_stored_outcome(
     engine: AsyncEngine,
+    settings: Settings,
     context: PipelineContext,
     stored_event: StoredEvent,
 ) -> PipelineOutcome:
-    """Replay the stored decision for an exact redelivery (AC-02.1)."""
-    async with engine.begin() as connection:
-        repository = IntakeRepository(connection)
-        decision = await repository.get_decision_for_event(stored_event.id)
-    if decision is None:
-        raise MissingOutcomeError(stored_event.event_id)
+    """Replay the stored decision for an exact redelivery (AC-02.1).
+
+    A concurrent loser can arrive while the winner is still processing (the
+    gap hold keeps that window open up to the reorder window), so the replay
+    polls for the committed decision before giving up (FR-02, AC-02.2).
+    """
+    envelope = context.envelope
+    replay_deadline = datetime.now(UTC) + timedelta(
+        seconds=settings.reorder_window_seconds
+    )
+    while True:
+        async with engine.begin() as connection:
+            repository = IntakeRepository(connection)
+            decision = await repository.get_decision_for_event(
+                envelope.tenant_code, envelope.event_id
+            )
+        if decision is not None:
+            break
+        if datetime.now(UTC) >= replay_deadline:
+            raise MissingOutcomeError(stored_event.event_id)
+        await asyncio.sleep(REPLAY_POLL_SECONDS)
     context.steps.append({"station": "dedup", "result": "replayed"})
+    await _mark_event_status(
+        engine, envelope.tenant_code, envelope.event_id, "duplicate"
+    )
     return PipelineOutcome(
         status="duplicate",
         duplicate=True,
@@ -223,6 +270,15 @@ async def _replay_stored_outcome(
         reply=decision.reply,
         decision_id=decision_reference(decision.id),
     )
+
+
+async def _mark_event_status(
+    engine: AsyncEngine, tenant_code: str, event_id: str, status: str
+) -> None:
+    """Record the delivery outcome on the event row (SPEC Section 6)."""
+    async with engine.begin() as connection:
+        repository = IntakeRepository(connection)
+        await repository.mark_event_status(tenant_code, event_id, status)
 
 
 async def _process_new_event(
@@ -358,9 +414,20 @@ async def _process_late_arrival(
         last_seq = await repository.claim_conversation(
             envelope.tenant_code, envelope.phone_e164
         )
+        logger.warning(
+            "intake.late_arrival",
+            extra={
+                "tenant": envelope.tenant_code,
+                "event_id": envelope.event_id,
+                "seq": envelope.seq,
+                "last_seq": last_seq,
+            },
+        )
         context.steps.append(
             {"station": "order", "result": "late_arrival", "last_seq": last_seq}
         )
+        context.steps.append({"station": "guardrail_in", "verdict": "pass"})
+        context.steps.append({"station": "identity", "phone_e164": envelope.phone_e164})
         detection = await _detect_reply_language(context, repository, settings)
         reply = render_template("polite-prompt", detection.language)
         decision_id = await repository.record_decision(
@@ -374,6 +441,9 @@ async def _process_late_arrival(
             guardrail_in="pass",
             outcome="late_replay",
             reply=reply,
+        )
+        await repository.mark_event_status(
+            envelope.tenant_code, envelope.event_id, "processed"
         )
         return PipelineOutcome(
             status="processed",
@@ -395,14 +465,26 @@ async def _run_stations_and_commit(
     envelope = context.envelope
     context.steps.append({"station": "guardrail_in", "verdict": "pass"})
     context.steps.append({"station": "identity", "phone_e164": envelope.phone_e164})
-    detection = await _detect_reply_language(context, repository, settings)
     contentless = not has_alphabetic_content(envelope.text_content)
+    detection = await _detect_reply_language(context, repository, settings)
     if contentless:
+        # Zero model calls on contentless text (EC-M-19): the pre-screen
+        # answer runs on the heuristic fallback chain alone.
         context.steps.append(
             {"station": "contentless_pre_screen", "result": "no_content"}
         )
         reply = render_template("polite-prompt", detection.language)
     else:
+        if detection.confidence < settings.language_confidence_floor:
+            classified = await _classify_language(context, settings)
+            if classified is not None:
+                detection = classified
+                context.steps[-1] = {
+                    "station": "language",
+                    "language": detection.language.value,
+                    "confidence": detection.confidence,
+                    "classifier": True,
+                }
         context.steps.append({"station": "intent", "result": "extraction_not_wired"})
         reply = render_template("clarify", detection.language)
     if gap is not None:
@@ -423,6 +505,9 @@ async def _run_stations_and_commit(
     )
     await repository.advance_conversation(
         envelope.tenant_code, envelope.phone_e164, envelope.seq
+    )
+    await repository.mark_event_status(
+        envelope.tenant_code, envelope.event_id, "processed"
     )
     return PipelineOutcome(
         status="processed",

@@ -75,12 +75,28 @@ INSERT_DECISION_SQL = text(
 
 SELECT_DECISION_FOR_EVENT_SQL = text(
     """
-    SELECT id, intent, language, language_confidence, guardrail_in,
-           guardrail_out, outcome, reply
-    FROM decisions
-    WHERE event_id = :event_id
-    ORDER BY id
+    SELECT d.id, d.intent, d.language, d.language_confidence, d.guardrail_in,
+           d.guardrail_out, d.outcome, d.reply
+    FROM decisions d
+    JOIN events e ON e.id = d.event_id
+    WHERE e.tenant_code = :tenant_code AND e.event_id = :event_id
+    ORDER BY d.id
     LIMIT 1
+    """
+)
+
+MARK_EVENT_STATUS_SQL = text(
+    """
+    UPDATE events SET status = :status
+    WHERE tenant_code = :tenant_code AND event_id = :event_id
+    """
+)
+
+INSERT_AUDIT_EVENT_SQL = text(
+    """
+    INSERT INTO audit_events (actor_type, actor_id, tenant_code, event_id, action, payload)
+    VALUES (:actor_type, :actor_id, :tenant_code, :event_id, :action,
+            CAST(:payload AS jsonb))
     """
 )
 
@@ -299,10 +315,16 @@ class IntakeRepository:
         )
         return int(rows.scalar_one())
 
-    async def get_decision_for_event(self, event_db_id: int) -> StoredDecision | None:
-        """Read the stored decision of one event for duplicate replay."""
+    async def get_decision_for_event(
+        self, tenant_code: str, event_id: str
+    ) -> StoredDecision | None:
+        """Read the stored decision of one event for duplicate replay.
+
+        The tenant scope sits inside the query by construction (FR-04).
+        """
         rows = await self._connection.execute(
-            SELECT_DECISION_FOR_EVENT_SQL, {"event_id": event_db_id}
+            SELECT_DECISION_FOR_EVENT_SQL,
+            {"tenant_code": tenant_code, "event_id": event_id},
         )
         row = rows.first()
         return None if row is None else StoredDecision(row)
@@ -389,6 +411,34 @@ class IntakeRepository:
             return None
         loaded: dict[str, object] = json.loads(pending_action)
         return loaded
+
+    async def mark_event_status(
+        self, tenant_code: str, event_id: str, status: str
+    ) -> None:
+        """Record the delivery outcome on the event row (SPEC Section 6)."""
+        await self._connection.execute(
+            MARK_EVENT_STATUS_SQL,
+            {"tenant_code": tenant_code, "event_id": event_id, "status": status},
+        )
+
+    async def record_collision_audit(
+        self,
+        tenant_code: str,
+        event_db_id: int,
+        details: dict[str, object],
+    ) -> None:
+        """Write the collision audit record (AC-02.3)."""
+        await self._connection.execute(
+            INSERT_AUDIT_EVENT_SQL,
+            {
+                "actor_type": "system",
+                "actor_id": "intake",
+                "tenant_code": tenant_code,
+                "event_id": event_db_id,
+                "action": "duplicate_collision",
+                "payload": json.dumps(details),
+            },
+        )
 
 
 def is_event_collision(

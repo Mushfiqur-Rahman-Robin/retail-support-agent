@@ -6,6 +6,7 @@ and every delivery uses unique event ids so the suite is deterministic on an
 already exercised database.
 """
 
+import os
 import time
 from collections.abc import Iterator
 
@@ -53,6 +54,11 @@ def _event(
     }
 
 
+def _run_phone() -> str:
+    """One fresh identity per test run, so reruns never inherit seq state."""
+    return f"+88017{RUN_SUFFIX}"
+
+
 class TestWebhookContract:
     def test_processed_reply_carries_the_spec_shape(self, client: TestClient) -> None:
         payload = _event("w-intake-ok", 1, "hello, can you help me please")
@@ -93,12 +99,17 @@ class TestWebhookContract:
         self, client: TestClient
     ) -> None:
         payload = _event("w-intake-coll", 1, "please check my order status")
-        _post(client, payload)
+        first = _post(client, payload)
         colliding = dict(payload)
         colliding["text"] = "a completely different message"
         response = client.post("/webhook", json=colliding)
         assert response.status_code == 400
         assert response.json()["error"] == "duplicate_collision"
+        # AC-02.3: the stored outcome survives the collision untouched, and a
+        # later exact delivery still replays it.
+        replay = _post(client, payload)
+        assert replay["status"] == "duplicate"
+        assert replay["reply"] == first["reply"]
 
     def test_unknown_tenant_rejected_with_stable_code(self, client: TestClient) -> None:
         payload = _event("w-intake-tenant", 1, "hello")
@@ -128,6 +139,38 @@ class TestWebhookContract:
         response = client.post("/webhook", json=payload)
         assert response.status_code == 413
         assert response.json()["error"] == "payload_too_large"
+
+    async def test_shared_token_enabled_rejects_without_it(self) -> None:
+        """EC-M-16: with the shared token configured, a missing token is 401."""
+        import os
+
+        import httpx
+
+        from src.config import get_settings
+
+        os.environ["WEBHOOK_SHARED_TOKEN"] = "integration-shared-token-value"  # noqa: S105 - test fixture, not a secret
+        get_settings.cache_clear()
+        try:
+            application = create_app()
+            async with application.router.lifespan_context(application):
+                transport = httpx.ASGITransport(app=application)
+                async with httpx.AsyncClient(
+                    transport=transport, base_url="http://test"
+                ) as async_client:
+                    response = await async_client.post(
+                        "/webhook", json=_event("w-token-off", 1, "hello")
+                    )
+                    assert response.status_code == 401
+                    assert response.json()["error"] == "unauthorized"
+                    authorized = await async_client.post(
+                        "/webhook",
+                        json=_event("w-token-on", 1, "hello"),
+                        headers={"X-Webhook-Token": "integration-shared-token-value"},
+                    )
+                    assert authorized.status_code == 200
+        finally:
+            os.environ.pop("WEBHOOK_SHARED_TOKEN", None)
+            get_settings.cache_clear()
 
 
 class TestLanguageMirroring:
@@ -187,7 +230,7 @@ class TestOrdering:
                             "w-order-e5",
                             2,
                             "message two for ordering",
-                            phone="+8801711000005",
+                            phone=_run_phone(),
                         ),
                     )
                 )
@@ -199,7 +242,7 @@ class TestOrdering:
                             "w-order-e4",
                             1,
                             "message one for ordering",
-                            phone="+8801711000005",
+                            phone=_run_phone(),
                         ),
                     ),
                     timeout=10,
@@ -209,6 +252,71 @@ class TestOrdering:
         assert held_response.status_code == 200
         assert first_response.json()["status"] == "processed"
         assert held_response.json()["status"] == "processed"
+        # Processing order proof: e04's decision id is smaller than e05's.
+        e4_decision = int(
+            str(first_response.json()["decision_id"]).removeprefix("dec_")
+        )
+        e5_decision = int(str(held_response.json()["decision_id"]).removeprefix("dec_"))
+        assert e4_decision < e5_decision
+
+    async def test_concurrent_dedup_race_produces_one_decision(self) -> None:
+        """FR-02, AC-02.2: two concurrent deliveries of one event produce
+        exactly one decision row and one effect, and the loser replays the
+        committed outcome instead of failing (EC-M-02)."""
+        import asyncio
+
+        import httpx
+        from sqlalchemy import text as sql_text
+
+        from src.config import get_settings
+        from src.infrastructure.database import build_database_url
+
+        application = create_app()
+        payload = _event("w-race-e1", 2, "message for the race", phone=_run_phone())
+        async with application.router.lifespan_context(application):
+            transport = httpx.ASGITransport(app=application)
+            async with httpx.AsyncClient(
+                transport=transport, base_url="http://test"
+            ) as async_client:
+                # The winner holds the conversation in a gap window: the
+                # loser must wait for the committed decision, not fail.
+                os.environ["REORDER_WINDOW_SECONDS"] = "3"
+                get_settings.cache_clear()
+                try:
+                    winner = asyncio.create_task(
+                        asyncio.wait_for(
+                            async_client.post("/webhook", json=payload), timeout=15
+                        )
+                    )
+                    await asyncio.sleep(0.5)
+                    loser = await asyncio.wait_for(
+                        async_client.post("/webhook", json=payload), timeout=15
+                    )
+                    winner_response = await winner
+                finally:
+                    os.environ.pop("REORDER_WINDOW_SECONDS", None)
+                    get_settings.cache_clear()
+        assert winner_response.status_code == 200, winner_response.text
+        assert loser.status_code == 200, loser.text
+        assert winner_response.json()["status"] == "processed"
+        assert loser.json()["status"] == "duplicate"
+        assert loser.json()["reply"] == winner_response.json()["reply"]
+        assert loser.json()["decision_id"] == winner_response.json()["decision_id"]
+        # Exactly one decision row exists for the event.
+        engine = create_async_engine(build_database_url(get_settings()))
+        try:
+            async with engine.connect() as connection:
+                rows = await connection.execute(
+                    sql_text(
+                        "SELECT count(*) FROM decisions d JOIN events e "
+                        "ON e.id = d.event_id WHERE e.tenant_code = 'aurora' "
+                        "AND e.event_id = :event_id"
+                    ),
+                    {"event_id": payload["event_id"]},
+                )
+                assert int(rows.scalar_one()) == 1
+        finally:
+            await engine.dispose()
 
     def test_late_arrival_answers_from_state_without_effects(
         self, client: TestClient

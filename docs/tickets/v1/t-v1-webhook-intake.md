@@ -11,8 +11,8 @@ The intake path: validate, dedup, order, guardrail pass-through wiring, identity
 
 ## Subtickets
 
-- [x] POST /webhook: Pydantic envelope validation, text/plain and JSON bodies, 64 KiB cap, stable error codes, shared token optional. (src/api/main.py, src/api/schemas.py, src/api/errors.py, tests/integration/test_webhook.py::TestWebhookContract covers every stable code plus the raw text body parity)
-- [x] Event insert with unique (tenant, event_id): duplicate replay, collision rejection (EC-M-14), concurrent race resolved by the constraint. (src/infrastructure/intake_repository.py, src/agents/supervisor.py::_insert_event_with_dedup, the redelivery replay and collision tests are green)
+- [x] POST /webhook: Pydantic envelope validation, text/plain and JSON bodies, 64 KiB cap, stable error codes, shared token optional. (src/api/main.py, src/api/schemas.py, src/api/errors.py, tests/integration/test_webhook.py::TestWebhookContract covers validation_failed, unknown_tenant, bad_phone, payload_too_large, duplicate_collision and unauthorized plus the raw text body parity. rate_limited raises at the check_rate_limit hook and is tested when the limiter lands with t-v1-cache-limits)
+- [x] Event insert with unique (tenant, event_id): duplicate replay, collision rejection (EC-M-14), concurrent race resolved by the constraint. (src/infrastructure/intake_repository.py, src/agents/supervisor.py::_insert_event_with_dedup, tests/integration/test_webhook.py::test_concurrent_dedup_race_produces_one_decision delivers the same event concurrently and asserts exactly one decision row with the loser replaying the committed outcome)
 - [x] Conversation claim and ordering: seq rules, reorder window (30s default), seq reset detection, late path, per conversation serialization. (supervisor ordering with the claim transaction closed before the hold loop, AC-03.1 verified by a concurrent test where e04 lands while e05 holds, tests ::TestOrdering)
 - [x] Phone normalization to E.164 with operator prefix validation, identical for orders and events. (src/domain/phone.py shared by the ingestion cleaning and the webhook intake, EC-M-08 tested)
 - [x] Contentless pre-screen: no alphabetic content, templated polite prompt in the fallback language, zero model calls. (src/domain/language.py::has_alphabetic_content, supervisor station, emoji only test)
@@ -30,7 +30,7 @@ The intake path: validate, dedup, order, guardrail pass-through wiring, identity
 - EC-M-14 collision: test_collision_rejected_and_stored_outcome_untouched
 - EC-M-15 body cap: test_body_cap_rejects_oversized_bodies
 - EC-M-16 shared token: enforced by _require_shared_token, off by default (EC-M-16 semantics)
-- EC-M-17 same seq two ids: test_late_arrival_answers_from_state_without_effects
+- EC-M-17 same seq two ids: test_late_arrival_answers_from_state_without_effects (the late reply is the polite prompt template today: answering from the real current state needs the lookup handler, named as the t-v1-lookup-templates seam)
 - EC-M-18 seq reset: test_seq_reset_reopens_the_counter
 - EC-M-19 contentless: test_emoji_only_gets_a_polite_prompt_with_zero_actions
 - EC-M-20 affirmative matching: tests/unit/test_intake.py::TestConfirmationMatch (the lapse clearing lands with t-v1-actions execution)
@@ -43,7 +43,7 @@ The intake path: validate, dedup, order, guardrail pass-through wiring, identity
 - A cancelled request must never leave an idle in transaction connection holding row locks: build_engine sets idle_in_transaction_session_timeout to 30 seconds as the database level safety net, verified live when a deadlocked test run was killed (2026-12-25).
 
 ## Verification
-- [x] pytest green with the EC-M case names present. (128 passed total, coverage 86.85 percent)
+- [x] pytest green with the EC-M case names present. (128 passed at the audit, refreshed in the final validation of this batch)
 - [x] curl with an events.jsonl line returns the 200 shape of SPEC 4.1. (verified live through the integration tests over the real app: event_id, status, duplicate, language, reply, actions and decision_id all asserted)
 
 ## Definition of Done
