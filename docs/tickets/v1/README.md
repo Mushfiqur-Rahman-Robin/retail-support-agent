@@ -8,26 +8,27 @@ One ticket per TASKS.md task. A task is done only when its ticket's subtickets a
 |---|---|---|
 | DOCS-1 | t-v1-docs.md | Doc set for FR-01 to FR-26, U-01 to U-20 |
 | TOOL-1 | t-v1-tooling.md | U-09, U-10, U-11, U-15 |
-| DOCK-1 | t-v1-docker-ci.md | FR-21, U-16, R6 |
-| CFG-1 | t-v1-config.md | U-08 config surface, SPEC 18 |
-| DATA-1 | t-v1-data-layer.md | FR-02, FR-18, FR-26, ED-19, ED-34 |
+| DOCK-1 | t-v1-docker-ci.md | FR-22, U-16, R6 |
+| CFG-1 | t-v1-config.md | ED-24 config surface (U-09, U-11 mechanism), SPEC 18 |
+| DATA-1 | t-v1-data-layer.md | FR-02, FR-19, ED-02, ED-19, ED-34 |
 | SEED-1 | t-v1-seed-ingestion.md | FR-05, EC-D-01 to EC-D-12 |
 | WEB-1 | t-v1-webhook-intake.md | FR-01, FR-02, FR-03, FR-04, EC-M, EC-I intake parts |
 | LLM-1 | t-v1-llm-layer.md | FR-13, FR-14, FR-17, U-01, U-06, ED-21, ED-22 |
 | LOOK-1 | t-v1-lookup-templates.md | FR-06, FR-10, EC-A-08, EC-A-09 |
-| OBS-1 | t-v1-observability.md | FR-22, U-07, ED-36 |
+| OBS-1 | t-v1-observability.md | FR-23, U-07, ED-36 |
 | ACT-1 | t-v1-actions.md | FR-07, FR-08, FR-10, ED-16, EC-A |
 | MNY-1 | t-v1-money.md | FR-09, FR-12, R1, R2, ED-23, ED-26, EC-Y |
 | STF-1 | t-v1-staff-approvals.md | FR-11, FR-25, ED-25, EC-Y-14 to EC-Y-17 |
-| GRD-1 | t-v1-guardrails.md | FR-15, U-02, EC-S-01, EC-S-02, EC-S-09 |
+| GRD-1 | t-v1-guardrails.md | FR-16, U-02, EC-S-01, EC-S-02, EC-S-09 |
 | POL-1 | t-v1-policy.md | FR-14, R4, ED-09, ED-10, EC-P |
 | CCH-1 | t-v1-cache-limits.md | U-03, U-04, ED-32, ED-33, EC-C-07 |
-| ANL-1 | t-v1-analytics.md | FR-18, FR-22, FR-23, R5 |
-| EVL-1 | t-v1-eval.md | FR-19, S8, ED-28 |
-| LOD-1 | t-v1-load.md | FR-20, R3 |
-| REL-1 | t-v1-release.md | FR-21, R6, ED-29 |
+| ANL-1 | t-v1-analytics.md | FR-19, FR-23, FR-24, R5 |
+| EVL-1 | t-v1-eval.md | FR-20, S8, ED-28 |
+| LOD-1 | t-v1-load.md | FR-21, R3 |
+| REL-1 | t-v1-release.md | FR-22, R6, ED-29 |
 | CMP-1 | t-v1-companion.md | D1 to D5 |
-| RDM-1 | t-v1-readme-demo.md | U-17, submission README rule |
+| RDM-1 | t-v1-readme-demo.md | U-17 (demo page), PRD Section 17 item 9 |
 | BON-1..4 | t-v1-bonus-*.md | Bonus backlog, ED-14 |
+| RET-1 | t-v1-retro.md | ED-31, PRD Section 16 after delivery row |
 
-Every PRD FR (01 to 26), every U mandate (01 to 20), and every companion deliverable (D1 to D5) maps to at least one ticket. The full matrix lives in docs/TRACEABILITY_MATRIX.md.
+Every PRD FR (01 to 26), every U mandate (01 to 20), and every companion deliverable (D1 to D5) maps to at least one ticket. FR-15 policy versioning is owned by t-v1-policy together with FR-14. The full matrix lives in docs/TRACEABILITY_MATRIX.md.

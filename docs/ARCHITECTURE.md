@@ -39,13 +39,15 @@ A modular monolith: one FastAPI service, one PostgreSQL database, one Redis, the
 | agents (supervisor) | src/agents | The deterministic pipeline: stations in fixed order, routing, verification of extractor claims, confirmation gate | Interpret language, decide money outcomes |
 | handlers | src/agents/handlers | Lookup, cancel, address change, refund request, handover. Policy rules and authorization per capability | Talk HTTP, read env |
 | domain | src/domain | Entities, typed exceptions, templates (bn/banglish/en), money state machine transitions | I/O |
-| llm | src/llm | Adapter interface, provider adapters (OpenRouter, Gemini), embeddings adapter, prompt store, usage recording | Appear anywhere outside its module |
+| llm | src/llm | Adapter implementations (OpenRouter, Gemini), embeddings adapter, prompt store, usage recording | Implement anything but the ports in src/domain/ports.py, or be imported except at composition time |
 | guardrails | src/guardrails | Input and output rule screens, classifier calls, fail closed verdicts | Business decisions beyond screening |
 | cache | src/cache | Redis semantic cache, dedup marker, rate limiter | Hold personal data in cache keys or values |
 | infrastructure | src/infrastructure | Postgres repositories (tenant scoped queries), payment provider adapter, Redis client | Leak scope from callers |
 | workers | src/workers | Outbox claim loop, refund execution, recovery sweep, prune | Skip idempotency keys |
 | policies | src/policies | Policy version resolver, effective date logic, structured fact extraction | Invent facts |
 | staff | src/staff | Identity verification (argon2), session tokens, role checks | Store or log credentials |
+| eval | src/eval | Runs the 39 case suite over HTTP against the service and writes reports | Import domain internals (it exercises the service like an external caller) |
+| cli | src/cli | Entry points: ingest, and future operations commands | Business logic (thin dispatch only) |
 | observability | src/observability | structlog config, OTel spans, KPI writers, cost accounting, masking | Log secrets or unmasked phones |
 | config | src/config | Typed settings, one place, env only here | Hold secrets in code |
 
@@ -67,7 +69,7 @@ Summaries only, full rationale in docs/ENGINEERING_DECISIONS.md.
 ## 4. Module boundaries and import rules
 
 - api imports agents, staff, config, observability. Never llm providers or infrastructure internals.
-- agents imports domain, policies, llm (interfaces only), guardrails, cache (interfaces), infrastructure (repositories). Never api.
+- agents imports domain, policies, guardrails, cache (interfaces), infrastructure (repositories), and the LLM port defined in src/domain/ports.py. It never imports from src/llm directly (the adapter wires the port at composition time). Never api.
 - handlers import domain, policies, infrastructure repositories. Never api, never llm directly.
 - llm imports config, observability. Provider details never leave src/llm.
 - infrastructure imports config, domain. Repositories accept scope parameters (tenant, phone) as arguments, enforced in SQL.
@@ -86,7 +88,7 @@ Summaries only, full rationale in docs/ENGINEERING_DECISIONS.md.
 7. Language: heuristic tiers, classifier only for mixed, fallback chain.
 8. Intent: extractor with strict schema. Fail closed after one repair attempt.
 9. Route: handler per intent. Handlers verify claims against the database, apply policy facts, and either answer (reads), quote (confirmation gate), execute-and-quote (address change), create request (refund, handover), or refuse.
-10. Money writes: action_requests row plus outbox refund_execute row in the same transaction. Reply returns immediately.
+10. Money writes: the action_requests row is created in the same transaction as the decision. No outbox row exists yet: the refund gate (customer confirmation on the auto path, staff approval above the limit) must pass first. The reply returns immediately.
 11. Output guardrail: draft checked against resolved facts. Blocked drafts replaced by templates.
 12. Compose: composer phrases in the resolved language from resolved facts. Timeout falls back to the deterministic template.
 13. Audit: decision row, audit_events rows, llm_usage rows, kpi_messages row, same transaction as the state change.

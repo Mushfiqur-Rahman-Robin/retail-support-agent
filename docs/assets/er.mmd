@@ -1,0 +1,39 @@
+erDiagram
+    tenants ||--o{ policy_versions : publishes
+    tenants ||--o{ orders : owns
+    tenants ||--o{ events : receives
+    tenants ||--o{ conversations : groups
+    tenants ||--o{ handovers : opens
+    orders ||--o{ action_requests : "money or state effects"
+    events ||--o{ decisions : "produces"
+    events ||--o{ kpi_messages : "measures"
+    conversations ||--o| action_requests : "pending quote"
+    action_requests ||--o{ approvals : "gated by"
+    action_requests ||--o{ provider_calls : "attempts"
+    action_requests ||--o{ audit_events : "audited"
+    decisions ||--o{ audit_events : "audited"
+    decisions ||--o{ llm_usage : "token records"
+    policy_versions ||--o{ decisions : "grounded in"
+    staff_users ||--o{ approvals : "acts"
+    outbox {
+        bigserial id
+        enum topic
+        jsonb payload
+        enum status
+        int attempts
+        timestamptz run_after
+    }
+    action_requests {
+        uuid id
+        enum status
+        text idempotency_key
+        int amount_bdt
+        int threshold_bdt
+    }
+    orders {
+        varchar tenant_code
+        varchar order_id
+        varchar phone_e164
+        enum status
+        int total_bdt
+    }

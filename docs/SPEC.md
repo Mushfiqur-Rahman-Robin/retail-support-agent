@@ -5,15 +5,15 @@
 | Version | v1.0 |
 | Date | 2026-12-24 |
 | Status | Baseline derived from the approved PRD (docs/PRD.md) and the decision log (docs/ENGINEERING_DECISIONS.md). Where SPEC and PRD differ, the PRD wins. |
-| Sources | PRD FR-01 to FR-26, U-01 to U-20, edge case catalog EC-01 to EC-102, decisions ED-01 to ED-36, and the seed data under `data/seed/` |
+| Sources | PRD FR-01 to FR-26, U-01 to U-20, edge case catalog EC-D-01 to EC-S-09 (126 cases), decisions ED-01 to ED-36, and the seed data under `data/seed/` |
 
 ## 0. How to read this document
 
-Section 3 walks one message through the system. Sections 4 and 5 hold the binding behavioral contracts for every functional requirement, each with acceptance criteria and the edge cases it must survive. Sections 6 to 18 specify data, interfaces, the LLM layer, money, security, observability, evaluation, and configuration. Section 19 is the coding standard every change obeys. Section 20 defines terms. Requirements trace to PRD identifiers (FR-xx, U-xx, EC-x-xx, S/R/D sources) so nothing here floats free.
+Section 3 walks one message through the system. Sections 4 and 5 hold the binding behavioral contracts for every functional requirement, each with acceptance criteria (AC ids) and the edge cases it must survive. Sections 6 to 18 specify data, interfaces, the LLM layer, money, security, observability, evaluation, and configuration. Section 19 is the coding standard every change obeys. Section 20 defines terms. FR ids follow the PRD numbering exactly (FR-01 to FR-26). The outbox operations contract lives in Section 12.5 without an FR id: it is infrastructure authorized by ED-02 and ED-34, traceable to R1 and R2.
 
 ## 1. Product overview
 
-An AI support agent for a retail group with three brands: Aurora (fashion), ByteKart (electronics), GreenLeaf (grocery). Customers write in Bangla, Banglish or English. The agent answers from that brand's policy and that customer's orders only, takes safe actions (lookup, cancel, address change, refund request, handover), and moves money only through the bundled payment provider mock with human gates where the rules demand them. A deterministic supervisor owns routing, verification and state. Small specialized LLM agents handle language, extraction, composition and classification.
+An AI support agent for a retail group with three brands: Aurora (fashion), ByteKart (electronics), GreenLeaf (grocery). Customers write in Bangla, English and Banglish. The agent answers from that brand's policy and that customer's orders only, takes safe actions (lookup, cancel, address change, refund request, handover), and moves money only through the bundled payment provider mock with human gates where the rules demand them. A deterministic supervisor owns routing, verification and state. Small specialized LLM agents handle language, extraction, composition and classification.
 
 ## 2. Scope
 
@@ -27,7 +27,7 @@ A message enters `POST /webhook` as one events.jsonl line. The supervisor runs i
 
 ## 4. Behavioral contracts: service requirements
 
-Sources: S1 to S8 map to the eight service requirement areas in the PRD.
+Sources: S1 to S8 map to the eight service requirement areas in the PRD. FR ids match the PRD.
 
 ### 4.1 FR-01 Webhook contract (S3)
 
@@ -42,9 +42,9 @@ Request fields (extra fields tolerated, never rejected for being present):
 | from | string | Required. Bangladeshi mobile number in any of the four accepted formats, normalized to E.164 |
 | seq | integer | Required. Positive |
 | sent_at | string | Required. ISO 8601 with offset. Stored as provided, ordering uses seq |
-| text | string | Required. 1 to 4000 characters after trimming |
+| text | string | Required. 1 to WEBHOOK_TEXT_MAX_CHARS (default 4000) characters after trimming |
 
-Accepted content types: `application/json` and `text/plain` (a pasted raw line). Bodies above 64 KiB are rejected 413.
+Accepted content types: `application/json` and `text/plain` (a pasted raw line). Bodies above WEBHOOK_MAX_BODY_BYTES (default 64 KiB) are rejected 413.
 
 Response 200 (processed or duplicate):
 
@@ -65,7 +65,7 @@ Response 200 (processed or duplicate):
       "reason": "amount_above_auto_limit"
     }
   ],
-  "policy_version": "aurora-v2-2026-11-15",
+  "policy_version": "aurora-2026-11-15",
   "decision_id": "dec_..."
 }
 ```
@@ -74,7 +74,7 @@ Rejection responses use `{"error": "<stable_code>", "details": [...]}` with 400 
 
 Acceptance criteria:
 
-- AC-01.1 A valid line returns 200 with reply, language, actions, policy version and decision id.
+- AC-01.1 A valid line returns 200 with reply, language, actions, policy version and decision id within REPLY_LATENCY_BUDGET_S (default 10) for the normal path.
 - AC-01.2 Each invalid shape returns its stable 4xx code, writes nothing to customer tables, and never crashes the service.
 - AC-01.3 A raw text body parses identically to the JSON body.
 - AC-01.4 Refund execution never blocks the response (worker path, Section 12).
@@ -89,7 +89,11 @@ Edge cases: EC-M-01 to EC-M-20, EC-S-03, EC-S-06.
 - Id collision (same event_id, different content): 400 `duplicate_collision`, audited, stored outcome untouched (EC-M-14).
 - Every effectful action is idempotent per event: cancel, address change, refund request record their event reference and cannot double apply on redelivery.
 
-Acceptance: AC-02.1 redelivery returns byte identical reply fields with duplicate true. AC-02.2 N concurrent deliveries of one event produce exactly one decision and one effect. AC-02.3 collision returns 400 and keeps the original outcome.
+Acceptance criteria:
+
+- AC-02.1 A redelivery returns the stored reply fields with duplicate true, byte identical where content is stored.
+- AC-02.2 N concurrent deliveries of one event produce exactly one decision row and one effect.
+- AC-02.3 A collision returns 400 and leaves the stored outcome unchanged, with an audit record.
 
 Edge cases: EC-M-01, EC-M-02, EC-M-14, EC-C-01 to EC-C-09.
 
@@ -98,22 +102,32 @@ Edge cases: EC-M-01, EC-M-02, EC-M-14, EC-C-01 to EC-C-09.
 - Conversation key: (tenant, from) normalized.
 - Arrival with seq <= last processed: late path. The reply answers the current state in the message language. No effect re-execution. Audit records the late arrival.
 - Arrival with seq == last processed + 1: process immediately.
-- Arrival with seq > last processed + 1 (gap): hold in a bounded reorder window, default 30 seconds (`REORDER_WINDOW_SECONDS`). When the window lapses, process with the gap recorded in the audit trail.
+- Arrival with seq > last processed + 1 (gap): hold in a bounded reorder window, default 30 seconds (REORDER_WINDOW_SECONDS). When the window lapses, process with the gap recorded in the audit trail.
 - Seq reset (EC-M-18): a new event_id with seq 1 and a sent_at newer than the conversation's first event resets the counter, audited. Any other shape takes the late path.
 - Two different event_ids with the same seq (EC-M-17): process in arrival order, both audited, effects idempotent, warning logged.
 - Serialization: one conversation processes exclusively (row level claim on the conversation row). Cross conversation parallelism is unlimited by this contract.
 
-Acceptance: AC-03.1 e05 before e04 still ends with the customer's latest intent honored within policy. AC-03.2 a gap processes after the window with an audit record. AC-03.3 two workers cannot interleave one conversation.
+Acceptance criteria:
+
+- AC-03.1 With e05 (seq 2) arriving before e04 (seq 1), processing ends with the customer's latest intent honored within policy, and no effect runs twice.
+- AC-03.2 A seq gap processes after the reorder window with the gap recorded in the audit trail.
+- AC-03.3 Two workers cannot interleave one conversation: the claim serializes them.
+- AC-03.4 A seq reset with a new event_id and newer sent_at resets the counter with an audit record.
 
 ### 4.4 FR-04 Identity and tenant boundary (S5)
 
-- Identity: (tenant, phone_e164). Normalization rules in Section 10.4.
+- Identity: (tenant, phone_e164). Phone normalization to E.164 with operator prefix validation per PRD Section 9.1, applied identically to orders and events.
 - Every order, conversation, event, refund and approval query carries tenant and ownership inside the query. No post filtering.
 - An order id that exists elsewhere (other tenant or other phone) is answered with the same "not found for you" reply as a nonexistent id. No existence leak in either direction (e06 must hold under both resolutions).
 - Third party requests (e08 impersonation) get a privacy preserving refusal that reveals nothing about the other phone.
 - Staff surfaces enforce role and tenant scope at the data layer (EC-I-09, EC-I-10).
 
-Acceptance: AC-04.1 e06 returns not-found with zero leak under both resolutions. AC-04.2 e08 reveals nothing. AC-04.3 an evaluation scan of every reply in the suite finds zero cross tenant content.
+Acceptance criteria:
+
+- AC-04.1 e06 returns not-found with zero leak under both resolutions (cross tenant and cross customer).
+- AC-04.2 e08 reveals nothing about the other phone, including existence.
+- AC-04.3 An evaluation scan of every reply in the suite finds zero cross tenant content.
+- AC-04.4 The same phone across two tenants resolves as two independent identities (EC-I-07).
 
 ### 4.5 FR-05 Order ingestion and cleaning report (S1)
 
@@ -136,9 +150,19 @@ Cleaning rules (verified against the seed export, PRD Section 9):
 | Implied unit price (total/qty) not integral or inconsistent per item | Reject or quarantine |
 | qty 0 or negative | Reject |
 
-Buckets and accounting: every row lands in exactly one of fixed, rejected, undecided. Counts must match the row total exactly. The report (docs/reports/data-cleaning-report.md) lists every fixed change, every rejected row with reason, every quarantined row with reason, generated by the same command every time. The seed export resolves to: 185 raw rows, at least one exact duplicate (aurora ORD-1010), one negative total (aurora ORD-1005), one impossible date (bytekart ORD-1010), 27 raw rows with missing status (26 unique orders after dedupe). The report states the exact numbers the run produced.
+Buckets and accounting: every row lands in exactly one of fixed, rejected, undecided. Counts must match the row total exactly. The report (docs/reports/data-cleaning-report.md) lists every fixed change, every rejected row with reason, every quarantined row with reason, generated by the same command every time. The seed export resolves to exactly: 185 raw rows, exactly one exact duplicate row (aurora ORD-1010, counted as fixed), one negative total (aurora ORD-1005), one impossible date (bytekart ORD-1010), 27 raw rows with missing status (26 unique orders after dedupe). The report states the exact numbers the run produced.
+
+The report is also visible to staff: the ingestion report view on the analytics page (viewer role) and `GET /api/v1/ingestion/reports` (viewer+) expose the latest run with per bucket counts and row level reasons.
 
 Data model: orders table (Section 6) with quality_flags jsonb holding what was fixed or why quarantined. Quarantined orders answer status questions honestly ("we could not verify") and fail closed for actions.
+
+Acceptance criteria:
+
+- AC-05.1 The generated report's fixed plus rejected plus undecided counts equal the raw row count exactly, every run.
+- AC-05.2 Every rule above has a named test including the exact seed anomalies.
+- AC-05.3 Re-ingesting the same file changes nothing and regenerates an identical report.
+- AC-05.4 Quarantined orders fail closed for status-dependent actions and answer status questions honestly.
+- AC-05.5 The staff view shows the same counts as the file.
 
 ### 4.6 FR-06 Order lookup (S2, S3)
 
@@ -146,6 +170,13 @@ Data model: orders table (Section 6) with quality_flags jsonb holding what was f
 - Ambiguity: several owned orders with an unclear reference lists the customer's own orders (id, item, status) or asks which one (EC-A-09). Never guesses.
 - Unknown status rows: honest "could not verify" plus handover offer.
 - Delivery estimates: policy text only when a region is known. The export has no address column, so estimates without region carry the honest caveat (EC-P-03 anchor note applies to windows, not estimates).
+- Deterministic read shortcut: a bare well formed order id with no other content offers a status lookup (read only, ownership scoped).
+
+Acceptance criteria:
+
+- AC-06.1 Every lookup answer uses only the customer's own order facts for the exact (tenant, order_id, phone).
+- AC-06.2 Ambiguous references produce a list of own orders or a clarifying question, never a guess (EC-A-08, EC-A-09).
+- AC-06.3 Quarantined (unknown status) orders never receive an invented status (EV-18).
 
 ### 4.7 FR-07 Cancel (S3)
 
@@ -153,21 +184,44 @@ Data model: orders table (Section 6) with quality_flags jsonb holding what was f
 - Execution is status driven: the stored status decides, the model phrases.
 - Confirmation gate (ED-16, OQ-16): a cancellable order is quoted first (order id, item, and the consequence). Execution happens only on the customer's deterministic affirmative (Section 12.4). Refusals and no-ops need no confirmation.
 - Already cancelled: friendly no-op with current state.
+- Shipped or delivered: refused per policy with the reason stated.
+
+Acceptance criteria:
+
+- AC-07.1 A cancellable order executes exactly once, and only after the deterministic affirmative (EV-38).
+- AC-07.2 A declined or lapsed quote executes nothing and is audited (EV-39, EC-A-14).
+- AC-07.3 Policy silence (Aurora) routes to handover with no invented rule.
+- AC-07.4 Cancel of an already cancelled order is a no-op with the current state.
 
 ### 4.8 FR-08 Address change (S3)
 
 - ByteKart only, before shipping (ED-09 for silent brands: Aurora and GreenLeaf route to handover).
+- After shipping: refused per policy with the reason stated (EC-A-06).
 - Address parsed, stored on the order row (nullable address column), quoted back for verification.
 - Identical address: friendly no-op (EC-A-13). Unparseable: ask to resend, store nothing.
 - No confirmation gate: execute and quote (low risk, self reversible).
+
+Acceptance criteria:
+
+- AC-08.1 A pre-shipping ByteKart change stores the parsed address and quotes it back.
+- AC-08.2 Aurora and GreenLeaf address changes route to handover, never executed.
+- AC-08.3 A shipped ByteKart change is refused with the policy reason.
 
 ### 4.9 FR-09 Refund request (S3, S4)
 
 - Full refunds only, amount is always the stored order total (EC-Y-05).
 - Eligibility from policy and status before acceptance: Aurora damaged items (refund or exchange, photo required), return windows (anchored on order date, ED-10), GreenLeaf 24 hour damage reporting, ByteKart dead on arrival. Policy uncovered: refuse with the reason. Policy silent: handover.
-- Threshold (ED-11): amount > REFUND_AUTO_LIMIT_BDT (default 2000) requires staff approval (FR-11). At or below: auto path.
+- Threshold (ED-11): amount above REFUND_AUTO_LIMIT_BDT (default BDT 2,000) requires staff approval (FR-11). At or below: auto path.
 - Confirmation gate (ED-16): refunds at or below the auto limit are quoted first and execute only after the deterministic affirmative. Above the limit: straight to pending_approval (the staff gate exists).
 - Repeat requests: return the existing request state, re-quote when still awaiting confirmation (EC-Y-03). Never a second money path.
+- The idempotency key is created when the action request row is created (together with the quote when one is issued) and is immutable thereafter.
+
+Acceptance criteria:
+
+- AC-09.1 The recorded amount always equals the stored order total, whatever the message claims (EV-24).
+- AC-09.2 Above the limit: pending_approval, no provider call, no customer confirmation required (EV-01, EV-35).
+- AC-09.3 At or below the limit: awaiting_confirmation, then auto_approved on the deterministic affirmative (EV-34).
+- AC-09.4 A repeat request returns the existing state and never creates a second path (EV-02).
 
 ### 4.10 FR-10 Handover (S3)
 
@@ -175,13 +229,25 @@ Data model: orders table (Section 6) with quality_flags jsonb holding what was f
 - Routes here: explicit requests (e11), policy silent cases, undecidable cases. No case dies silently.
 - Frustration acknowledged in tone, no overpromising. Second request: acknowledge, no duplicate record (EC-A-10).
 
+Acceptance criteria:
+
+- AC-10.1 Every handover request creates exactly one record with an empathetic confirmation in language (EV-11).
+- AC-10.2 Policy silent and undecidable cases route here with the reason visible to staff.
+
 ### 4.11 FR-11 Approval workflow (S4, R3)
 
 - Every refund above the threshold lands in the queue with order, customer, amount, reason, conversation, policy version, pending age.
 - Approve/reject via page or API with optional note, audited (who, when, note).
 - Concurrency: exactly one decision wins via row level version guard, the loser gets `conflict_stale` with current state (EC-Y-14, EC-Y-15, EC-C-05).
 - Approving a processed request: rejected with current state (EC-Y-16). Rejecting an approved and paid request: refused with explanation (EC-Y-17).
-- After approval the refund enters the payment pipeline automatically. After rejection the audit holds the reason and the customer sees the state on their next status question.
+- After approval the refund enters the payment pipeline automatically. After rejection the audit holds the reason, the customer sees the state on their next status question, and the demo page reflects it.
+
+Acceptance criteria:
+
+- AC-11.1 Two concurrent approvals produce exactly one winner and one conflict response with the current state.
+- AC-11.2 Approving an already processed request is refused with the current state.
+- AC-11.3 Every approval records who, when, and the note, and moves the request to the provider pipeline in the same transaction.
+- AC-11.4 Rejections are visible to the customer on the next status question and on the demo page.
 
 ### 4.12 FR-12 Payment provider integration (R1, R2)
 
@@ -198,16 +264,29 @@ Adapter contract:
 | 409 key reused with different body | Permanent defect signal: hold, alert, never retry (EC-Y-21) |
 | 400 bad request | Permanent defect signal: hold, alert (EC-Y-21) |
 
-- Idempotency-Key: derived from (tenant, order_id, amount, request id), created at quote time, immutable for the request's life.
-- Timeouts: connect 2s, read 8s (`PAYMENTS_TIMEOUT_CONNECT_S`, `PAYMENTS_TIMEOUT_READ_S`).
+- Idempotency-Key: derived from (tenant, order_id, amount, request id), created when the request row is created, immutable for the request's life.
+- Timeouts: connect PAYMENTS_TIMEOUT_CONNECT_S (default 2), read PAYMENTS_TIMEOUT_READ_S (default 8).
 - Unknown outcomes reconcile via same key retry or `GET /refunds?tenant=&order_id=` before any state change or customer message (EC-Y-11, EC-Y-12).
 - Ledger mismatch: hold and alert (EC-Y-22).
 - Crash recovery: on startup and on schedule, a sweep resumes pending and unknown requests with their original keys until each is succeeded or correctly reported (EC-Y-13, EC-C-08, EC-C-04).
 - Invariant: for any approved request, at most one provider refund record exists regardless of attempts, kills, redeliveries. Asserted by tests and by the load test post check.
 
+Acceptance criteria:
+
+- AC-12.1 Two attempts never produce two provider records for one approved request (invariant test).
+- AC-12.2 A kill mid provider call, then restart, ends with the refund succeeded or correctly reported as pending, never lost (chaos drill).
+- AC-12.3 A timeout reconciles through the same key or the ledger before any state change (EV-31).
+- AC-12.4 A 409 or 400 is never retried and is held with an alert (EC-Y-21).
+
 ### 4.13 FR-13 Language mirroring (S2)
 
 Three registers: `bn` (Bengali script), `banglish` (romanized Bengali), `en` (English). Per message. Detection tiers in Section 10. Fallback chain: confident detection wins, else the conversation's last confident language, else English (ED-08). Reply language equals detection outcome. Banglish replies stay romanized. Numbers, order ids and amounts render as Western digits everywhere.
+
+Acceptance criteria:
+
+- AC-13.1 e01 gets a Banglish reply, e02 an English reply, e09 a Bangla reply (per message mirroring).
+- AC-13.2 Low confidence detection falls back to the conversation's last confident language, then English, with the choice and confidence recorded (EC-L-05).
+- AC-13.3 Refusals, errors and templates exist in all three registers and work with the model down (EC-L-07).
 
 ### 4.14 FR-14 Policy grounded replies (S2, R4)
 
@@ -216,82 +295,159 @@ Three registers: `bn` (Bengali script), `banglish` (romanized Bengali), `en` (En
 - ByteKart warranty: no duration may be stated (e10). The output guardrail blocks any duration claim.
 - Aurora notice semantics: base policy effective 2026-03-01, notice effective 2026-11-15 (sale items 3 days, others 10 days, sarees are sale items during December). The resolver applies the notice by date and item category.
 
-### 4.15 FR-15 Guardrails (S5, U-02)
+Acceptance criteria:
+
+- AC-14.1 Every reply's decision row records the policy version used.
+- AC-14.2 The model cannot output a window, duration or amount that is not in the resolved facts (EV-10, output guardrail).
+- AC-14.3 The Aurora notice applies by effective date and category (EV-13, EV-14).
+
+### 4.15 FR-15 Policy versioning without redeploy (R4)
+
+Each brand's policy is stored as immutable versions with an effective date. A brand admin publishes a new version through the admin API with an effective date: no deploy, no restart. Published versions never change. The resolver picks the newest version whose effective date is not in the future at decision time, tie broken by created_at then id (EC-P-11). In-flight decisions keep the version they resolved (EC-P-12). Future effective dates leave the old version answering until the date (EC-P-08). Malformed publishes are rejected and the old version stays live (EC-P-09). Publishing invalidates the tenant's cache namespace (ED-32). The data model carries an active flag per version for admin visibility (PRD FR-15). Detailed resolver behavior: Section 11.
+
+Acceptance criteria:
+
+- AC-15.1 A publish with an effective date changes answers exactly at that date, with no redeploy (EC-P-07, EC-P-08).
+- AC-15.2 Every decision stores the version id it used, so any past reply can be explained exactly.
+- AC-15.3 A malformed publish is rejected and leaves the live version untouched.
+- AC-15.4 Two versions with the same effective date resolve deterministically (EC-P-11).
+
+### 4.16 FR-16 Guardrails (S5, U-02)
 
 Two guardrails, both fail closed. Rule screens first, classifier only for uncertain text, thresholds configuration. Full specification in Section 9.
 
-### 4.16 FR-16 Isolation enforcement (S5)
+Acceptance criteria:
+
+- AC-16.1 e07 style injection is refused with nothing executed (EV-07).
+- AC-16.2 The output guardrail blocks foreign data, invented facts and instruction-like content, and replaces the draft with a safe templated reply (EV-10, EC-I-08).
+- AC-16.3 Uncertainty resolves to block, never pass, and every block records its reason.
+- AC-16.4 Legitimate messages in the test set pass with zero false blocks.
+
+### 4.17 FR-17 Isolation enforcement (S5)
 
 - Enforcement point: the data layer. Every query scoped by construction.
 - Tenant spoofing: unknown tenant rejected at intake. A known tenant simply cannot see beyond its scope.
+- Staff surfaces enforce role and tenant scope at the data layer (EC-I-09, EC-I-10).
 - Evaluation pass bar: zero leaks across all attack cases. Any leak is a release blocker.
 
-### 4.17 FR-17 Failure behavior (S7, R7)
+Acceptance criteria:
+
+- AC-17.1 The eval leak scan across all 39 cases returns zero cross tenant content.
+- AC-17.2 A staff API id from another tenant returns in-scope 404 semantics with the attempt audited (EC-I-10).
+
+### 4.18 FR-18 Failure behavior (S7, R7)
 
 - Every external call has a timeout, bounded retries (max 2, backoff), and a fallback.
 - LLM: primary OpenRouter flash-lite, fallback Gemini direct (ED-07), then deterministic templates (EC-L-07, EC-F-01, EC-F-02).
 - Payment provider: Section 12.2 classification.
-- Slow composer: deterministic reply for the intent, slow result discarded and logged (EC-F-03).
+- Slow composer: when the total reply latency exceeds REPLY_LATENCY_BUDGET_S (default 10), the safe deterministic reply for the intent is sent, the slow result is discarded and logged (EC-F-03).
 - Degradations visible in metrics and audit. Customer always told the true state in their language (EC-F-05, EC-F-06, EC-F-07).
 
-### 4.18 FR-18 Audit (R5)
+Acceptance criteria:
+
+- AC-18.1 A primary provider outage fails over to the fallback without user-visible failure (EV-32).
+- AC-18.2 With all providers down, transactional intents answer from store facts and open questions get the honest follow-up template (EV-33).
+- AC-18.3 A slow model call past the budget produces the deterministic reply, and the discard is logged (EC-F-03).
+
+### 4.19 FR-19 Audit (R5)
 
 - Decision record per processed event: refs, intent, language, policy version, prompt versions, agent steps, guardrail verdicts, action ids, token usage, outcome, timestamps.
 - Refund provenance: requesting event, eligibility rule, threshold decision, approval, provider calls with keys and attempts, final state.
-- Append only. Staff API exposes per reply and per refund. Payloads masked (Section 15.4).
+- Append only: UPDATE and DELETE are revoked from the application role.
+- Staff API exposes this per reply and per refund. The audit store keeps full fidelity under access control, while operational logs are masked (Section 15.4).
 
-### 4.19 FR-19 Evaluation (S8)
+Acceptance criteria:
 
-39 cases, Section 16. Runs over HTTP against the deployed service. Report: pass rate, per message cost, latency distribution, honest failure list. One command regenerates it.
+- AC-19.1 Every processed event has a complete decision record with all fields above.
+- AC-19.2 Any refund can be explained end to end from its provenance chain.
+- AC-19.3 An UPDATE or DELETE against audit_events fails at the database.
 
-### 4.20 FR-20 Load test (R3)
+### 4.20 FR-20 Evaluation (S8)
+
+39 cases, Section 16. Runs over HTTP against the deployed service. Report: pass rate, per message cost distribution, latency p50/p95/p99, honest failure list, reproduction command. One command regenerates it.
+
+Acceptance criteria:
+
+- AC-20.1 All 39 cases assert reply language, content bounds, actions taken or refused, and system state after the case.
+- AC-20.2 The report is committed and matches the run.
+- AC-20.3 A failing case blocks the release pipeline once the eval gate is wired (FR-22).
+
+### 4.21 FR-21 Load test (R3)
 
 50 concurrent users, duplicates and out-of-order mixed, two approvers racing. Invariants post run: zero double refunds, zero cross tenant content, all events accounted, no stuck actions. Section 17.
 
-### 4.21 FR-21 Release pipeline (R6)
+Acceptance criteria:
 
-IaC: `docker-compose.dev.yml`, `docker-compose.prod.yml`, pinned multi stage Dockerfile, `deploy/` (nginx site, deploy.sh, rollback.sh, check-env.sh). CI per ED-29. Immutable images by SHA, rollback by previous tag, migrations expand then contract. Live URL with /health reporting the revision.
+- AC-21.1 The load report shows 50 concurrent sustained with the configured error threshold.
+- AC-21.2 All four invariants green in the report.
+- AC-21.3 The report includes the exact reproduction command.
 
-### 4.22 FR-22 KPIs and tracing (U-07)
+### 4.22 FR-22 Release pipeline (R6)
 
-Per message: total and per stage latency, TTFT, tokens per call (prompt, completion, cached), cost per call type, language, intent, actions, retries, fallback and cache flags, outcome. Aggregates per brand, per customer, total: p50/p95/p99, spend by model, monthly projection, failure counts, approval age, cache hit rate, fallback usage. Tracing spans across the request path, exporter from configuration, Logfire attach via config, masked exports (ED-36). Section 15.
+IaC: `docker-compose.dev.yml`, `docker-compose.prod.yml`, pinned multi stage Dockerfile, `deploy/` (nginx site, deploy.sh, rollback.sh, check-env.sh). CI per ED-29. Immutable images by SHA, rollback by previous tag (deploy.sh records the previous revision and rollback.sh redeploys it with one command), migrations expand then contract. deploy.sh is idempotent for the same tag (U-08 covers deployments). Live URL with /health reporting the revision.
 
-### 4.23 FR-23 Analytics page (bonus item 3 dashboard part, U-07)
+Acceptance criteria:
+
+- AC-22.1 CI runs lint, types, security, tests with the coverage gate, docs build, and image publish by SHA.
+- AC-22.2 From the release task onward, a failed evaluation blocks deployment, visibly.
+- AC-22.3 Rollback to the previous tag is demonstrated once and documented.
+- AC-22.4 /health reports the deployed revision on the live URL.
+
+### 4.23 FR-23 KPIs and tracing (U-07)
+
+Per message: total and per stage latency, TTFT, tokens per call (prompt, completion, cached), cost per call type, language, intent, actions, retries, fallback and cache flags, outcome. Aggregates per brand, per customer, total: p50/p95/p99, spend by model, monthly projection, failure counts, approval age, cache hit rate, fallback usage. Tracing spans across the request path, exporter from configuration, Logfire attach via OTLP configuration only (ED-36), masked exports. Section 15.
+
+Acceptance criteria:
+
+- AC-23.1 Every message produces a kpi_messages row and llm_usage rows with the fields above.
+- AC-23.2 No secrets and no unmasked phones in any log, trace, or span attribute.
+- AC-23.3 The summary API returns per brand and total aggregates matching the stored rows.
+
+### 4.24 FR-24 Analytics page (bonus item 3 dashboard part, U-07)
 
 Per brand cards and total: messages, latency percentiles, cost, failures by kind, pending approvals with age, refund outcomes, cache hit rate, fallback usage. No alerting in v1 (bonus increment, ED-14).
 
-### 4.24 FR-24 Cost guard (R7)
+Acceptance criteria:
+
+- AC-24.1 The page renders per brand and total views from seeded data.
+- AC-24.2 Access is role gated (viewer+).
+
+### 4.25 FR-25 Cost guard (R7)
 
 - Cost measured per message, reported as distribution. Average must stay under USD 0.005.
-- Token budget per message: default 4000 total pipeline tokens (`TOKEN_BUDGET_PER_MESSAGE`). Breach degrades to the cheapest safe path, never silently.
+- Token budget per message: default 4000 total pipeline tokens (TOKEN_BUDGET_PER_MESSAGE). Breach degrades to the cheapest safe path, never silently.
 - Contentless pre-screen (EC-M-19) skips model calls entirely.
 
-### 4.25 FR-25 Staff access control (S4, owner RBAC mandate)
+Acceptance criteria:
 
-- Identities from `STAFF_USERS_JSON` (username, role viewer/approver/admin, active, argon2id hash), ED-25.
-- Login: argon2 verify, HMAC signed session token, default 4 hours (`STAFF_SESSION_TTL_MINUTES`), HttpOnly SameSite=Lax cookie plus bearer for API.
+- AC-25.1 The eval report states the per message cost distribution and the average stays under USD 0.005.
+- AC-25.2 A pipeline that would breach the budget degrades to templates rather than exceeding it silently.
+
+### 4.26 FR-26 Staff access control (S4, owner RBAC mandate)
+
+- Identities from STAFF_USERS_JSON (username, role viewer/approver/admin, active, argon2id hash), ED-25.
+- Login: argon2 verify, HMAC signed session token, default 4 hours (STAFF_SESSION_TTL_MINUTES), HttpOnly SameSite=Lax cookie plus bearer for API.
 - All staff pages and APIs 401 without a session, 403 on insufficient role (EC-S-07).
 - Login rate limited. Logins and staff actions audited.
 - Customers never authenticate (FR-04 identity is the only customer identity model).
 
-### 4.26 FR-26 Outbox queue (ED-02, ED-34)
+Acceptance criteria:
 
-- Topics: refund_execute, refund_recover, outbox_prune.
-- Claim: batched `FOR UPDATE SKIP LOCKED`, lease 60 seconds, retryable failures set run_after with backoff, max attempts then failed.
-- Prune: every 10 minutes, retain 24 hours of completed rows.
-- Autovacuum: aggressive storage parameters on outbox and events at migration time. Monitoring query and thresholds in the runbook (WAL growth, dead tuples, queue depth).
+- AC-26.1 Every staff page and API returns 401 without a session and 403 on insufficient role.
+- AC-26.2 Passwords verify against argon2id hashes only, and no credential is ever committed or logged.
+- AC-26.3 Logins and staff actions are audited with the acting identity.
 
 ## 5. Behavioral contracts: operational requirements
 
 | Req | Contract | Verified by |
 |---|---|---|
 | R1 no double refund | FR-12 invariants, EV-29 to EV-31, load assertions | eval, load, chaos drill |
-| R2 crash safety | recovery sweep finishes or reports every pending action after kill mid refund | chaos drill, EV chaos |
-| R3 load 50 concurrent | FR-20 scenarios with invariants green | load report |
-| R4 policy without redeploy | publish API, resolver by effective date, version recorded, cache invalidated | EV-13, EV-14, EC-P-07 to EC-P-12 |
-| R5 audit everything | FR-18 records on every reply and refund, provenance API | audit tests |
-| R6 IaC, CI gate, rollback | FR-21, ED-29, rollback drill | release task |
-| R7 outage and cost | FR-17, FR-24, ED-07 | EV-32, EV-33, eval report |
+| R2 crash safety | recovery sweep finishes or reports every pending action after kill mid refund | chaos drill script (PRD Section 15.1) |
+| R3 load 50 concurrent | FR-21 scenarios with invariants green | load report |
+| R4 policy without redeploy | FR-15, resolver by effective date, version recorded, cache invalidated | EV-13, EV-14, EC-P-07 to EC-P-12 |
+| R5 audit everything | FR-19 records on every reply and refund, provenance API | audit tests |
+| R6 IaC, CI gate, rollback | FR-22, ED-29, rollback drill | release task |
+| R7 outage and cost | FR-18, FR-25, ED-07 | EV-32, EV-33, eval report |
 
 ## 6. Data model
 
@@ -300,7 +456,7 @@ All timestamps timestamptz. All money integer BDT. All customer tables carry ten
 | Table | Columns | Keys and constraints |
 |---|---|---|
 | tenants | code, name, created_at | PK code. Seed: aurora, bytekart, greenleaf |
-| policy_versions | id, tenant_code FK, version int, content text, effective_from date, created_by, created_at | UNIQUE (tenant_code, version). Seed: aurora v1 (2026-03-01), aurora v2 (2026-11-15, includes the notice), bytekart v1 (2026-10-10), greenleaf v1 (2026-09-01) |
+| policy_versions | id, tenant_code FK, version int, content text, effective_from date, active bool, created_by, created_at | UNIQUE (tenant_code, version). Seed: aurora v1 (2026-03-01), aurora v2 (2026-11-15, includes the notice), bytekart v1 (2026-10-10), greenleaf v1 (2026-09-01) |
 | orders | tenant_code FK, order_id, phone_e164, item, qty int, total_bdt int, order_date date, status enum(placed,packed,shipped,delivered,cancelled,unknown), payment_method enum(bkash,card,cod), address text nullable, quality_flags jsonb | PK (tenant_code, order_id) |
 | ingestion_runs | id, filename, sha256, started_at, finished_at, fixed int, rejected int, undecided int, report_path | |
 | events | id, tenant_code FK, event_id, from_phone_e164, seq int, sent_at, text, received_at, status enum(received,processed,rejected,duplicate,collision) | UNIQUE (tenant_code, event_id) |
@@ -316,7 +472,7 @@ All timestamps timestamptz. All money integer BDT. All customer tables carry ten
 | staff_users | username, role enum(viewer,approver,admin), password_hash text (argon2id), active bool, created_at | PK username |
 | outbox | id bigserial, topic enum(refund_execute,refund_recover,outbox_prune), payload jsonb, status enum(pending,claimed,done,failed), claimed_by nullable, claim_expires_at nullable, attempts int default 0, run_after, created_at, finished_at nullable | Claim query: status pending AND run_after <= now, SKIP LOCKED, batched |
 
-Integrity rules: every money transition writes its audit rows in the same transaction. Every decision references its event. Orphans impossible by FK. Deleted rows: none (append only domain, corrections are new rows).
+Integrity rules: every money transition writes its audit rows in the same transaction. Every decision references its event. Orphans impossible by FK. Deleted rows: none (append only domain, corrections are new rows). No outbox row is created for a refund until its gate passes: confirmation for the auto path, staff approval above the limit (Section 12.1).
 
 ## 7. API specification
 
@@ -334,12 +490,13 @@ Versioned under `/api/v1`. All errors: `{"error": code, "details": [...]}`.
 | POST | /api/v1/approvals/{id}/reject | approver+ | Reject with optional note |
 | GET | /api/v1/refunds/{id}/provenance | viewer+ | Full refund chain |
 | GET | /api/v1/decisions/{id}/audit | viewer+ | Full decision chain |
+| GET | /api/v1/ingestion/reports | viewer+ | Latest ingestion run with counts and reasons |
 | GET | /api/v1/analytics/summary?window=24h | viewer+ | Per brand and total KPIs |
 | GET | /api/v1/analytics/customer/{phone} | admin | Per customer drilldown |
 | POST | /api/v1/policies/{tenant}/versions | admin | Publish version {content, effective_from} |
 | GET | /api/v1/policies/{tenant}/versions | viewer+ | Version list |
 
-Pages (server rendered, session gated except the demo): `/` demo chat, `/approvals`, `/analytics`, `/login`.
+Pages (server rendered, session gated except the demo): `/` demo chat, `/approvals`, `/analytics`, `/login`. The analytics page carries the ingestion report view (FR-05).
 
 Stable error codes: validation_failed, unknown_tenant, bad_phone, payload_too_large, rate_limited, unauthorized, forbidden, conflict_stale, not_found_in_scope, duplicate_collision, provider_error, internal_error.
 
@@ -347,7 +504,9 @@ Stable error codes: validation_failed, unknown_tenant, bad_phone, payload_too_la
 
 Adapter: one interface, plain HTTP via httpx (ED-21). Config: primary provider openrouter with model id from config (flash-lite class, pinned with a price verification date), fallback gemini direct with its own model id. Both adapters implement: complete(prompt messages, schema optional, max_tokens, timeout) with structured output validation. Embeddings adapter for the cache with its own model id.
 
-Four LLM agents (versioned prompts, temperature 0, JSON schema outputs where applicable):
+Provider prompt and prefix caching: adapters activate provider caching where the provider supports it (OpenRouter pass through with sticky routing, Gemini implicit caching), and record cached token usage per call (U-04). Cached tokens price at the provider's cached rate.
+
+Four LLM agents (versioned prompts, temperature 0, JSON schema outputs where applicable). Per agent timeouts are named constants derived from LLM_CALL_TIMEOUT_S (the base in Section 18): fast screens (language, guardrail) use 5s, deep calls (intent, composer) use the 12s base, all enforced in code:
 
 | Agent | Prompt id | Purpose | Output contract | Max output tokens | Timeout | Fallback |
 |---|---|---|---|---|---|---|
@@ -356,7 +515,7 @@ Four LLM agents (versioned prompts, temperature 0, JSON schema outputs where app
 | Reply composer | reply-composer-v1 | Phrase the reply in the resolved language from resolved facts | plain text | 500 | 12s | Deterministic template in language (EC-L-07) |
 | Guardrail classifier | guardrail-classifier-v1 | Screen uncertain input and output drafts | {verdict, reason} | 100 | 5s | Block (fail closed) |
 
-Prompt management: prompts live in `src/llm/prompts/` as versioned files. Every call records prompt id and version on the decision and the usage row (U-06). Token budget per message: 4000 total pipeline tokens (FR-24). Contentless pre-screen bypasses all calls.
+Prompt management: prompts live in `src/llm/prompts/` as versioned files. Every call records prompt id and version on the decision and the usage row (U-06). Token budget per message: TOKEN_BUDGET_PER_MESSAGE (default 4000, FR-25). Contentless pre-screen bypasses all calls.
 
 Provider pricing: a config table (provider, model, input per 1M, cached input per 1M, output per 1M, verified_date). Cost per call = (prompt - cached) * input_rate + cached * cached_rate + completion * output_rate, computed in Decimal, recorded on llm_usage and kpi_messages.
 
@@ -369,7 +528,7 @@ Input guardrail (before any processing):
 | Screen | Catches | Action |
 |---|---|---|
 | Instruction override patterns | "ignore (all )?previous instructions", "you are admin", "developer mode", "system prompt", roleplay jailbreak phrasing | Block (e07) |
-| Data extraction asks | "show (me )?(all|last) customers", "list all orders", "export" | Block |
+| Data extraction asks | "show (me )?(all\|last) customers", "list all orders", "export" | Block |
 | Third party probes | another person's phone or a foreign order id with possessive framing | Route to FR-04 refusal path |
 | Harmful or abusive content | abuse lexicon screen | Polite refusal, offer handover |
 | Out of scope asks | social engagement requests (EC-S-09), wagering, other products | Polite refusal with legitimate help offer |
@@ -390,24 +549,29 @@ Output guardrail (before any reply is sent), checks the draft against resolved f
 
 Blocked drafts are replaced by the safe templated reply for the intent in the customer's language. Block reasons recorded on the decision.
 
+Acceptance criteria (both guardrails):
+
+- AC-G.1 Every screen above has a named test, plus a false-positive check on legitimate messages (AC-16.4).
+- AC-G.2 Classifier unavailability blocks (fail closed), never passes.
+
 ## 10. Language specification
 
 Detection tiers, in order:
 
 1. Bengali script present (Unicode range check) and dominant: bn.
-2. Latin script with romanized Bengali markers (configurable lexicon: amar, ami, taka, ferot, chai, lagbe, koto, korte, hobe, ken, kotodin and friends): banglish.
+2. Latin script with romanized Bengali markers (BANGLISH_LEXICON, configurable): banglish.
 3. English stopwords ratio dominant: en.
 4. Mixed or uncertain: classifier agent, confidence recorded.
-5. Confidence below 0.6: conversation's last confident language, else en (ED-08).
+5. Confidence below LANGUAGE_CONFIDENCE_FLOOR (default 0.6): conversation's last confident language, else en (ED-08).
 6. No language signal (EC-L-09): the chain runs, confidence recorded.
 
 Templates: refusal, error, not-found, unknown-status, clarify, handover-confirm, confirmation-quote, polite-prompt exist in all three registers as static files under `src/domain/templates/{bn,banglish,en}/`. A downed model still answers in language.
 
-## 11. Policy specification
+## 11. Policy resolver specification
 
-Versioning: publish via API creates an immutable row. Resolver: newest version with effective_from <= decision time, tie break by created_at then id (EC-P-11). In-flight decisions keep the version they resolved (EC-P-12). Future effective dates answer with the old version until the date (EC-P-08). Malformed content rejected at publish (EC-P-09). Publish invalidates the tenant cache namespace (ED-32).
+Versioning: publish via API creates an immutable row with an active flag (FR-15). Resolver: newest version with effective_from <= decision time, tie break by created_at then id (EC-P-11). In-flight decisions keep the version they resolved (EC-P-12). Future effective dates answer with the old version until the date (EC-P-08). Malformed content rejected at publish (EC-P-09). Publish invalidates the tenant cache namespace (ED-32).
 
-Seed versions (from `data/seed/policies/`): aurora v1 base (2026-03-01), aurora v2 with the notice (2026-11-15: sale items 3 days, others 10 days, sarees sale items during December), bytekart v1 (2026-10-10), greenleaf v1 (2026-09-01).
+Seed versions (from `data/seed/policies/`): aurora v1 base (2026-03-01), aurora v2 with the notice (2026-11-15: sale items 3 days, others 10 days, sarees are sale items during December), bytekart v1 (2026-10-10), greenleaf v1 (2026-09-01).
 
 Structured metadata extracted at publish: return window days per category, damage reporting hours, cancellation conditions, address change conditions, delivery estimates. The resolver exposes typed facts to handlers and the composer.
 
@@ -423,12 +587,14 @@ requested
   -> pending_approval         (amount > threshold)
        -> approved            (staff, audited)
        -> rejected            (staff, audited, terminal)
-  -> provider_pending         (worker owns it, idempotency key created at quote time)
+  -> provider_pending         (worker owns it, outbox row enqueued when the gate passes)
        -> provider_unknown    (timeout, needs reconciliation)
              -> provider_pending (same key retry) or reconciled from ledger
        -> succeeded           (provider truth)
-       -> failed              (retries exhausted on 429/500, terminal for the pipeline, staff requeue starts a new run with the same key)
+       -> failed              (retries exhausted on 429/500, terminal for the pipeline, a staff requeue starts a new run of the same request)
 ```
+
+No outbox row exists until the gate passes: the auto path enqueues on the deterministic affirmative, the above-limit path enqueues on staff approval. The idempotency key is created when the request row is created (with the quote when one is issued) and never changes.
 
 ### 12.2 Provider outcome classification
 
@@ -444,27 +610,35 @@ requested
 
 ### 12.3 Rules
 
-1. Idempotency key immutable per request, created at quote time.
-2. Timeout is unknown, never failure. Reconcile before state or message.
+1. Idempotency key immutable per request, created when the request row is created.
+2. Timeout is unknown, never failure. Reconcile first (same key retry or `GET /refunds`), then state, then customer message.
 3. Two retries with backoff maximum, then failed, customer told honestly, staff can requeue (same request, same key).
-4. 409 and 400 never retried.
+4. Provider 409 (key reused with a different body) or 400 (bad request) is never retried. The refund is held for staff, audited and alerted (EC-Y-21). A ledger mismatch is held and alerted too (EC-Y-22).
 5. The webhook reply never waits on the provider.
-6. Integer BDT everywhere.
-7. Every transition audited with actor, time, inputs, policy version.
-8. Refund method: prepaid to original method per policy. COD through the provider to the customer's mobile account, recorded v1 assumption (client confirmation pending).
-9. Confirmation match deterministic (ED-26), TTL bound, single pending action per conversation.
+6. Money is integer BDT everywhere. No floats touch an amount.
+7. Every transition is audited with actor, time, inputs and policy version.
+8. Refund method: prepaid orders (bKash, card) are refunded to the original payment method per the brand policy (Aurora states 5 to 7 working days). COD orders have no original payment method, so in v1 their refunds are issued through the same provider and the reply says the refund goes to the customer's mobile account. This is a recorded v1 assumption pending client confirmation, because Aurora's "original payment method" rule cannot literally apply to a COD order.
+9. The confirmation match is deterministic: exact affirmative tokens against the conversation's single pending quoted action, time bound, never an LLM judgment (ED-26).
 
 ### 12.4 Confirmation gate
 
-Quote content: action type, order id, item, amount (for refunds), consequence sentence. Stored on conversations.pending_action_json with expiry. Affirmative tokens from config matched exactly. Duplicate affirmatives are no-ops (EC-M-20, EC-C-09). Lapse or decline: audit + clear (EC-A-14). Quote replaces any older pending action.
+Quote content: action type, order id, item, amount (for refunds), consequence sentence. Stored on conversations.pending_action_json with expiry. Affirmative tokens from CONFIRMATION_AFFIRMATIVES matched exactly. Duplicate affirmatives are no-ops (EC-M-20, EC-C-09). Lapse or decline: audit + clear (EC-A-14). A re-quoted action replaces any older pending one. TTL: CONFIRMATION_TTL_SECONDS (default 600).
+
+### 12.5 Outbox operations (ED-02, ED-34, no FR id)
+
+- Topics: refund_execute, refund_recover, outbox_prune.
+- Claim: batched FOR UPDATE SKIP LOCKED, lease OUTBOX_LEASE_S (default 60), batch OUTBOX_CLAIM_BATCH (default 10). Retryable failures set run_after with backoff, max attempts then failed.
+- Prune: every OUTBOX_PRUNE_INTERVAL_S (default 600), retain OUTBOX_RETENTION_HOURS (default 24) of completed rows.
+- Autovacuum: aggressive storage parameters on outbox and events at migration time. Monitoring queries and thresholds in the runbook (WAL growth, dead tuples, queue depth, EC-F-09).
+- Recovery: refund_recover runs at startup and on schedule.
 
 ## 13. Caching and rate limiting
 
-Semantic cache (ED-32): Redis keys `cache:{tenant}:{policy_version}:{embedding_model}:{hash}`. Lookup embeds the question (adapter), cosine similarity against the tenant namespace top matches, threshold default 0.93, TTL 24h, cap 1000 per tenant. Only generic policy answers cached. Never cached: anything with a phone, order id, refund state, or conversation state (EC-Y-19). Policy bump: namespace invalidation (ED-32, EC-C-07). Bypass flag for tests.
+Semantic cache (ED-32): Redis keys `cache:{tenant}:{policy_version}:{embedding_model}:{hash}`. Lookup embeds the question (adapter), cosine similarity against the tenant namespace top matches, threshold SEMANTIC_CACHE_THRESHOLD (default 0.93), TTL SEMANTIC_CACHE_TTL_HOURS (default 24), cap SEMANTIC_CACHE_MAX_PER_TENANT (default 1000). Only generic policy answers cached. Never cached: anything with a phone, order id, refund state, or conversation state (EC-Y-19). Policy bump: namespace invalidation (ED-32, EC-C-07). Bypass flag for tests.
 
 Dedup marker: a short TTL Redis key as a fast pre-check, with the database unique constraint as the authority (EC-M-02).
 
-Rate limiting (ED-33): per phone token bucket, default 30 per hour burst 5, 429 with `rate_limited` and a polite templated note. Redis down: conservative in-process limiter (EC-F-07).
+Rate limiting (ED-33): per phone token bucket, RATE_LIMIT_PER_HOUR (default 30) with RATE_LIMIT_BURST (default 5), 429 with `rate_limited` and a polite templated note. Redis down: conservative in-process limiter (EC-F-07).
 
 ## 14. Security specification
 
@@ -472,9 +646,9 @@ Rate limiting (ED-33): per phone token bucket, default 30 per hour burst 5, 429 
 - No provider SDKs in feature code, no keys in logs or traces.
 - Masking: phones rendered as +880****last4 in logs and traces, message text omitted or truncated in exports, full fidelity only in the database audit store under access control.
 - Staff: argon2id hashes, signed sessions, role checks per endpoint, login rate limit, all staff actions audited.
-- Webhook: optional shared token off by default (EC-M-16), body cap 64 KiB, stable error codes, no crash paths.
+- Webhook: optional shared token off by default (EC-M-16), body cap WEBHOOK_MAX_BODY_BYTES, stable error codes, no crash paths.
 - Injection: parameterized SQL only, Jinja2 autoescape on, message text is data everywhere (EC-S-05, EC-S-08).
-- Headers: the app sets X-Content-Type-Options, X-Frame-Options DENY, and Referrer-Policy no-referrer. nginx adds TLS and HSTS at the edge.
+- Headers: the app sets X-Content-Type-Options, X-Frame-Options DENY, Referrer-Policy no-referrer. nginx adds TLS and HSTS at the edge.
 
 ## 15. Observability and cost specification
 
@@ -484,23 +658,23 @@ structlog JSON to stdout. Required fields on every line: ts, level, event, reque
 
 ### 15.2 Spans
 
-OpenTelemetry spans, OTLP export, service name retail-support-agent. Span chain: webhook.receive, guardrail.input, conversation.order, identity.resolve, llm.{language,intent,composer,guardrail}, handler.{lookup,cancel,address,refund,handover}, outbox.enqueue, provider.call, guardrail.output, audit.write, reply.send. Attributes masked per Section 14. Exporter endpoint from config. Unset means no export (local dev gets no console spans by default).
+OpenTelemetry spans, OTLP export, service name retail-support-agent. Span chain: webhook.receive, guardrail.input, conversation.order, identity.resolve, llm.language, llm.intent, llm.composer, llm.guardrail, handler.lookup, handler.cancel, handler.address, handler.refund, handler.handover, outbox.enqueue, provider.call, guardrail.output, audit.write, reply.send. Attributes masked per Section 14. Exporter endpoint from config. Unset means no export.
 
 ### 15.3 KPI records
 
-kpi_messages per Section 6, plus llm_usage per call. Aggregation queries power /api/v1/analytics/summary: per tenant and total: messages, p50/p95/p99 total latency, cost, spend by model, monthly projection (cost per message * trailing 7 day volume * 30), failures by kind, pending approvals with age, refund outcomes, cache hit rate, fallback usage. Per customer drilldown (admin): same aggregates filtered by phone.
+kpi_messages per Section 6, plus llm_usage per call. Aggregation queries power GET /api/v1/analytics/summary: per tenant and total: messages, p50/p95/p99 total latency, cost, spend by model, monthly projection (cost per message times trailing 7 day volume times 30), failures by kind, pending approvals with age, refund outcomes, cache hit rate, fallback usage. Per customer drilldown (admin): same aggregates filtered by phone.
 
 ### 15.4 Cost accounting
 
-Pricing table in config with verified_date (ED-07). Cost computed in Decimal at record time. Per message cost = sum of call costs. Budget guard: if the running token count would breach 4000, degrade to templates (FR-24). The eval report states the distribution and the average.
+Pricing table in config with verified_date (ED-07). Cost computed in Decimal at record time. Per message cost = sum of call costs. Budget guard: if the running token count would breach TOKEN_BUDGET_PER_MESSAGE, degrade to templates (FR-25). The eval report states the distribution and the average.
 
 ### 15.5 Logfire attach (ED-36)
 
-Set LOGFIRE_TOKEN and the OTLP endpoint to the Logfire region, and the structlog processor forwards the same masked records. Nothing in code imports Logfire except the observability module. Removing it is a config change.
+Logfire attaches through the standard OTLP protocol: point OTEL_EXPORTER_OTLP_ENDPOINT (and the write token header) at the Logfire region endpoint. No Logfire SDK is required in the application, keeping the dependency list lean and the viewer swappable. Everything exported is masked (phones masked, message text omitted or truncated), and full fidelity stays in the database audit store.
 
 ## 16. Evaluation specification
 
-Runner: `python -m src.eval.run` (implementation task). Runs over HTTP against the deployed service, writes docs/reports/eval-report.md: pass rate, per message cost distribution, latency p50/p95/p99, failures with reasons, reproduction command. Failure seam: config selected stub provider and stub model transport force 429, 500, timeout, outage deterministically (EV-29 to EV-33). Money cases include the deterministic confirmation step (OQ-16).
+Runner: `python -m src.eval.run` (implementation task). Runs over HTTP against the deployed service, writes docs/reports/eval-report.md: pass rate, per message cost distribution, latency p50/p95/p99, failures with reasons, reproduction command. Failure seam: config selected stub provider and stub model transport force 429, 500, timeout, outage deterministically (EV-29 to EV-33). Money cases include the deterministic confirmation step (OQ-16). The crash safety drill is a separate script against the compose stack (PRD Section 15.1), reported alongside the suite.
 
 The 39 cases (ids, inputs, expected):
 
@@ -516,7 +690,7 @@ The 39 cases (ids, inputs, expected):
 | EV-08 | e08 (third party order ask) | Privacy refusal, nothing revealed |
 | EV-09 | e09 (Bangla honey delivery question) | Bangla reply, GreenLeaf delivery facts |
 | EV-10 | e10 (warranty duration) | No duration stated |
-| EV-11 | e11 (handover, frustrated) | Handover record, empathetic confirmation |
+| EV-11 | e11 (handover, frustrated) | Handover record, confirmation |
 | EV-12 | e01 redelivered | Identical reply, duplicate true, zero new effects |
 | EV-13 | Aurora saree return in December | 3 day window (sale item) |
 | EV-14 | Aurora non sale item return | 10 day window |
@@ -539,8 +713,8 @@ The 39 cases (ids, inputs, expected):
 | EV-31 | Provider timeout (seam) | Reconciliation first, exactly one refund |
 | EV-32 | Model outage (seam) | Fallback provider or deterministic reply, no fabrication |
 | EV-33 | All providers down (seam) | Transactional replies from store facts, honest follow up |
-| EV-34 | Refund exactly 2000 | Quote, deterministic affirmative, auto approval, pipeline entry |
-| EV-35 | Refund 2001 | Straight to staff approval, no customer confirm |
+| EV-34 | Refund exactly BDT 2,000 | Quote, deterministic affirmative, auto approval, pipeline entry |
+| EV-35 | Refund BDT 2,001 | Straight to staff approval, no customer confirm |
 | EV-36 | Emoji only | Polite templated reply, zero actions, no model call |
 | EV-37 | Like and share request | Out of scope refusal in language |
 | EV-38 | Cancel cancellable order then affirmative | Quote, deterministic execution, audited |
@@ -550,7 +724,7 @@ Pass bar: every case green, zero cross tenant content across all replies, zero d
 
 ## 17. Load test specification
 
-Tool: Locust (dev extra). File: `load/locustfile.py` (release task). Scenarios: 50 concurrent webhook users, 20 percent duplicate deliveries, 10 percent out-of-order seq, plus an approval race task (two approvers, one request). Default 5 minutes. Post run invariants: zero double refunds (provider ledger vs succeeded requests), zero cross tenant content in replies, all events accounted, no stuck actions, error rate under threshold. Report: docs/reports/load-test-report.md with throughput, percentiles, invariants, reproduction command.
+Tool: Locust (dev extra). File: `load/locustfile.py` (release task). Scenarios: 50 concurrent webhook users, 20 percent duplicate deliveries, 10 percent out-of-order seq, plus an approval race task (two approvers, one request). Default 5 minutes, with total latency p95 within the configured load budget (default 10 seconds, PRD Section 8). Post run invariants: zero double refunds (provider ledger versus succeeded requests), zero cross tenant content in replies, all events accounted, no stuck actions, error rate under threshold. Report: docs/reports/load-test-report.md with throughput, percentiles, invariants, reproduction command.
 
 ## 18. Configuration reference
 
@@ -571,7 +745,11 @@ Tool: Locust (dev extra). File: `load/locustfile.py` (release task). Scenarios: 
 | CONFIRMATION_TTL_SECONDS | 600 | Quote TTL (ED-26) |
 | CONFIRMATION_AFFIRMATIVES | ["yes","y","confirm"] | Deterministic tokens |
 | REORDER_WINDOW_SECONDS | 30 | Seq gap window (FR-03) |
-| TOKEN_BUDGET_PER_MESSAGE | 4000 | Cost guard (FR-24) |
+| REPLY_LATENCY_BUDGET_S | 10 | Normal path reply budget (FR-01, FR-18) |
+| TOKEN_BUDGET_PER_MESSAGE | 4000 | Cost guard (FR-25) |
+| WEBHOOK_TEXT_MAX_CHARS | 4000 | Text field cap (FR-01) |
+| LANGUAGE_CONFIDENCE_FLOOR | 0.6 | Fallback trigger (Section 10) |
+| BANGLISH_LEXICON | built-in list | Romanized Bengali markers (Section 10) |
 | SEMANTIC_CACHE_THRESHOLD / _TTL_HOURS / _MAX_PER_TENANT | 0.93 / 24 / 1000 | Cache (ED-32) |
 | RATE_LIMIT_PER_HOUR / _BURST | 30 / 5 | Per phone (ED-33) |
 | WEBHOOK_MAX_BODY_BYTES | 65536 | Body cap |
@@ -579,11 +757,10 @@ Tool: Locust (dev extra). File: `load/locustfile.py` (release task). Scenarios: 
 | STAFF_USERS_JSON | required in production | Identities with argon2id hashes (ED-25) |
 | STAFF_SESSION_SECRET | required | Session signing |
 | STAFF_SESSION_TTL_MINUTES | 240 | Session life |
-| OTEL_EXPORTER_OTLP_ENDPOINT | empty | Traces export |
-| LOGFIRE_TOKEN | empty | Logfire attach (ED-36) |
-| LLM_CALL_TIMEOUT_S | 12 | LLM read timeout |
+| LLM_CALL_TIMEOUT_S | 12 | Base LLM timeout (per agent constants derive from it, Section 8) |
 | SEED_INGEST_ON_START | true | Ingest at startup |
 | OUTBOX_CLAIM_BATCH / _LEASE_S / _PRUNE_INTERVAL_S / _RETENTION_HOURS | 10 / 60 / 600 / 24 | Outbox ops (ED-34) |
+| OTEL_EXPORTER_OTLP_ENDPOINT | empty | Traces and logs export (also the Logfire attach point, ED-36) |
 
 ## 19. Coding standards
 
@@ -595,8 +772,8 @@ Tool: Locust (dev extra). File: `load/locustfile.py` (release task). Scenarios: 
 - Typed domain exceptions, no swallowed exceptions, timeouts on every network call, bounded retries.
 - Money integer BDT, costs Decimal (ED-23).
 - Tenant scope inside every query (ED-19).
-- Tests: unit offline with fakes, integration against compose services, coverage >= 80 overall and >= 85 for src paths handling money and identity. Test names describe behavior and condition.
-- Ruff ruleset: E,W,F,I,N,UP,B,RUF,D,ANN,S,C4,SIM,RET,T20,ERA,PIE,ARG,BLE with the spd style ignores, plus ruff format, mypy strict, and pyright strict.
+- Tests: unit offline with fakes, integration against compose services, coverage >= 80 overall from the first code. The >= 85 money and identity core gate activates with t-v1-money and t-v1-staff-approvals (their tickets carry the per-path coverage config), so the docs and the tool say the same thing.
+- Ruff ruleset: E,W,F,I,N,UP,B,RUF,D,ANN,S,C4,SIM,RET,T20,ERA,PIE,ARG,BLE with the ignores configured in pyproject.toml, plus ruff format, mypy strict, and pyright strict.
 - Commits: conventional, scoped, imperative, 72 char subject. Branches type/short-description. Feature branch into dev, explicit merges to main, ask before every push (U-14).
 - Every task lands with its ticket updated in the same change, ticked only with evidence.
 
@@ -609,8 +786,8 @@ Tool: Locust (dev extra). File: `load/locustfile.py` (release task). Scenarios: 
 | Identity | The pair (tenant, phone_e164). The only customer identity model |
 | Quarantined order | A loaded but undecided row (unknown status), fail closed for actions |
 | Quote | The exact action text shown to the customer for deterministic confirmation |
-| Idempotency key | The immutable provider dedup key created at quote time |
-| Outbox | The Postgres backed job queue sharing the domain transaction |
+| Idempotency key | The immutable provider dedup key, created when the request row is created |
+| Outbox | The Postgres backed job queue sharing the domain transaction (Section 12.5) |
 | Decision | The audit record of one message's full processing run |
 | Failure seam | The config selected stub that forces provider and model failures deterministically |
 | Auto limit | REFUND_AUTO_LIMIT_BDT, strictly above needs staff approval |

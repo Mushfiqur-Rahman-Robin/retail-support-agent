@@ -1,0 +1,18 @@
+sequenceDiagram
+    participant C as Customer
+    participant S as Supervisor
+    participant DB as PostgreSQL
+    participant O as Outbox
+    participant P as Worker
+    participant M as mock_payments
+    C->>S: refund request (own order, BDT 1,600)
+    S->>DB: verify ownership, eligibility, amount from record
+    S->>DB: action_request(requested, key created), save quote on conversation
+    S-->>C: quote reply (order, item, amount, consequence)
+    Note over S,DB: request sits in awaiting_confirmation with the quote
+    C->>S: "yes" (deterministic affirmative)
+    S->>DB: match pending quote, auto_approved, audit
+    S->>O: enqueue refund_execute (same transaction)
+    P->>M: POST /refund with Idempotency-Key
+    M-->>P: 200 refund record
+    P->>DB: succeeded, provider_calls row, audit

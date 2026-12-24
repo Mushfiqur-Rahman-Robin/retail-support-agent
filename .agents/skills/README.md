@@ -1,3 +1,6 @@
+
+> **Project note (2026-12-24).** This skill library is bundled reference material shared across projects. Skills targeting stacks this project does not use (Next.js, Lighthouse, Cloudflare) are reference only and are not loaded here (see the repository AGENTS.md for the loaded set and ED-04, ED-13 for the stack decisions). The library itself carries its own MIT license as stated below. The product in this repository is proprietary.
+
 # Coding Rules for LLM Agents
 
 A collection of **universal, reusable coding rules** packaged as `SKILL.md` files for LLM coding agents. Each skill encodes a non-negotiable standard for one area of software development — from API design and database queries to LLM app architecture and release gates — so agents produce consistent, secure, and production-ready code on every project.

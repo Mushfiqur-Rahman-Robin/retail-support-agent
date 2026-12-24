@@ -3,7 +3,7 @@
 Phase: Day 2 (pending)
 
 ## Source
-- PRD: FR-11, FR-25, ED-25, EC-Y-14 to EC-Y-17, EC-I-09, EC-I-10, EC-S-07
+- PRD: FR-11, FR-26, ED-25, EC-Y-14 to EC-Y-17, EC-I-09, EC-I-10, EC-S-07
 - SPEC: Sections 4.11, 4.25, 7
 
 ## Goal

@@ -1,6 +1,6 @@
 # AGENTS.md - Retail Support Agent
 
-An AI support agent for a retail group with three brands: Aurora (fashion), ByteKart (electronics), GreenLeaf (grocery). Customers write in Bangla, English or Banglish. The agent answers from that brand's policy and that customer's orders only, supports lookup, cancel, address change, refund request and handover, and moves money only through the bundled payment provider mock with human gates where the rules demand them.
+An AI support agent for a retail group with three brands: Aurora (fashion), ByteKart (electronics), GreenLeaf (grocery). Customers write in Bangla, English and Banglish. The agent answers from that brand's policy and that customer's orders only, supports lookup, cancel, address change, refund request and handover, and moves money only through the bundled payment provider mock with human gates where the rules demand them.
 
 **Current status: documentation phase.** The PRD (v1.0, approved 2026-12-24) is locked. The doc set (SPEC, ARCHITECTURE, SYSTEM_DESIGN, PLANNING, ENGINEERING_DECISIONS, MUST_DO_CHECKS, TASKS with tickets) is the current work. No application code exists yet, and none may be written until the product owner approves the doc set. Do not invent implementation details that contradict docs/SPEC.md or docs/ARCHITECTURE.md.
 
@@ -67,7 +67,7 @@ Load the governing skill before writing code in its area. Catalog: `.agents/skil
 - Process and quality: task-decomposition, best-practice-advocate, quality-gates, e2e-verification, retrospective, alignment-checker, verify-alignment, code-reviewer, test-runner, security-auditer, framework-best-practices, execution-principles.
 - Architecture and design: architecture, design-patterns, refactoring, complexity-optimization, dead-code-removal, type-safety, naming-conventions, api-design, error-handling.
 - Data, config, dependencies: database-management, database-query-optimization, config-management, dependency-management, dependency-stability.
-- Delivery and operations: deployment, dockerfile-optimization, observability, logging-and-tracing, performance-and-scaling, changelog-maintainer, documentation-writer, git-conventions, ci-remediation.
+- Delivery and operations: deployment, dockerfile-optimization, observability, logging-and-tracing, performance-and-scaling, changelog-maintainer, documentation-writer, git-conventions, ci-remediation, lighthouse-gates, cloudflare-configuration.
 - LLM systems: llm-development, llm-performance-kpis, rag-systems, prompt-writer.
 
 Mandatory gates. alignment-checker and verify-alignment before merge. quality-gates and e2e-verification before any task is called done. best-practice-advocate after every iteration. task-decomposition produces the tickets. retrospective feeds MUST_DO_CHECKS (RETRO.md itself is written after delivery, ED-31).
@@ -84,14 +84,14 @@ Mandatory gates. alignment-checker and verify-alignment before merge. quality-ga
 
 ## Product facts that must be honored in code
 
-- Identity is (tenant, phone_e164). Tenant scope lives inside every query (FR-04, FR-16).
+- Identity is (tenant, phone_e164). Tenant scope lives inside every query (FR-04, FR-17).
 - Reply in the customer's language per message: Bangla, Banglish, English, with the conversation fallback chain (ED-08).
-- Money: integer BDT, strict threshold above BDT 2,000 needs staff approval, at or below needs the customer's quoted confirmation (ED-11, ED-16). Idempotency keys created at quote time, immutable.
+- Money: integer BDT, strict threshold above BDT 2,000 needs staff approval, at or below needs the customer's quoted confirmation (ED-11, ED-16). Idempotency keys are created when the request row is created and are immutable.
 - Policy silence routes to handover, never invents a rule (ED-09). ByteKart warranty duration is never stated.
 - The supervisor never interprets meaning. It validates structure, verifies claims against the database, and routes (PRD Section 12).
 - No provider SDKs in feature code, adapters only (ED-21). No agent framework (ED-22).
 - Every external call has a timeout, bounded retries (max 2), and a fallback (U-05).
-- Every decision, money transition, and staff action is audited, append only (FR-18).
+- Every decision, money transition, and staff action is audited, append only (FR-19).
 
 ## Conventions that are non-negotiable
 

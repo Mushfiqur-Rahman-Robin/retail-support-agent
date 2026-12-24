@@ -3,7 +3,7 @@
 Phase: Day 1 (pending)
 
 ## Source
-- PRD: FR-22, U-07, ED-36
+- PRD: FR-23, U-07, ED-36
 - SPEC: Section 15
 
 ## Goal
@@ -13,7 +13,7 @@ Structured logs, OpenTelemetry spans, KPI and usage writers, masking, and the Lo
 
 - [ ] structlog JSON config with required fields (ts, level, event, request_id, tenant, phone_masked, decision_id), no secrets, masked phones.
 - [ ] OTel tracer with the span chain of ARCHITECTURE Section 5, OTLP exporter from config, service name retail-support-agent.
-- [ ] kpi_messages writer per event with stages, actions, flags, cost; llm_usage writer (LLM-1 provides the numbers).
+- [ ] kpi_messages writer per event with stages, actions, flags, cost, llm_usage writer (LLM-1 provides the numbers).
 - [ ] Masking utilities: phone masking, message text truncation for exports, full fidelity stays in the audit store.
 - [ ] Logfire attach: config driven structlog processor, imports isolated in src/observability (ED-36).
 - [ ] Tests: log shape, span names, masking, KPI row contents, degradation flags (fallback, cache hit).

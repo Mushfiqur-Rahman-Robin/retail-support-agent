@@ -13,7 +13,7 @@ Redis roles with degradation that never breaks flows: semantic cache for generic
 
 - [ ] Semantic cache: tenant and policy version namespaced keys, embedding lookup via the adapter, cosine threshold 0.93, TTL 24h, cap 1000 per tenant.
 - [ ] Never cache personalized content: phone, order id, refund state, conversation state (EC-Y-19).
-- [ ] Cache hit recorded on the KPI row; bypass flag for tests.
+- [ ] Cache hit recorded on the KPI row, bypass flag for tests.
 - [ ] Policy bump invalidates the tenant namespace (ED-32, EC-C-07).
 - [ ] Dedup marker: short TTL pre-check, database unique constraint remains the authority (EC-M-02).
 - [ ] Rate limiter: token bucket 30 per hour burst 5, 429 with the rate_limited code and a polite templated note (EC-S-03, EC-S-06).

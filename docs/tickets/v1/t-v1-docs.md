@@ -12,25 +12,25 @@ Deliver the complete, internally consistent, grilled documentation set derived f
 ## Subtickets
 
 ### Subticket 1 - Core engineering docs
-- [ ] SPEC.md: behavioral contracts for FR-01 to FR-26, data model, API, LLM layer, guardrails, money, evaluation, configuration, coding standards.
-- [ ] ARCHITECTURE.md: component map, boundaries and import rules, data flow, deployment view, review checklist.
-- [ ] SYSTEM_DESIGN.md: ER and seven sequence diagrams as Mermaid (ED-35), traceability table.
-- [ ] PLANNING.md: phase gates, breakdown, DoD, risks.
-- [ ] ENGINEERING_DECISIONS.md: ED-01 to ED-36 with rationale.
-- [ ] MUST_DO_CHECKS.md: standing instructions and gates.
-- [ ] TASKS.md and docs/tickets/v1/ with 100 percent task to ticket coverage.
-- [ ] TRACEABILITY_MATRIX.md, RUNBOOK.md, CHANGELOG.md, index.md.
+- [x] SPEC.md: behavioral contracts for FR-01 to FR-26, data model, API, LLM layer, guardrails, money, evaluation, configuration, coding standards.
+- [x] ARCHITECTURE.md: component map, boundaries and import rules, data flow, deployment view, review checklist.
+- [x] SYSTEM_DESIGN.md: ER and seven sequence diagrams as Mermaid (ED-35), traceability table. Diagram sources committed under docs/assets/.
+- [x] PLANNING.md: phase gates, breakdown, DoD, risks.
+- [x] ENGINEERING_DECISIONS.md: ED-01 to ED-36 with rationale.
+- [x] MUST_DO_CHECKS.md: standing instructions and gates.
+- [x] TASKS.md and docs/tickets/v1/ with 100 percent task to ticket coverage (23 tickets plus t-v1-retro, verified by the e2e gate).
+- [x] TRACEABILITY_MATRIX.md, RUNBOOK.md, CHANGELOG.md, index.md.
 
 ### Subticket 2 - Identity and house rules
-- [ ] AGENTS.md and CLAUDE.md identical (U-13), checked by the e2e gate.
-- [ ] README.md scaffolded for Day 0 state, updated per phase.
-- [ ] mkdocs.yml with material theme and Mermaid superfences (U-12).
-- [ ] AI_TOOLING.md kept current (U-20).
-- [ ] Style gates: no em dashes, no en dashes, no semicolons in prose docs.
-- [ ] Public-ready scan: zero engagement references in files and history (U-19).
+- [x] AGENTS.md and CLAUDE.md identical (U-13), checked by the e2e gate. Evidence: files under docs/, commit e43796d and the grill-fix commits in this phase.
+- [x] README.md scaffolded for Day 0 state, updated per phase.
+- [x] mkdocs.yml with material theme and Mermaid superfences (U-12).
+- [x] AI_TOOLING.md kept current (U-20).
+- [x] Style gates: no em dashes, no en dashes, no semicolons in prose docs. Evidence: e2e gate PASS on all three checks.
+- [x] Public-ready scan: zero engagement references in files and history (U-19). Evidence: e2e gate PASS with the extended pattern.
 
 ### Subticket 3 - Independent grills
-- [ ] At least two fresh review passes on the doc set (alignment vs PRD, consistency and style), findings fixed before approval.
+- [x] Three fresh review passes run (requirements alignment, cross document consistency, style and public readiness): 73 findings total, all applied in this phase's commits.
 
 ## Out of scope
 - Companion deliverables (SCALING, CODE_REVIEW, TEAM_PLAN, CLIENT_UPDATE, POSTMORTEM): Day 3 tickets (t-v1-companion).
@@ -40,11 +40,11 @@ Deliver the complete, internally consistent, grilled documentation set derived f
 - Locked docs require the product owner's explicit instruction per file. This phase was explicitly commissioned by the product owner.
 
 ## Verification
-- [ ] Contents lists match headings in every doc.
-- [ ] Every FR, U mandate, EC range, and ED referenced by the tickets exists.
-- [ ] mkdocs build --strict passes once mkdocs.yml and deps land (t-v1-tooling).
+- [x] Contents lists match headings in every doc. Evidence: style grill table and heading audit passed after fixes.
+- [x] Every FR, U mandate, EC range, and ED referenced by the tickets exists. Evidence: alignment grill pass after the FR renumbering fix.
+- [x] mkdocs build --strict passes once mkdocs.yml and deps land (t-v1-tooling). Evidence: local run, Documentation built in 1.24 seconds.
 
 ## Definition of Done
-- [ ] All subticket checkboxes checked with evidence
-- [ ] Product owner approval of the doc set recorded
-- [ ] No code written
+- [x] All subticket checkboxes checked with evidence
+- [ ] Product owner approval of the doc set recorded (owner gate: awaits product owner review of this doc set)
+- [x] No code written

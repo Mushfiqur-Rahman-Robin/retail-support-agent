@@ -1,0 +1,10 @@
+sequenceDiagram
+    participant Ad as Admin
+    participant API as POST /api/v1/policies
+    participant DB as PostgreSQL
+    participant R as Resolver
+    participant RC as Redis cache
+    Ad->>API: publish v3 effective 2027-01-01
+    API->>DB: insert immutable version, audit
+    API->>RC: invalidate tenant namespace
+    Note over R: decisions before 2027-01-01 resolve v2, after resolve v3, version recorded per decision

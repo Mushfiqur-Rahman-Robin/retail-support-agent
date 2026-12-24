@@ -3,7 +3,7 @@
 Phase: Day 2 (pending)
 
 ## Source
-- PRD: FR-14, R4, ED-09, ED-10, EC-P
+- PRD: FR-15, FR-14, R4, ED-09, ED-10, EC-P
 - SPEC: Section 11
 
 ## Goal

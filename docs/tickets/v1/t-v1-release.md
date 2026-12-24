@@ -3,7 +3,7 @@
 Phase: Day 3 (pending)
 
 ## Source
-- PRD: FR-21, R6, ED-29
+- PRD: FR-22, R6, ED-29
 - PLANNING: Day 3
 
 ## Goal

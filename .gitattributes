@@ -27,6 +27,9 @@
 *.tar binary
 *.gz binary
 
+# The seed copy must stay byte identical (ED-06): no line ending normalization.
+data/seed/** -text
+
 # Define text-based files that should not have text auto-normalization (e.g., specific data files)
 # For example, if you had a specific data file that must maintain exact line endings
 # data/*.dat -text
