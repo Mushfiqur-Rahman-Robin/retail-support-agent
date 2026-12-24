@@ -69,7 +69,7 @@ BASE_ENVIRONMENT: dict[str, str] = {
     "OPENROUTER_API_KEY": "unit-test-placeholder-key",
     "OPENROUTER_MODEL": "google/gemini-2.5-flash-lite",
     "GEMINI_API_KEY": "unit-test-placeholder-key",
-    "GEMINI_MODEL": "gemini-2.5-flash-lite",
+    "GEMINI_MODEL": "gemini-3.1-flash-lite",
     "POSTGRES_USER": "rsa",
     "POSTGRES_PASSWORD": "unit-test-placeholder-password",
     "POSTGRES_HOST": "localhost",

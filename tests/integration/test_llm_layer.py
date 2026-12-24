@@ -1,0 +1,319 @@
+"""LLM layer tests: chain, repair, cost math, budget, seams (LLM-1).
+
+Fake httpx transports drive the adapters deterministically; the real
+provider smoke test is marked integration and only runs when a key exists.
+No test ever imports a provider SDK (ED-21).
+"""
+
+import json
+import os
+from decimal import Decimal
+
+import httpx
+import pytest
+from pydantic import BaseModel, ConfigDict
+
+from src.config import Settings
+from src.llm.client import LlmClient
+from src.llm.gemini_adapter import GeminiAdapter
+from src.llm.openrouter_adapter import OpenRouterAdapter
+from src.llm.prompts import load_prompt
+from src.llm.provider_schemas import OpenRouterCompletionResponse
+
+pytestmark = pytest.mark.integration
+
+BASE_ENVIRONMENT: dict[str, str] = {
+    "POSTGRES_USER": "rsa",
+    "POSTGRES_PASSWORD": "integration-placeholder-password",
+    "POSTGRES_DB": "retail_support",
+    "POSTGRES_HOST": "localhost",
+    "POSTGRES_PORT": "5434",
+    "REDIS_URL": "",
+    "DEFAULT_LLM_PROVIDER": "openrouter",
+    "OPENROUTER_API_KEY": "integration-placeholder-key",
+    "OPENROUTER_MODEL": "google/gemini-2.5-flash-lite",
+    "GEMINI_API_KEY": "integration-placeholder-key",
+    "GEMINI_MODEL": "gemini-3.1-flash-lite",
+    "STAFF_SESSION_SECRET": "integration-placeholder-signing-secret",
+}
+
+
+def _settings() -> Settings:
+    return Settings(_env_file=None)
+
+
+class _Rating(BaseModel):
+    """A minimal structured output model for the tests."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    score: int
+
+
+def _openrouter_body(
+    text: str, prompt_tokens: int = 10, cached: int = 0
+) -> dict[str, object]:
+    return {
+        "choices": [{"message": {"role": "assistant", "content": text}}],
+        "usage": {
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": 5,
+            "prompt_tokens_details": {"cached_tokens": cached},
+        },
+    }
+
+
+def _transport(
+    openrouter_responses: list[httpx.Response],
+    gemini_responses: list[httpx.Response] | None = None,
+) -> httpx.MockTransport:
+    """A transport that plays scripted responses per provider endpoint."""
+    openrouter_queue = list(openrouter_responses)
+    gemini_queue = list(gemini_responses or [])
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "openrouter.ai" in str(request.url):
+            if openrouter_queue:
+                return openrouter_queue.pop(0)
+            return httpx.Response(500, json={"error": "exhausted"})
+        if gemini_queue:
+            return gemini_queue.pop(0)
+        return httpx.Response(500, json={"error": "exhausted"})
+
+    return httpx.MockTransport(handler)
+
+
+def _json_response(text: str, prompt_tokens: int = 10) -> httpx.Response:
+    return httpx.Response(200, json=_openrouter_body(text, prompt_tokens))
+
+
+class _RecordingUsage:
+    """A fake usage recorder capturing rows for assertions."""
+
+    def __init__(self) -> None:
+        self.rows: list[tuple[str, str, Decimal, str]] = []
+
+    async def record_usage(
+        self,
+        result: object,
+        prompt_version: str,
+        cost_usd: Decimal,
+        outcome: str,
+        decision_id: int | None = None,
+    ) -> None:
+        self.rows.append((result.model, prompt_version, cost_usd, outcome))  # type: ignore[attr-defined]
+
+
+class TestFallbackChain:
+    async def test_primary_failure_falls_back_to_gemini(self) -> None:
+        settings = _settings()
+        transport = _transport(
+            [httpx.Response(429, json={"error": "rate limited"})],
+            [_gemini_response('{"score": 7}')],
+        )
+        client = httpx.AsyncClient(transport=transport)
+        chain = LlmClient(
+            OpenRouterAdapter(settings, client),
+            GeminiAdapter(settings, client),
+            settings,
+        )
+        prompt = load_prompt("lang-detector", "v1")
+        from src.domain.ports import ChatMessage
+
+        parsed, result = await chain.complete_structured(
+            prompt,
+            (
+                ChatMessage(role="system", content=prompt.content),
+                ChatMessage(role="user", content="hi"),
+            ),
+            _Rating,
+        )
+        assert parsed.score == 7
+        assert result.provider == "gemini"
+        await client.aclose()
+
+    async def test_both_providers_down_raises_typed_error(self) -> None:
+        from src.domain.ports import AllProvidersDownError, ChatMessage
+
+        settings = _settings()
+        transport = _transport(
+            [httpx.Response(500, json={"error": "down"})],
+            [httpx.Response(500, json={"error": "down"})],
+        )
+        client = httpx.AsyncClient(transport=transport)
+        chain = LlmClient(
+            OpenRouterAdapter(settings, client),
+            GeminiAdapter(settings, client),
+            settings,
+        )
+        prompt = load_prompt("lang-detector", "v1")
+        with pytest.raises(AllProvidersDownError):
+            await chain.complete_structured(
+                prompt,
+                (
+                    ChatMessage(role="system", content=prompt.content),
+                    ChatMessage(role="user", content="hi"),
+                ),
+                _Rating,
+            )
+        await client.aclose()
+
+
+def _gemini_response(text: str) -> httpx.Response:
+    return httpx.Response(
+        200,
+        json={
+            "candidates": [{"content": {"parts": [{"text": text}]}}],
+            "usageMetadata": {
+                "promptTokenCount": 10,
+                "candidatesTokenCount": 5,
+                "cachedContentTokenCount": 0,
+            },
+        },
+    )
+
+
+class TestStructuredOutputRepair:
+    async def test_invalid_output_is_repaired_once(self) -> None:
+        settings = _settings()
+        transport = _transport(
+            [_json_response("this is not json"), _json_response('{"score": 3}')]
+        )
+        client = httpx.AsyncClient(transport=transport)
+        chain = LlmClient(
+            OpenRouterAdapter(settings, client),
+            GeminiAdapter(settings, client),
+            settings,
+        )
+        prompt = load_prompt("lang-detector", "v1")
+        from src.domain.ports import ChatMessage
+
+        parsed, _ = await chain.complete_structured(
+            prompt,
+            (
+                ChatMessage(role="system", content=prompt.content),
+                ChatMessage(role="user", content="hi"),
+            ),
+            _Rating,
+        )
+        assert parsed.score == 3
+        await client.aclose()
+
+    async def test_double_failure_raises_invalid_output(self) -> None:
+        from src.domain.ports import ChatMessage, InvalidOutputError
+
+        settings = _settings()
+        transport = _transport([_json_response("nope"), _json_response("still nope")])
+        client = httpx.AsyncClient(transport=transport)
+        chain = LlmClient(
+            OpenRouterAdapter(settings, client),
+            GeminiAdapter(settings, client),
+            settings,
+        )
+        prompt = load_prompt("lang-detector", "v1")
+        with pytest.raises(InvalidOutputError):
+            await chain.complete_structured(
+                prompt,
+                (
+                    ChatMessage(role="system", content=prompt.content),
+                    ChatMessage(role="user", content="hi"),
+                ),
+                _Rating,
+            )
+        await client.aclose()
+
+
+class TestCostAccounting:
+    async def test_usage_records_the_decimal_cost(self) -> None:
+        settings = _settings()
+        recorder = _RecordingUsage()
+        # 1000 prompt tokens (uncached) + 5 completion at 0.10/0.01/0.40:
+        # (1000*0.10 + 0*0.01 + 5*0.40) / 1M = 0.000102
+        transport = _transport([_json_response('{"score": 7}', prompt_tokens=1000)])
+        client = httpx.AsyncClient(transport=transport)
+        chain = LlmClient(
+            OpenRouterAdapter(settings, client),
+            GeminiAdapter(settings, client),
+            settings,
+            recorder,
+        )
+        prompt = load_prompt("lang-detector", "v1")
+        from src.domain.ports import ChatMessage
+
+        await chain.complete_structured(
+            prompt,
+            (
+                ChatMessage(role="system", content=prompt.content),
+                ChatMessage(role="user", content="hi"),
+            ),
+            _Rating,
+        )
+        assert len(recorder.rows) == 1
+        model, version, cost, outcome = recorder.rows[0]
+        assert model == "google/gemini-2.5-flash-lite"
+        assert version == "v1"
+        assert cost == Decimal("0.000102")
+        assert outcome == "succeeded"
+        await client.aclose()
+
+
+class TestTokenBudget:
+    async def test_budget_breach_degrades_typed(self) -> None:
+        from src.domain.ports import ChatMessage, TokenBudgetExceededError
+
+        settings = _settings()
+        transport = _transport([_json_response("ok", prompt_tokens=4000)])
+        client = httpx.AsyncClient(transport=transport)
+        chain = LlmClient(
+            OpenRouterAdapter(settings, client),
+            GeminiAdapter(settings, client),
+            settings,
+        )
+        prompt = load_prompt("lang-detector", "v1")
+        with pytest.raises(TokenBudgetExceededError):
+            await chain.complete_structured(
+                prompt,
+                (
+                    ChatMessage(role="system", content=prompt.content),
+                    ChatMessage(role="user", content="hi"),
+                ),
+                _Rating,
+            )
+        await client.aclose()
+
+
+class TestProviderSchemaParsing:
+    def test_openrouter_body_parses_cached_tokens(self) -> None:
+        body = OpenRouterCompletionResponse.model_validate(
+            _openrouter_body("ok", prompt_tokens=12, cached=4)
+        )
+        assert body.usage.prompt_tokens == 12
+        assert body.usage.prompt_tokens_details is not None
+        assert body.usage.prompt_tokens_details.cached_tokens == 4
+        assert body.choices[0].message.content == "ok"
+
+
+class TestRealProviderSmoke:
+    async def test_real_openrouter_call_when_key_exists(self) -> None:
+        """The ticket's real-provider smoke test, skipped honestly without a key."""
+        key = os.environ.get("OPENROUTER_API_KEY", "")
+        if not key or key.startswith("integration-placeholder"):
+            pytest.skip("no real OPENROUTER_API_KEY in the environment")
+        settings = Settings(_env_file=None)
+        async with httpx.AsyncClient() as client:
+            adapter = OpenRouterAdapter(settings, client)
+            from src.domain.ports import ChatMessage
+
+            prompt = load_prompt("lang-detector", "v1")
+            result = await adapter.complete(
+                (
+                    ChatMessage(role="system", content=prompt.content),
+                    ChatMessage(role="user", content="amar order ta kothay?"),
+                ),
+                prompt.prompt_id,
+                max_output_tokens=50,
+                timeout_s=10.0,
+            )
+        assert result.provider == "openrouter"
+        assert result.prompt_tokens > 0
+        assert json.loads(result.text)["language"] in {"bn", "banglish", "en"}

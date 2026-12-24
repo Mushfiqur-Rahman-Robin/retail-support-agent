@@ -18,8 +18,14 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from src.config.enums import LlmProvider
 
-VERIFIED_ON: date = date(2026, 12, 24)
-"""Date the built-in rates were checked against the published price lists."""
+VERIFIED_ON: date = date(2026, 12, 25)
+"""Date the built-in rates were checked against the published price lists.
+
+The Gemini direct row moved to gemini-3.1-flash-lite on 2026-12-25: the live
+smoke call proved gemini-2.5-flash-lite is closed to new Gemini direct users
+(HTTP 404 with a migration notice), while OpenRouter continues to serve the
+2.5 model for the primary path.
+"""
 
 USD_RECORD_QUANTUM: Decimal = Decimal("0.000001")
 """Six decimal places, the llm_usage cost_usd column precision (SPEC 6)."""
@@ -51,10 +57,10 @@ BUILTIN_LLM_PRICING: tuple[LlmModelPricing, ...] = (
     ),
     LlmModelPricing(
         provider=LlmProvider.GEMINI,
-        model="gemini-2.5-flash-lite",
-        input_usd_per_million_tokens=Decimal("0.10"),
-        cached_input_usd_per_million_tokens=Decimal("0.01"),
-        output_usd_per_million_tokens=Decimal("0.40"),
+        model="gemini-3.1-flash-lite",
+        input_usd_per_million_tokens=Decimal("0.25"),
+        cached_input_usd_per_million_tokens=Decimal("0.025"),
+        output_usd_per_million_tokens=Decimal("1.50"),
         verified_date=VERIFIED_ON,
     ),
     LlmModelPricing(

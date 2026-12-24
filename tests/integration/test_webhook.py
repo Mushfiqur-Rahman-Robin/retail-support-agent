@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from src.api.main import create_app
 from src.config import get_settings
 from src.infrastructure.database import build_database_url
+from tests.integration.conftest import OfflineLlmClient
 
 pytestmark = pytest.mark.integration
 
@@ -26,10 +27,11 @@ RUN_SUFFIX: str = str(int(time.time() * 1000))[-8:]
 
 
 @pytest.fixture()
-def client() -> Iterator[TestClient]:
-    """The real app with lifespan (engine, redis when configured)."""
+def client(offline_llm: OfflineLlmClient) -> Iterator[TestClient]:
+    """The real app with lifespan, with the offline LLM client injected."""
     application = create_app()
     with TestClient(application) as test_client:
+        application.state.llm_client = offline_llm
         yield test_client
 
 
@@ -54,9 +56,14 @@ def _event(
     }
 
 
-def _run_phone() -> str:
-    """One fresh identity per test run, so reruns never inherit seq state."""
-    return f"+88017{RUN_SUFFIX}"
+def _run_phone(prefix: str = "16") -> str:
+    """One fresh identity per test run, so reruns never inherit seq state.
+
+    The operator prefix namespaces the tests: the ordering suite runs on 16
+    and the dedup race suite on 19, so no other file's traffic on the shared
+    17 prefix can touch their conversation state (prefixes 3 to 9 are valid).
+    """
+    return f"+880{prefix}{RUN_SUFFIX}"
 
 
 class TestWebhookContract:
@@ -140,7 +147,9 @@ class TestWebhookContract:
         assert response.status_code == 413
         assert response.json()["error"] == "payload_too_large"
 
-    async def test_shared_token_enabled_rejects_without_it(self) -> None:
+    async def test_shared_token_enabled_rejects_without_it(
+        self, offline_llm: OfflineLlmClient
+    ) -> None:
         """EC-M-16: with the shared token configured, a missing token is 401."""
         import os
 
@@ -210,7 +219,9 @@ class TestLanguageMirroring:
 
 
 class TestOrdering:
-    async def test_out_of_order_arrival_processes_in_seq_order(self) -> None:
+    async def test_out_of_order_arrival_processes_in_seq_order(
+        self, offline_llm: OfflineLlmClient
+    ) -> None:
         """AC-03.1: e05 (seq 2) holds in the window, e04 (seq 1) lands during
         it and processes first, then e05 processes with the latest intent."""
         import asyncio
@@ -219,6 +230,7 @@ class TestOrdering:
 
         application = create_app()
         async with application.router.lifespan_context(application):
+            application.state.llm_client = offline_llm
             transport = httpx.ASGITransport(app=application)
             async with httpx.AsyncClient(
                 transport=transport, base_url="http://test"
@@ -230,7 +242,7 @@ class TestOrdering:
                             "w-order-e5",
                             2,
                             "message two for ordering",
-                            phone=_run_phone(),
+                            phone=_run_phone("16"),
                         ),
                     )
                 )
@@ -242,7 +254,7 @@ class TestOrdering:
                             "w-order-e4",
                             1,
                             "message one for ordering",
-                            phone=_run_phone(),
+                            phone=_run_phone("16"),
                         ),
                     ),
                     timeout=10,
@@ -259,7 +271,9 @@ class TestOrdering:
         e5_decision = int(str(held_response.json()["decision_id"]).removeprefix("dec_"))
         assert e4_decision < e5_decision
 
-    async def test_concurrent_dedup_race_produces_one_decision(self) -> None:
+    async def test_concurrent_dedup_race_produces_one_decision(
+        self, offline_llm: OfflineLlmClient
+    ) -> None:
         """FR-02, AC-02.2: two concurrent deliveries of one event produce
         exactly one decision row and one effect, and the loser replays the
         committed outcome instead of failing (EC-M-02)."""
@@ -272,7 +286,7 @@ class TestOrdering:
         from src.infrastructure.database import build_database_url
 
         application = create_app()
-        payload = _event("w-race-e1", 2, "message for the race", phone=_run_phone())
+        payload = _event("w-race-e1", 2, "message for the race", phone=_run_phone("19"))
         async with application.router.lifespan_context(application):
             transport = httpx.ASGITransport(app=application)
             async with httpx.AsyncClient(

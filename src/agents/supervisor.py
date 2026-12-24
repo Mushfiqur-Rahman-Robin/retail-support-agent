@@ -19,10 +19,17 @@ import asyncio
 import logging
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from src.agents.intent import (
+    IntentExtraction,
+    extract_intent,
+    handle_order_lookup,
+)
 from src.config import Settings
 from src.domain.language import (
     Language,
@@ -30,14 +37,25 @@ from src.domain.language import (
     detect_language,
     has_alphabetic_content,
 )
+from src.domain.ports import (
+    AllProvidersDownError,
+    ChatMessage,
+    InvalidOutputError,
+    TokenBudgetExceededError,
+)
 from src.domain.templates import render_template
 from src.infrastructure.intake_repository import (
     IntakeRepository,
     StoredEvent,
     is_event_collision,
 )
+from src.llm.client import LlmClient
+from src.llm.prompts import load_prompt
 
 logger = logging.getLogger(__name__)
+
+FAST_LLM_TIMEOUT_S: float = 5.0
+"""Fast screen calls (language, guardrail) use 5s (SPEC Section 8)."""
 
 POLL_INTERVAL_SECONDS: float = 0.25
 """How often a gap held in the reorder window rechecks the conversation seq."""
@@ -127,25 +145,72 @@ async def _detect_reply_language(
     return detection
 
 
-async def _classify_language(
-    context: PipelineContext, settings: Settings
-) -> LanguageDetection | None:
-    """Serve as the classifier agent seam for genuinely mixed text (SPEC 10 tier four).
+class LanguageClassification(BaseModel):
+    """The classifier agent's strict output contract (SPEC Section 8)."""
 
-    Returns None until the LLM layer wires the classifier prompt
-    (t-v1-llm-layer). The caller keeps the heuristic result meanwhile, and
-    the conversation fallback chain still runs below the confidence floor.
+    model_config = ConfigDict(extra="forbid")
+
+    language: Literal["bn", "banglish", "en"]
+    confidence: float = Field(ge=0, le=1)
+
+
+async def _classify_language(
+    context: PipelineContext,
+    settings: Settings,
+    llm_client: LlmClient | None,
+) -> LanguageDetection | None:
+    """Run the classifier agent for genuinely mixed text (SPEC 10 tier four).
+
+    The heuristic tiers already returned a below floor confidence: the model
+    decides the register and its confidence. A model failure, an invalid
+    output after the repair, or a below floor classifier confidence keeps
+    the heuristic fallback chain result (EC-L-05, ED-08, fail closed to the
+    chain, never to a guess).
     """
-    _ = context, settings
-    return None
+    if llm_client is None:
+        return None
+    prompt = load_prompt("lang-detector", "v1")
+    messages = (
+        ChatMessage(role="system", content=prompt.content),
+        ChatMessage(role="user", content=context.envelope.text_content),
+    )
+    try:
+        parsed_classification, _ = await llm_client.complete_structured(
+            prompt,
+            messages,
+            LanguageClassification,
+            max_output_tokens=50,
+            timeout_s=FAST_LLM_TIMEOUT_S,
+        )
+    except (
+        AllProvidersDownError,
+        InvalidOutputError,
+        TokenBudgetExceededError,
+    ):
+        return None
+    detection = LanguageDetection(
+        language=Language(parsed_classification.language),
+        confidence=parsed_classification.confidence,
+    )
+    if detection.confidence < settings.language_confidence_floor:
+        return None
+    return detection
 
 
 async def process_delivery(
     engine: AsyncEngine,
     settings: Settings,
     envelope: WebhookEnvelope,
+    llm_client: LlmClient | None = None,
 ) -> PipelineOutcome:
-    """Run one delivery through the stations and return the reply outcome."""
+    """Run one delivery through the stations and return the reply outcome.
+
+    The LLM client is optional in the skeleton tests; the composition root
+    always wires it in production. The per message token budget resets here
+    (FR-25).
+    """
+    if llm_client is not None:
+        llm_client.reset_budget()
     context = PipelineContext(envelope=envelope)
 
     async with engine.begin() as connection:
@@ -157,7 +222,7 @@ async def process_delivery(
     if raced:
         await _raise_on_collision(engine, stored_event, envelope)
         return await _replay_stored_outcome(engine, settings, context, stored_event)
-    return await _process_new_event(engine, settings, context, stored_event)
+    return await _process_new_event(engine, settings, context, stored_event, llm_client)
 
 
 async def _insert_event_with_dedup(
@@ -286,6 +351,7 @@ async def _process_new_event(
     settings: Settings,
     context: PipelineContext,
     stored_event: StoredEvent,
+    llm_client: LlmClient | None,
 ) -> PipelineOutcome:
     """Order the event against the conversation and run the stations (FR-03).
 
@@ -306,14 +372,26 @@ async def _process_new_event(
             if reset:
                 context.steps.append({"station": "order", "result": "seq_reset"})
                 return await _run_stations_and_commit(
-                    repository, settings, context, stored_event, gap=None
+                    connection,
+                    repository,
+                    settings,
+                    context,
+                    stored_event,
+                    gap=None,
+                    llm_client=llm_client,
                 )
             went_late = True
         elif envelope.seq > last_seq + 1:
             went_gap = True
         else:
             return await _run_stations_and_commit(
-                repository, settings, context, stored_event, gap=None
+                connection,
+                repository,
+                settings,
+                context,
+                stored_event,
+                gap=None,
+                llm_client=llm_client,
             )
     if went_late:
         # The claim transaction is closed: the late path re-claims freely.
@@ -321,7 +399,9 @@ async def _process_new_event(
     if went_gap:
         # The claim transaction is closed: the held lock no longer blocks
         # the poll loop (this was a live deadlock before the fix).
-        return await _hold_in_reorder_window(engine, settings, context, stored_event)
+        return await _hold_in_reorder_window(
+            engine, settings, context, stored_event, llm_client
+        )
     raise RuntimeError("unreachable ordering branch")
 
 
@@ -351,6 +431,7 @@ async def _hold_in_reorder_window(
     settings: Settings,
     context: PipelineContext,
     stored_event: StoredEvent,
+    llm_client: LlmClient | None,
 ) -> PipelineOutcome:
     """Hold a gap arrival until the window lapses or the missing seq lands (FR-03).
 
@@ -380,11 +461,13 @@ async def _hold_in_reorder_window(
                 went_late = True
             elif envelope.seq == last_seq + 1:
                 return await _run_stations_and_commit(
+                    connection,
                     poll_repository,
                     settings,
                     context,
                     stored_event,
                     gap=None,
+                    llm_client=llm_client,
                 )
         if went_late:
             # The poll transaction is closed: the conversation lock is
@@ -393,6 +476,7 @@ async def _hold_in_reorder_window(
     async with engine.begin() as connection:
         lapse_repository = IntakeRepository(connection)
         return await _run_stations_and_commit(
+            connection,
             lapse_repository,
             settings,
             context,
@@ -454,12 +538,68 @@ async def _process_late_arrival(
         )
 
 
+async def _extract_intent(
+    llm_client: LlmClient | None, message_text: str
+) -> IntentExtraction | None:
+    """Run the intent extractor, failing closed to None (EC-F-04)."""
+    if llm_client is None:
+        return None
+    return await extract_intent(llm_client, message_text)
+
+
+async def _route_intent(
+    connection: AsyncConnection,
+    settings: Settings,
+    envelope: WebhookEnvelope,
+    extraction: IntentExtraction,
+    language: Language,
+    llm_client: LlmClient | None,
+) -> tuple[str, str, str]:
+    """Route the verified intent to its handler (ARCHITECTURE Section 5).
+
+    The lookup answers from own order facts only. The Day 2 intents
+    (cancel, address change, refund, handover) keep their honest seams
+    until their tickets land; policy questions answer from the resolved
+    facts or clarify, never from invented rules (ED-09).
+    """
+    _ = settings
+    if extraction.intent == "order_status":
+        from src.infrastructure.orders_repository import OrdersRepository
+
+        lookup = await handle_order_lookup(
+            OrdersRepository(connection),
+            envelope.tenant_code,
+            envelope.phone_e164,
+            extraction.order_refs,
+            language.value,
+            llm_client,
+        )
+        return lookup.reply, lookup.intent, lookup.outcome
+    if extraction.intent == "handover":
+        return (
+            render_template("handover-confirm", language),
+            "handover",
+            "handover",
+        )
+    if extraction.intent in {"cancel", "address_change", "refund_request"}:
+        # Day 2 seams (t-v1-actions, t-v1-money): the honest answer today is
+        # the clarify template, never an invented rule (ED-09).
+        return (
+            render_template("clarify", language),
+            extraction.intent,
+            "clarified",
+        )
+    return (render_template("clarify", language), extraction.intent, "clarified")
+
+
 async def _run_stations_and_commit(
+    connection: AsyncConnection,
     repository: IntakeRepository,
     settings: Settings,
     context: PipelineContext,
     stored_event: StoredEvent,
     gap: str | None,
+    llm_client: LlmClient | None = None,
 ) -> PipelineOutcome:
     """Run the content stations and commit decision and seq together."""
     envelope = context.envelope
@@ -467,6 +607,10 @@ async def _run_stations_and_commit(
     context.steps.append({"station": "identity", "phone_e164": envelope.phone_e164})
     contentless = not has_alphabetic_content(envelope.text_content)
     detection = await _detect_reply_language(context, repository, settings)
+    extraction: IntentExtraction | None = None
+    intent = "none"
+    outcome = "clarified"
+    reply = render_template("clarify", detection.language)
     if contentless:
         # Zero model calls on contentless text (EC-M-19): the pre-screen
         # answer runs on the heuristic fallback chain alone.
@@ -476,7 +620,7 @@ async def _run_stations_and_commit(
         reply = render_template("polite-prompt", detection.language)
     else:
         if detection.confidence < settings.language_confidence_floor:
-            classified = await _classify_language(context, settings)
+            classified = await _classify_language(context, settings, llm_client)
             if classified is not None:
                 detection = classified
                 context.steps[-1] = {
@@ -485,8 +629,30 @@ async def _run_stations_and_commit(
                     "confidence": detection.confidence,
                     "classifier": True,
                 }
-        context.steps.append({"station": "intent", "result": "extraction_not_wired"})
-        reply = render_template("clarify", detection.language)
+        extraction = await _extract_intent(llm_client, envelope.text_content)
+        if extraction is not None:
+            context.steps.append(
+                {
+                    "station": "intent",
+                    "intent": extraction.intent,
+                    "order_refs": extraction.order_refs,
+                }
+            )
+            reply, intent, outcome = await _route_intent(
+                connection,
+                settings,
+                envelope,
+                extraction,
+                detection.language,
+                llm_client,
+            )
+        else:
+            # Fail closed to the clarify template when the model path is
+            # down (EC-F-04, EC-L-07): never invent an intent.
+            context.steps.append(
+                {"station": "intent", "result": "extraction_failed_closed"}
+            )
+            reply = render_template("clarify", detection.language)
     if gap is not None:
         context.steps.append(
             {"station": "order", "result": "gap_processed", "gap": gap}
@@ -494,13 +660,13 @@ async def _run_stations_and_commit(
     decision_id = await repository.record_decision(
         stored_event.id,
         envelope.tenant_code,
-        intent="none",
+        intent=intent,
         language=detection.language.value,
         language_confidence=detection.confidence,
-        prompt_versions={},
+        prompt_versions={"intent-extractor": "v1"} if extraction is not None else {},
         steps=context.steps,
         guardrail_in="pass",
-        outcome="clarified",
+        outcome=outcome,
         reply=reply,
     )
     await repository.advance_conversation(

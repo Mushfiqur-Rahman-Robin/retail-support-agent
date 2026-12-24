@@ -333,17 +333,24 @@ class TestPricing:
     def test_builtin_table_carries_the_verified_pin_date(self) -> None:
         models = {(entry.provider, entry.model) for entry in BUILTIN_LLM_PRICING}
         assert (LlmProvider.OPENROUTER, "google/gemini-2.5-flash-lite") in models
-        assert (LlmProvider.GEMINI, "gemini-2.5-flash-lite") in models
+        assert (LlmProvider.GEMINI, "gemini-3.1-flash-lite") in models
         assert (LlmProvider.GEMINI, "gemini-embedding-001") in models
         for entry in BUILTIN_LLM_PRICING:
-            assert entry.verified_date.isoformat() == "2026-12-24"
+            assert entry.verified_date.isoformat() == "2026-12-25"
 
     def test_find_pricing_returns_the_matching_row(self) -> None:
-        row = find_pricing(LlmProvider.OPENROUTER, "google/gemini-2.5-flash-lite")
-        assert row is not None
-        assert row.input_usd_per_million_tokens == Decimal("0.10")
-        assert row.cached_input_usd_per_million_tokens == Decimal("0.01")
-        assert row.output_usd_per_million_tokens == Decimal("0.40")
+        openrouter_row = find_pricing(
+            LlmProvider.OPENROUTER, "google/gemini-2.5-flash-lite"
+        )
+        assert openrouter_row is not None
+        assert openrouter_row.input_usd_per_million_tokens == Decimal("0.10")
+        assert openrouter_row.cached_input_usd_per_million_tokens == Decimal("0.01")
+        assert openrouter_row.output_usd_per_million_tokens == Decimal("0.40")
+        gemini_row = find_pricing(LlmProvider.GEMINI, "gemini-3.1-flash-lite")
+        assert gemini_row is not None
+        assert gemini_row.input_usd_per_million_tokens == Decimal("0.25")
+        assert gemini_row.cached_input_usd_per_million_tokens == Decimal("0.025")
+        assert gemini_row.output_usd_per_million_tokens == Decimal("1.50")
 
     def test_find_pricing_returns_none_for_unknown_model(self) -> None:
         assert find_pricing(LlmProvider.OPENAI, "gpt-unknown") is None
@@ -363,7 +370,7 @@ class TestPricing:
         assert cost == Decimal("0.000126")
 
     def test_cost_math_is_zero_when_nothing_is_spent(self) -> None:
-        row = find_pricing(LlmProvider.GEMINI, "gemini-2.5-flash-lite")
+        row = find_pricing(LlmProvider.GEMINI, "gemini-3.1-flash-lite")
         assert row is not None
         assert cost_usd(row, 0, 0, 0) == Decimal("0")
 
