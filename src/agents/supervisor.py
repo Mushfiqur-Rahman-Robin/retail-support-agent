@@ -23,8 +23,13 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from src.agents.intent import (
+    IntentExtraction,
+    extract_intent,
+    handle_order_lookup,
+)
 from src.config import Settings
 from src.domain.language import (
     Language,
@@ -367,6 +372,7 @@ async def _process_new_event(
             if reset:
                 context.steps.append({"station": "order", "result": "seq_reset"})
                 return await _run_stations_and_commit(
+                    connection,
                     repository,
                     settings,
                     context,
@@ -379,6 +385,7 @@ async def _process_new_event(
             went_gap = True
         else:
             return await _run_stations_and_commit(
+                connection,
                 repository,
                 settings,
                 context,
@@ -454,6 +461,7 @@ async def _hold_in_reorder_window(
                 went_late = True
             elif envelope.seq == last_seq + 1:
                 return await _run_stations_and_commit(
+                    connection,
                     poll_repository,
                     settings,
                     context,
@@ -468,6 +476,7 @@ async def _hold_in_reorder_window(
     async with engine.begin() as connection:
         lapse_repository = IntakeRepository(connection)
         return await _run_stations_and_commit(
+            connection,
             lapse_repository,
             settings,
             context,
@@ -529,7 +538,62 @@ async def _process_late_arrival(
         )
 
 
+async def _extract_intent(
+    llm_client: LlmClient | None, message_text: str
+) -> IntentExtraction | None:
+    """Run the intent extractor, failing closed to None (EC-F-04)."""
+    if llm_client is None:
+        return None
+    return await extract_intent(llm_client, message_text)
+
+
+async def _route_intent(
+    connection: AsyncConnection,
+    settings: Settings,
+    envelope: WebhookEnvelope,
+    extraction: IntentExtraction,
+    language: Language,
+    llm_client: LlmClient | None,
+) -> tuple[str, str, str]:
+    """Route the verified intent to its handler (ARCHITECTURE Section 5).
+
+    The lookup answers from own order facts only. The Day 2 intents
+    (cancel, address change, refund, handover) keep their honest seams
+    until their tickets land; policy questions answer from the resolved
+    facts or clarify, never from invented rules (ED-09).
+    """
+    _ = settings
+    if extraction.intent == "order_status":
+        from src.infrastructure.orders_repository import OrdersRepository
+
+        lookup = await handle_order_lookup(
+            OrdersRepository(connection),
+            envelope.tenant_code,
+            envelope.phone_e164,
+            extraction.order_refs,
+            language.value,
+            llm_client,
+        )
+        return lookup.reply, lookup.intent, lookup.outcome
+    if extraction.intent == "handover":
+        return (
+            render_template("handover-confirm", language),
+            "handover",
+            "handover",
+        )
+    if extraction.intent in {"cancel", "address_change", "refund_request"}:
+        # Day 2 seams (t-v1-actions, t-v1-money): the honest answer today is
+        # the clarify template, never an invented rule (ED-09).
+        return (
+            render_template("clarify", language),
+            extraction.intent,
+            "clarified",
+        )
+    return (render_template("clarify", language), extraction.intent, "clarified")
+
+
 async def _run_stations_and_commit(
+    connection: AsyncConnection,
     repository: IntakeRepository,
     settings: Settings,
     context: PipelineContext,
@@ -543,6 +607,10 @@ async def _run_stations_and_commit(
     context.steps.append({"station": "identity", "phone_e164": envelope.phone_e164})
     contentless = not has_alphabetic_content(envelope.text_content)
     detection = await _detect_reply_language(context, repository, settings)
+    extraction: IntentExtraction | None = None
+    intent = "none"
+    outcome = "clarified"
+    reply = render_template("clarify", detection.language)
     if contentless:
         # Zero model calls on contentless text (EC-M-19): the pre-screen
         # answer runs on the heuristic fallback chain alone.
@@ -561,8 +629,30 @@ async def _run_stations_and_commit(
                     "confidence": detection.confidence,
                     "classifier": True,
                 }
-        context.steps.append({"station": "intent", "result": "extraction_not_wired"})
-        reply = render_template("clarify", detection.language)
+        extraction = await _extract_intent(llm_client, envelope.text_content)
+        if extraction is not None:
+            context.steps.append(
+                {
+                    "station": "intent",
+                    "intent": extraction.intent,
+                    "order_refs": extraction.order_refs,
+                }
+            )
+            reply, intent, outcome = await _route_intent(
+                connection,
+                settings,
+                envelope,
+                extraction,
+                detection.language,
+                llm_client,
+            )
+        else:
+            # Fail closed to the clarify template when the model path is
+            # down (EC-F-04, EC-L-07): never invent an intent.
+            context.steps.append(
+                {"station": "intent", "result": "extraction_failed_closed"}
+            )
+            reply = render_template("clarify", detection.language)
     if gap is not None:
         context.steps.append(
             {"station": "order", "result": "gap_processed", "gap": gap}
@@ -570,13 +660,13 @@ async def _run_stations_and_commit(
     decision_id = await repository.record_decision(
         stored_event.id,
         envelope.tenant_code,
-        intent="none",
+        intent=intent,
         language=detection.language.value,
         language_confidence=detection.confidence,
-        prompt_versions={},
+        prompt_versions={"intent-extractor": "v1"} if extraction is not None else {},
         steps=context.steps,
         guardrail_in="pass",
-        outcome="clarified",
+        outcome=outcome,
         reply=reply,
     )
     await repository.advance_conversation(

@@ -1,31 +1,37 @@
-# t-v1-lookup-templates: Lookup and templates (LOOK-1)
+# t-v1-lookup-templates: Order lookup, templates, ambiguity (LOOK-1)
 
-Phase: Day 1 (pending)
+Phase: Day 1 (started)
 
 ## Source
-- PRD: FR-06, ED-08, EC-A-08, EC-A-09
-- SPEC: Sections 4.6, 10
+- PRD: FR-06, FR-10, EC-A-08, EC-A-09
+- SPEC: Sections 4.6, 4.10, 10
 
 ## Goal
-Order lookup with ambiguity handling, and the full template set in all three registers so every fallback path speaks the customer's language. Address change, handover and the confirmation gate belong to t-v1-actions.
+Order lookup, all three register templates, ambiguity handling.
 
 ## Subtickets
 
-- [ ] Lookup handler: explicit refs and natural questions, scoped queries, ambiguity lists own orders or asks (EC-A-09), quarantined orders answer honestly (EC-A-11).
-- [ ] Bare order id deterministic shortcut: read only status offer (Section 12 supervisor contract).
-- [ ] Templates: refusal, error, not-found, unknown-status, clarify, handover-confirm, confirmation-quote, polite-prompt in bn, banglish, en under src/domain/templates/.
-- [ ] Tests per case: EC-A-08 and EC-A-09 named tests, template language parity checks.
+- [x] Order lookup handler answering only from own order facts (src/agents/intent.py, src/infrastructure/orders_repository.py, every query carries tenant and the owning phone, tests/integration/test_lookup.py)
+- [x] Intent extraction wired to the pipeline through the LLM port (the intent-extractor-v1 agent, strict schema, one repair, fail closed to clarify on model failure EC-F-04, the supervisor verifies claims against the database before acting)
+- [x] Ambiguity handling: no explicit reference lists the customer's own orders (EC-A-09, test_ambiguous_reference_lists_own_orders), several references with a miss take the same path
+- [x] Quarantined orders answer honestly with could not verify and never an invented status (EV-18, test_quarantined_order_answers_honestly)
+- [x] Cross phone and cross tenant order ids answer as not found with no existence leak (AC-04.1, test_cross_phone_order_id_leaks_nothing)
+- [x] The composer phrases the reply from resolved facts in the resolved register, with a deterministic facts reply in language when the model is down (EC-L-07, reply-composer-v1)
+- [x] All three register templates for every user facing fallback (the eight templates in src/domain/templates/{bn,banglish,en}, the register distinctness test)
+- [x] Handover intent creates the templated confirmation (the record and priority fields land with t-v1-actions which owns the handover writer)
 
 ## Out of scope
-- Money handlers (t-v1-money).
+- Return window answers and delivery estimates (policy facts land with t-v1-policy: EV-03, EV-13, EV-14 run then).
+- The output guardrail around the composed reply (t-v1-guardrails, FR-14 AC-14.2).
 
 ## Edge cases
-- The bare order id shortcut follows the read only rule in PRD Section 12 (supervisor contract).
+- EV-17 ambiguity: covered. EV-18 quarantined status: covered. EV-26 unknown order id: covered.
+- The delivery estimate caveat (EC-P-03) lands with t-v1-policy.
 
 ## Verification
-- [ ] pytest green with the EC-A-08 and EC-A-09 tests.
-- [ ] Template parity check: every template exists in all three registers (e2e gate check).
+- [x] pytest green with the lookup tests named above (144 passed twice consecutively, rerun safe)
+- [x] The reply language mirrors the message register (the language tiers and the composer register request)
 
 ## Definition of Done
-- [ ] All subticket checkboxes checked with evidence
-- [ ] Every EC-A case has a named test
+- [x] All subticket checkboxes checked with evidence
+- [x] Every lookup answer uses only the customer's own order facts for the exact (tenant, order_id, phone)

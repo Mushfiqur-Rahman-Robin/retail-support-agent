@@ -11,17 +11,22 @@ migrations once, so the suite is self-sufficient after the stack is up.
 import os
 from collections.abc import AsyncGenerator
 from pathlib import Path
+from typing import TypeVar
 
 import asyncpg
 import pytest
 import pytest_asyncio
 from alembic import command
 from alembic.config import Config
+from pydantic import BaseModel
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 
 from src.config import get_settings
+from src.domain.ports import ChatMessage, CompletionResult
 from src.infrastructure.database import build_database_url
+
+OutputModelT = TypeVar("OutputModelT", bound=BaseModel)
 
 COMPOSE_DEV_DEFAULTS: dict[str, str] = {
     "POSTGRES_USER": "rsa",
@@ -76,3 +81,78 @@ async def database_connection() -> AsyncGenerator[AsyncConnection]:
                 await transaction.rollback()
     finally:
         await engine.dispose()
+
+
+class OfflineLlmClient:
+    """A deterministic offline LLM client for integration tests.
+
+    Complete calls raise AllProvidersDownError so the pipeline fails closed
+    to templates (EC-F-04, EC-L-07) without touching any real provider.
+    Structured outputs can be scripted per test.
+    """
+
+    def __init__(self) -> None:
+        self.structured_results: list[BaseModel] = []
+        self.text_results: list[str] = []
+
+    def reset_budget(self) -> None:
+        """No budget state offline."""
+
+    async def complete_structured(
+        self,
+        prompt: object,
+        messages: tuple[ChatMessage, ...],
+        output_model: type[OutputModelT],
+        max_output_tokens: int = 500,
+        timeout_s: float = 12.0,
+        decision_id: int | None = None,
+    ) -> tuple[OutputModelT, CompletionResult]:
+        """Return the next scripted result, or fail closed when none."""
+        from src.domain.ports import AllProvidersDownError
+
+        if self.structured_results:
+            scripted = self.structured_results.pop(0)
+            result = CompletionResult(
+                text=scripted.model_dump_json(),
+                prompt_tokens=10,
+                completion_tokens=5,
+                cached_tokens=0,
+                provider="offline",
+                model="offline",
+                prompt_id=prompt.prompt_id,  # type: ignore[attr-defined]
+                latency_ms=1,
+            )
+            return output_model.model_validate(scripted.model_dump()), result
+        raise AllProvidersDownError("offline test client")
+
+    async def complete_text(
+        self,
+        prompt: object,
+        messages: tuple[ChatMessage, ...],
+        max_output_tokens: int = 500,
+        timeout_s: float = 12.0,
+        decision_id: int | None = None,
+    ) -> tuple[str, CompletionResult]:
+        """Return the next scripted text, or fail closed when none."""
+        from src.domain.ports import AllProvidersDownError
+
+        if self.text_results:
+            scripted = self.text_results.pop(0)
+            result = CompletionResult(
+                text=scripted,
+                prompt_tokens=10,
+                completion_tokens=5,
+                cached_tokens=0,
+                provider="offline",
+                model="offline",
+                prompt_id=prompt.prompt_id,  # type: ignore[attr-defined]
+                latency_ms=1,
+            )
+            return scripted, result
+        raise AllProvidersDownError("offline test client")
+
+
+@pytest.fixture()
+def offline_llm() -> OfflineLlmClient:
+    """The offline client instance a test can script."""
+    return OfflineLlmClient()
