@@ -126,7 +126,7 @@ jobs:
           cache-dependency-glob: "requirements*.txt"
       - name: Install locked dev dependencies
         run: uv pip install --system -r requirements.txt -r requirements.dev.txt
-      - name: Apply migrations (integration tests need the schema, ED-28)
+      - name: Apply migrations and seed (integration tests need the schema and data, ED-28)
         env:
           POSTGRES_USER: rsa_ci
           POSTGRES_PASSWORD: ci-placeholder-password  # pragma: allowlist secret
@@ -146,6 +146,7 @@ jobs:
           STAFF_USERS_JSON: '[]'
         run: |
           if [ -d src/alembic ] || [ -f alembic.ini ]; then alembic upgrade head; else echo "no migrations yet (documentation phase), skipped honestly"; fi
+          if [ -f data/seed/orders.csv ]; then python -m src.cli.ingest; else echo "no seed data yet, ingestion skipped honestly"; fi
       - name: Run tests (coverage gate >= 80)
         env:
           # Placeholder credentials satisfy required Settings fields; no real

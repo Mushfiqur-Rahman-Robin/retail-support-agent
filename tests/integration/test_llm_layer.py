@@ -297,7 +297,10 @@ class TestRealProviderSmoke:
     async def test_real_openrouter_call_when_key_exists(self) -> None:
         """The ticket's real-provider smoke test, skipped honestly without a key."""
         key = os.environ.get("OPENROUTER_API_KEY", "")
-        if not key or key.startswith("integration-placeholder"):
+        # Only a genuinely shaped OpenRouter key may leave the test suite:
+        # placeholder values (local, CI) skip visibly instead of making a
+        # real call that would 401 (ED-29 honesty).
+        if not key or "placeholder" in key.lower() or not key.startswith("sk-or-"):
             pytest.skip("no real OPENROUTER_API_KEY in the environment")
         settings = Settings(_env_file=None)
         async with httpx.AsyncClient() as client:
