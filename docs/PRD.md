@@ -7,7 +7,7 @@
 | Status | Draft. Awaiting product owner approval. |
 | Client engagement | Retail Support Agent v1, product build |
 | Product owner | Retail Support Agent project owner (this repository) |
-| Sources of truth | This PRD (it internalizes the product brief), the seed data pack committed under `data/seed/`, the product owner instructions recorded for this project, and the standing rules in `.agents/personal-workflow/` |
+| Sources of truth | This PRD (it internalizes the product brief), the seed data pack (byte identical copy committed under `data/seed/` at build start), the product owner instructions recorded for this project, and the standing rules in `.agents/personal-workflow/` |
 | Precedence | This PRD is the product source of truth. Where this PRD and later engineering docs (SPEC, ARCHITECTURE) differ, this PRD wins. Deviations from a requirement recorded here need a dated decision record. |
 | Change control | After approval this document is locked. Changes require the product owner's explicit instruction for this file. Later phases extend this baseline, they do not rewrite it. |
 | Public-ready rule | The repository stays publishable. No engagement origin, no recruiting context, no external brief framing in any committed file or history item (U-19). |
@@ -25,7 +25,7 @@
 9. Source data inventory
 10. Edge case catalog
 11. Money behavior rules
-12. Recommended architecture direction
+12. Architecture direction
 13. Data model sketch
 14. Interface sketches
 15. Evaluation and load test design
@@ -286,7 +286,7 @@ Each requirement lists acceptance criteria and its source. Sources: S1 to S8 are
 - A brand admin publishes a new version through the admin API or page with an effective date. No deploy, no restart. Published versions are immutable.
 - A decision resolves the newest version whose effective date is not in the future at decision time. Every decision stores the version id it used, so any past reply can be explained exactly.
 - Policy changes invalidate the semantic cache for that tenant (U-03), so stale policy answers cannot survive a policy update.
-- The bundled data pack policies are seeded as the initial versions, preserving their internal effective dates (Aurora base 2026-03-01, notice 2026-11-15).
+- The bundled seed policies are loaded as the initial versions, preserving their internal effective dates (Aurora base 2026-03-01, notice 2026-11-15).
 - Source: R4.
 
 ### 6.7 Safety
@@ -413,7 +413,7 @@ These are the product owner's standing requirements for this repository, recorde
 | Privacy | Phone numbers normalized and masked in logs. Audit stores only support relevant data. No real personal data anywhere (the data pack is invented data) |
 | Reliability | Crash safe refunds (FR-12), exactly once effects (FR-02), bounded retries (U-05), deterministic cleaning (FR-05) |
 | Maintainability | Modular monolith with one module per concern, docstrings on all public code, strict typing at boundaries, zero dead code, zero TODO markers at release |
-| Portability | Provider adapters, database behind a repository layer, compose based deploy, no vendor specific hooks in feature code. Vercel stays possible without a rewrite (product owner is still deciding the host) |
+| Portability | Provider adapters, database behind a repository layer, compose based deploy, no vendor specific hooks in feature code. Vercel stays possible later with the background workers re-hosted (OQ-5) |
 | Testability | Deterministic pipeline core, provider fakes for unit tests, real provider in integration tests, chaos drill for crash safety |
 | Documentation | Docs set complete and published with MkDocs, README runs the stack in under 10 minutes from a fresh clone |
 
@@ -674,9 +674,9 @@ Rules that make this safe:
 7. Every transition is audited with actor, time, inputs and policy version.
 8. Refund method: prepaid orders (bKash, card) are refunded to the original payment method per the brand policy (Aurora states 5 to 7 working days). COD orders have no original payment method, so in v1 their refunds are issued through the same provider and the reply says the refund goes to the customer's mobile account. This is a recorded v1 assumption pending client confirmation, because Aurora's "original payment method" rule cannot literally apply to a COD order.
 
-## 12. Recommended architecture direction
+## 12. Architecture direction
 
-This is the recommended shape, recorded here because the product owner explicitly asked for it to be validated or countered. Sign off happens through the decisions in Section 19 (OQ-1 to OQ-5).
+The product owner approved this shape through the decisions in Section 19.1 (OQ-1, resolved 2026-12-24).
 
 **Deterministic supervisor, specialized handlers, small LLM agents.** The supervisor that routes a message is deterministic code, not a model. It runs the pipeline: dedup, ordering, input guardrail, identity resolution, intent and slots, the matching capability handler, output guardrail, reply assembly, audit. The capability handlers (lookup, cancel, address change, refund, approval, handover) are deterministic services that own their policy rules and authorization checks. Money and tenant boundaries never depend on model output.
 
@@ -697,7 +697,7 @@ The product owner set one operational condition on this choice: the outbox must 
 
 **Caching.** Provider prompt caching (U-04) cuts repeated system prompt and policy tokens. The Redis semantic cache (U-03) serves only tenant scoped, non personalized policy answers, versioned per tenant policy so a policy bump invalidates instantly. Personalized order and refund answers are never cached.
 
-**Model layer.** One adapter interface, config selected primary and fallback providers (U-01). Recommended primary: a flash class model through OpenRouter or the Gemini API (both support prompt caching, both handle Bangla and romanized Bengali well). Pricing lives in configuration with a verification date recorded. Fallback: a second provider, then deterministic templates.
+**Model layer.** One adapter interface, config selected primary and fallback providers (U-01). Resolved (OQ-7): the primary is a flash-lite class model through OpenRouter, the fallback is Gemini direct. Both support prompt caching and handle Bangla and romanized Bengali well. Pricing lives in configuration with a verification date recorded. If both providers are down, deterministic templates take over (FR-18).
 
 **Observability.** structlog style JSON logs, OpenTelemetry spans across the request path, exporter target from configuration (U-07). KPI tables in the database feed the analytics page and the reports.
 
@@ -899,10 +899,11 @@ The release is done when every line below has evidence:
 | The 3 day window | High | Scope is frozen (Section 5), bonus items drop first, the docs phase is timeboxed on Day 0 |
 | Provider API key leakage | Critical | Keys only via environment, placeholders inert, scans green, history checked |
 | Queue redelivery storms duplicate effects | High | Intake dedup, per conversation serialization, idempotent actions (FR-02, FR-03), the incident lesson applied |
+| Outbox bloat or WAL growth stalls the single host | Medium | Batched claims, retention pruning, tuned autovacuum, WAL monitoring with alerts, the load test asserts sustained throughput (OQ-2 condition) |
 
 ## 19. Decisions requested
 
-Each item lists the options and a recommendation. The product owner signs off each before the SPEC is written. These are the product owner's explicit "counter me" points plus the choices that change the build.
+Each decision below carries the product owner's sign off from 2026-12-24. They were the product owner's explicit "counter me" points plus the choices that change the build. The resolutions are binding for the SPEC and the build.
 
 ### 19.1 Resolved (product owner sign off, 2026-12-24)
 
@@ -971,7 +972,7 @@ Requirement source to requirement:
 | D2 code review of the legacy refund module | docs/CODE_REVIEW.md |
 | D3 team plan | docs/TEAM_PLAN.md |
 | D4 client update, 250 words | docs/CLIENT_UPDATE.md |
-| Incident postmortem | docs/POSTMORTEM.md (Section 9.3 inputs) |
+| D5 postmortem | docs/POSTMORTEM.md (Section 9.3 inputs) |
 | Owner mandates: observability, dashboard, staff access | FR-23, FR-24, FR-26 |
 
 Coverage: correct and safe behavior draws on FR-02 to FR-10 and FR-13 to FR-17, problem solving on FR-05, FR-12, FR-18, the postmortem and the review, AI design and evaluation on FR-16, FR-20 and U-01, U-03, U-04, U-06, cloud deployment and architecture on FR-22, FR-23 and the scaling deliverable, code review and team plan and client communication on the companion deliverables. FR-01, FR-11, FR-19, FR-21, FR-24, FR-25, FR-26 support the rows above. Bonus backlog in Section 5.3.
