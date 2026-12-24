@@ -1,4 +1,4 @@
-"""Postgres connectivity seam: URL composition for the app engine and Alembic (ED-19).
+"""Postgres connectivity seam: URL composition and the app engine (ED-19).
 
 The URL is built from typed settings, never from raw strings or environment
 reads (ED-24). The password lives inside a ``sqlalchemy.URL`` object so an
@@ -7,6 +7,7 @@ accidental repr or log line never prints it. Strings are rendered only with
 """
 
 from sqlalchemy import URL
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from src.config import Settings
 
@@ -28,3 +29,26 @@ def build_database_url(settings: Settings) -> URL:
 def render_database_url(url: URL) -> str:
     """Render a URL for review with the password hidden."""
     return url.render_as_string(hide_password=True)
+
+
+IDLE_IN_TRANSACTION_TIMEOUT_MS: str = "30000"
+"""Kill sessions idle inside a transaction after 30 seconds (EC-F-09 class).
+
+An abandoned transaction (a cancelled request, a crashed client) would
+otherwise hold row locks forever and stall every later delivery of the same
+identity. The timeout is the database level safety net under the code level
+transaction discipline.
+"""
+
+
+def build_engine(settings: Settings) -> AsyncEngine:
+    """Create the process wide async engine (connection pooling is the engine)."""
+    return create_async_engine(
+        build_database_url(settings),
+        pool_pre_ping=True,
+        connect_args={
+            "server_settings": {
+                "idle_in_transaction_session_timeout": IDLE_IN_TRANSACTION_TIMEOUT_MS
+            }
+        },
+    )
