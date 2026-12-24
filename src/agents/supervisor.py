@@ -19,7 +19,9 @@ import asyncio
 import logging
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -30,14 +32,25 @@ from src.domain.language import (
     detect_language,
     has_alphabetic_content,
 )
+from src.domain.ports import (
+    AllProvidersDownError,
+    ChatMessage,
+    InvalidOutputError,
+    TokenBudgetExceededError,
+)
 from src.domain.templates import render_template
 from src.infrastructure.intake_repository import (
     IntakeRepository,
     StoredEvent,
     is_event_collision,
 )
+from src.llm.client import LlmClient
+from src.llm.prompts import load_prompt
 
 logger = logging.getLogger(__name__)
+
+FAST_LLM_TIMEOUT_S: float = 5.0
+"""Fast screen calls (language, guardrail) use 5s (SPEC Section 8)."""
 
 POLL_INTERVAL_SECONDS: float = 0.25
 """How often a gap held in the reorder window rechecks the conversation seq."""
@@ -127,25 +140,72 @@ async def _detect_reply_language(
     return detection
 
 
-async def _classify_language(
-    context: PipelineContext, settings: Settings
-) -> LanguageDetection | None:
-    """Serve as the classifier agent seam for genuinely mixed text (SPEC 10 tier four).
+class LanguageClassification(BaseModel):
+    """The classifier agent's strict output contract (SPEC Section 8)."""
 
-    Returns None until the LLM layer wires the classifier prompt
-    (t-v1-llm-layer). The caller keeps the heuristic result meanwhile, and
-    the conversation fallback chain still runs below the confidence floor.
+    model_config = ConfigDict(extra="forbid")
+
+    language: Literal["bn", "banglish", "en"]
+    confidence: float = Field(ge=0, le=1)
+
+
+async def _classify_language(
+    context: PipelineContext,
+    settings: Settings,
+    llm_client: LlmClient | None,
+) -> LanguageDetection | None:
+    """Run the classifier agent for genuinely mixed text (SPEC 10 tier four).
+
+    The heuristic tiers already returned a below floor confidence: the model
+    decides the register and its confidence. A model failure, an invalid
+    output after the repair, or a below floor classifier confidence keeps
+    the heuristic fallback chain result (EC-L-05, ED-08, fail closed to the
+    chain, never to a guess).
     """
-    _ = context, settings
-    return None
+    if llm_client is None:
+        return None
+    prompt = load_prompt("lang-detector", "v1")
+    messages = (
+        ChatMessage(role="system", content=prompt.content),
+        ChatMessage(role="user", content=context.envelope.text_content),
+    )
+    try:
+        parsed_classification, _ = await llm_client.complete_structured(
+            prompt,
+            messages,
+            LanguageClassification,
+            max_output_tokens=50,
+            timeout_s=FAST_LLM_TIMEOUT_S,
+        )
+    except (
+        AllProvidersDownError,
+        InvalidOutputError,
+        TokenBudgetExceededError,
+    ):
+        return None
+    detection = LanguageDetection(
+        language=Language(parsed_classification.language),
+        confidence=parsed_classification.confidence,
+    )
+    if detection.confidence < settings.language_confidence_floor:
+        return None
+    return detection
 
 
 async def process_delivery(
     engine: AsyncEngine,
     settings: Settings,
     envelope: WebhookEnvelope,
+    llm_client: LlmClient | None = None,
 ) -> PipelineOutcome:
-    """Run one delivery through the stations and return the reply outcome."""
+    """Run one delivery through the stations and return the reply outcome.
+
+    The LLM client is optional in the skeleton tests; the composition root
+    always wires it in production. The per message token budget resets here
+    (FR-25).
+    """
+    if llm_client is not None:
+        llm_client.reset_budget()
     context = PipelineContext(envelope=envelope)
 
     async with engine.begin() as connection:
@@ -157,7 +217,7 @@ async def process_delivery(
     if raced:
         await _raise_on_collision(engine, stored_event, envelope)
         return await _replay_stored_outcome(engine, settings, context, stored_event)
-    return await _process_new_event(engine, settings, context, stored_event)
+    return await _process_new_event(engine, settings, context, stored_event, llm_client)
 
 
 async def _insert_event_with_dedup(
@@ -286,6 +346,7 @@ async def _process_new_event(
     settings: Settings,
     context: PipelineContext,
     stored_event: StoredEvent,
+    llm_client: LlmClient | None,
 ) -> PipelineOutcome:
     """Order the event against the conversation and run the stations (FR-03).
 
@@ -306,14 +367,24 @@ async def _process_new_event(
             if reset:
                 context.steps.append({"station": "order", "result": "seq_reset"})
                 return await _run_stations_and_commit(
-                    repository, settings, context, stored_event, gap=None
+                    repository,
+                    settings,
+                    context,
+                    stored_event,
+                    gap=None,
+                    llm_client=llm_client,
                 )
             went_late = True
         elif envelope.seq > last_seq + 1:
             went_gap = True
         else:
             return await _run_stations_and_commit(
-                repository, settings, context, stored_event, gap=None
+                repository,
+                settings,
+                context,
+                stored_event,
+                gap=None,
+                llm_client=llm_client,
             )
     if went_late:
         # The claim transaction is closed: the late path re-claims freely.
@@ -321,7 +392,9 @@ async def _process_new_event(
     if went_gap:
         # The claim transaction is closed: the held lock no longer blocks
         # the poll loop (this was a live deadlock before the fix).
-        return await _hold_in_reorder_window(engine, settings, context, stored_event)
+        return await _hold_in_reorder_window(
+            engine, settings, context, stored_event, llm_client
+        )
     raise RuntimeError("unreachable ordering branch")
 
 
@@ -351,6 +424,7 @@ async def _hold_in_reorder_window(
     settings: Settings,
     context: PipelineContext,
     stored_event: StoredEvent,
+    llm_client: LlmClient | None,
 ) -> PipelineOutcome:
     """Hold a gap arrival until the window lapses or the missing seq lands (FR-03).
 
@@ -385,6 +459,7 @@ async def _hold_in_reorder_window(
                     context,
                     stored_event,
                     gap=None,
+                    llm_client=llm_client,
                 )
         if went_late:
             # The poll transaction is closed: the conversation lock is
@@ -460,6 +535,7 @@ async def _run_stations_and_commit(
     context: PipelineContext,
     stored_event: StoredEvent,
     gap: str | None,
+    llm_client: LlmClient | None = None,
 ) -> PipelineOutcome:
     """Run the content stations and commit decision and seq together."""
     envelope = context.envelope
@@ -476,7 +552,7 @@ async def _run_stations_and_commit(
         reply = render_template("polite-prompt", detection.language)
     else:
         if detection.confidence < settings.language_confidence_floor:
-            classified = await _classify_language(context, settings)
+            classified = await _classify_language(context, settings, llm_client)
             if classified is not None:
                 detection = classified
                 context.steps[-1] = {

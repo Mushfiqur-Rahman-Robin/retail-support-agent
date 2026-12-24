@@ -37,7 +37,7 @@ COMPOSE_DEV_DEFAULTS: dict[str, str] = {
     "OPENROUTER_API_KEY": "integration-placeholder-key",
     "OPENROUTER_MODEL": "google/gemini-2.5-flash-lite",
     "GEMINI_API_KEY": "integration-placeholder-key",
-    "GEMINI_MODEL": "gemini-2.5-flash-lite",
+    "GEMINI_MODEL": "gemini-3.1-flash-lite",
     "STAFF_SESSION_SECRET": "integration-placeholder-signing-secret",
 }
 

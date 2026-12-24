@@ -141,7 +141,7 @@ jobs:
           OPENROUTER_API_KEY: ci-placeholder-key  # pragma: allowlist secret
           OPENROUTER_MODEL: google/gemini-2.5-flash-lite
           GEMINI_API_KEY: ci-placeholder-key  # pragma: allowlist secret
-          GEMINI_MODEL: gemini-2.5-flash-lite
+          GEMINI_MODEL: gemini-3.1-flash-lite
           STAFF_SESSION_SECRET: ci-only-signing-secret-not-for-production  # pragma: allowlist secret
           STAFF_USERS_JSON: '[]'
         run: |
@@ -160,7 +160,7 @@ jobs:
           OPENROUTER_API_KEY: ci-placeholder-key  # pragma: allowlist secret
           OPENROUTER_MODEL: google/gemini-2.5-flash-lite
           GEMINI_API_KEY: ci-placeholder-key  # pragma: allowlist secret
-          GEMINI_MODEL: gemini-2.5-flash-lite
+          GEMINI_MODEL: gemini-3.1-flash-lite
           STAFF_SESSION_SECRET: ci-only-signing-secret-not-for-production  # pragma: allowlist secret
           STAFF_USERS_JSON: '[]'
         run: pytest --cov-fail-under=80 --junitxml=pytest-report.xml

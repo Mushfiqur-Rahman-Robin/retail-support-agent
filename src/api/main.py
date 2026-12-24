@@ -13,6 +13,7 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from datetime import datetime
 
+import httpx
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
@@ -34,6 +35,10 @@ from src.domain.errors import InvalidPhoneError
 from src.domain.phone import normalize_bangladeshi_phone
 from src.infrastructure.database import build_engine
 from src.infrastructure.redis_client import build_redis_client
+from src.infrastructure.usage_repository import UsageRepository
+from src.llm.client import LlmClient
+from src.llm.gemini_adapter import GeminiAdapter
+from src.llm.openrouter_adapter import OpenRouterAdapter
 
 HEALTHY: str = "ok"
 DEGRADED: str = "degraded"
@@ -46,19 +51,31 @@ def read_revision(settings: Settings) -> str:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
-    """Acquire the engine and Redis client once; dispose them on shutdown."""
+    """Acquire the engine, the Redis client and the LLM chain once (composition root).
+
+    The adapters are wired here so provider details never leave src/llm
+    (ARCHITECTURE Section 4). The httpx clients close on shutdown.
+    """
     settings = get_settings()
     app.state.settings = settings
     app.state.engine = build_engine(settings)
     app.state.redis = None
     if settings.redis_url:
         app.state.redis = build_redis_client(settings)
+    provider_client = httpx.AsyncClient()
+    app.state.provider_client = provider_client
+    openrouter = OpenRouterAdapter(settings, provider_client)
+    gemini = GeminiAdapter(settings, provider_client)
+    app.state.llm_client = LlmClient(
+        openrouter, gemini, settings, UsageRepository(app.state.engine)
+    )
     try:
         yield
     finally:
         await app.state.engine.dispose()
         if app.state.redis is not None:
             await app.state.redis.aclose()
+        await provider_client.aclose()
 
 
 def create_app() -> FastAPI:
@@ -238,8 +255,9 @@ async def webhook(request: Request) -> JSONResponse:
     check_rate_limit(envelope.phone_e164, get_settings())
     engine: AsyncEngine = request.app.state.engine
     settings: Settings = get_settings()
+    llm_client = request.app.state.llm_client
     try:
-        outcome = await process_delivery(engine, settings, envelope)
+        outcome = await process_delivery(engine, settings, envelope, llm_client)
     except UnknownTenantError:
         raise ApiError(
             "unknown_tenant", [f"tenant {envelope.tenant_code} is not known"]
