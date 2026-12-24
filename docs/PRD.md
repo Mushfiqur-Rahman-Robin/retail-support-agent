@@ -129,7 +129,7 @@ Companion deliverables, all five, with the content that makes each complete:
 - CLIENT_UPDATE.md (250 words): what will be ready next week, what will not, and why.
 - POSTMORTEM.md (1 page): which orders were refunded twice, the total amount, every root cause, the immediate fix, and the change that stops it happening again.
 
-Product owner engineering requirements (Section 7) and the documentation set (PRD, SPEC, ARCHITECTURE, SYSTEM_DESIGN, PLANNING, ENGINEERING_DECISIONS, MUST_DO_CHECKS, TASKS, tickets, traceability matrix, runbook) published as an MkDocs site. A minimal changelog is kept current as changes land. The retrospective is written after delivery, when there is something real to retrospect on (Section 16).
+Product owner engineering requirements (Section 7) and the documentation set (PRD, SPEC, ARCHITECTURE, SYSTEM_DESIGN, PLANNING, ENGINEERING_DECISIONS, MUST_DO_CHECKS, TASKS, tickets, traceability matrix, runbook, AI tooling disclosure) published as an MkDocs site. A minimal changelog is kept current as changes land. The retrospective is written after delivery, when there is something real to retrospect on (Section 16).
 
 ### 5.2 Out of scope (v1), with reasons
 
@@ -399,6 +399,7 @@ These are the product owner's standing requirements for this repository, recorde
 | U-17 | A simple demo chat page (HTML, CSS, a small script) posting to the webhook, rendering the reply and action cards. Server rendered, no Node build chain |
 | U-18 | Traceability matrix from requirement source to requirement to ticket to test, and versioned tickets under `docs/tickets/v1/` per task |
 | U-19 | Publishable repository. No engagement origin, no recruiting context, no external brief framing in any committed file or history item. Documentation presents the work as a normal product. The original brief stays in the private, gitignored provenance folder |
+| U-20 | AI tooling transparency. `docs/AI_TOOLING.md` names the AI coding tools used, where they were applied, where their output was wrong and how verification caught it, and the human review gates. Written as an engineering transparency note, kept free of engagement context (U-19), updated as the build proceeds |
 
 ## 8. Non-functional requirements
 
@@ -859,7 +860,7 @@ The delivery window is a 3 day timebox. The outline below respects it and the pr
 
 | Phase | Content | Gate |
 |---|---|---|
-| Day 0, docs | This PRD approved, then SPEC, ARCHITECTURE, SYSTEM_DESIGN, PLANNING, ENGINEERING_DECISIONS, MUST_DO_CHECKS, TASKS with tickets, AGENTS.md and CLAUDE.md, README, mkdocs, e2e gate customization, pyproject and requirement groups, compose and Dockerfile, .env.example, secrets baseline | Product owner approves the doc set before any code. If the timebox bites, the fallback priority is SPEC, ARCHITECTURE, TASKS with tickets, SYSTEM_DESIGN, PLANNING, ENGINEERING_DECISIONS, MUST_DO_CHECKS, and any gap is reported honestly rather than faked |
+| Day 0, docs | This PRD approved, then SPEC, ARCHITECTURE, SYSTEM_DESIGN, PLANNING, ENGINEERING_DECISIONS, MUST_DO_CHECKS, TASKS with tickets, AGENTS.md and CLAUDE.md, README, mkdocs, AI_TOOLING.md, e2e gate customization, pyproject and requirement groups, compose and Dockerfile, .env.example, secrets baseline | Product owner approves the doc set before any code. If the timebox bites, the fallback priority is SPEC, ARCHITECTURE, TASKS with tickets, SYSTEM_DESIGN, PLANNING, ENGINEERING_DECISIONS, MUST_DO_CHECKS, and any gap is reported honestly rather than faked |
 | Day 1, foundations and data | Repo tooling green, config, database schema and migrations, ingestion pipeline with the cleaning report, webhook with validation, dedup, ordering, identity, order lookup, language tier 1 | Ingestion report and webhook contract demonstrable |
 | Day 2, actions and money | Cancel, address change, refund requests, approval page and API, provider integration with idempotency and recovery, guardrails, policy versioning, audit, caching, staff analytics page | Money invariants and guardrail tests green |
 | Day 3, proof and release | Evaluation suite and report, Locust load test and report, chaos drill, CI pipeline with the eval gate, deploy to the live URL, rollback drill, companion deliverables, README under 10 minutes, MkDocs site, video script for the product owner | Everything in Section 17 green |
@@ -913,12 +914,12 @@ Each item lists the options and a recommendation. The product owner signs off ea
 | OQ-4 | Frontend stack | Server rendered pages (templates, one CSS file, one small script), zero build chain, the leanest repo. Interactive action cards on the demo page deliver the chat style feel |
 | OQ-5 | Deployment target | Own VPS subdomain for the live URL now, Vercel stays possible later. The payment provider mock and the Postgres backed queue run best on the VPS, deploy scripts and rollback are the house pattern, and the adapter boundaries keep a Vercel move possible with the background workers re-hosted |
 | OQ-6 | Seed data in the repository | Commit a byte identical copy of the invented sample data under `data/seed/` with provenance stated in the documentation. The README must run the stack in under 10 minutes and the provider mock is required for refunds. The original brief stays in the private, gitignored provenance folder (U-19) |
+| OQ-7 | Default model provider | OpenRouter as the default adapter with a flash-lite class model, Gemini direct as the fallback provider (key already provisioned). The exact model id is pinned in configuration at implementation time with a price verification date recorded, never hardcoded. Provider prompt caching (`cached_tokens` accounting) serves U-01, U-04 and FR-25 |
 
 ### 19.2 Pending (decide before the SPEC is written)
 
 | Id | Decision | Options | Recommendation and why |
 |---|---|---|---|
-| OQ-7 | Default model provider | (a) OpenRouter as the default adapter with a flash class model, Gemini direct as fallback (b) Gemini direct as primary, OpenAI as fallback | (a). One API gives model swapping and provider level prompt caching with `cached_tokens` accounting, which directly serves U-01, U-04 and FR-25. Needs one API key in `.env` (never committed) |
 | OQ-8 | Ambiguous language fallback | (a) Last confident language in the conversation, then English (b) Always ask the customer | (a). Asking adds a round trip for a low value clarification and the conversation fallback is what a human agent does |
 | OQ-9 | Policy silent actions | (a) Route to handover, never invent (b) Apply a generic retail default | (a). The product bar is "using only that brand's policy". A default is an invented policy |
 | OQ-10 | Return window anchor | (a) Anchor on the order date, record the limitation (b) Refuse window answers when no delivery date exists | (a). The export has no delivery date, and the honest limitation stated in the reply matches the requirement to report what could not be decided |
@@ -940,9 +941,10 @@ What the final delivery must contain:
 | Companion deliverables (SCALING, CODE_REVIEW, TEAM_PLAN, CLIENT_UPDATE, POSTMORTEM) | Engineering | Pending |
 | Walkthrough video of 5 minutes or less showing the running system and one failure case | Product owner records, engineering provides the demo script | Pending |
 | Ability to explain and change every part of the work | Engineering (README, docs depth, walkthrough readiness), product owner attests | Pending |
+| AI tooling disclosure (docs/AI_TOOLING.md) | Engineering drafts, product owner reviews | Pending |
 | No keys or real personal data committed | Engineering, verified by scan and history check | Pending |
 
-Some external delivery artifacts (the walkthrough video file, a tooling disclosure note) are authored by the product owner outside the repository documentation set.
+The walkthrough video file is authored by the product owner outside the repository documentation set. The AI tooling disclosure lives in the repository at docs/AI_TOOLING.md.
 
 ## 21. Traceability
 
