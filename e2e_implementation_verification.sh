@@ -191,11 +191,16 @@ else
 
   py_files=$(printf '%s\n' $TRACKED | grep '\.py$' || true)
   if [[ -n "$py_files" ]]; then
-    prints=$(grep -nE '^\s*print\(' $py_files 2>/dev/null || true)
-    if [[ -n "$prints" ]]; then
-      report WARN "[logging-and-tracing] bare print() in Python source" "($(echo "$prints" | wc -l | tr -d ' ') occurrence(s); use structlog)"
-    else
-      report PASS "[logging-and-tracing] no bare print() in Python source"
+    # Frozen seed inputs (ED-06: byte identical, unmodifiable) are excluded:
+    # the bundled provider mock legitimately uses print().
+    py_files=$(printf '%s\n' $py_files | grep -v '^data/seed/' || true)
+    if [[ -n "$py_files" ]]; then
+      prints=$(grep -nE '^\s*print\(' $py_files 2>/dev/null || true)
+      if [[ -n "$prints" ]]; then
+        report WARN "[logging-and-tracing] bare print() in Python source" "($(echo "$prints" | wc -l | tr -d ' ') occurrence(s); use structlog)"
+      else
+        report PASS "[logging-and-tracing] no bare print() in Python source"
+      fi
     fi
   fi
 fi

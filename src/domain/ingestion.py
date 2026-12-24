@@ -104,7 +104,10 @@ class CleanedOrder(BaseModel):
     tenant_code: str = Field(min_length=1)
     order_id: str = Field(min_length=1)
     phone_e164: str = Field(min_length=1)
-    item: str = Field(min_length=1)
+    # Item is a plain string: accepted rows always carry a real item name
+    # (the pipeline quarantines empty ones), while a quarantined row may
+    # legitimately store an empty item (ED-40).
+    item: str
     qty: int = Field(gt=0)
     total_bdt: int = Field(ge=0)
     order_date: date
@@ -182,8 +185,14 @@ def _parse_order_date(raw_date: str) -> date | None:
 
 
 def _clean_one_row(row_number: int, raw_row: dict[str, str]) -> RowDecision:
-    """Apply every cleaning rule to one raw row, collecting all evidence."""
-    _ = row_number
+    """Apply every cleaning rule to one raw row, collecting all evidence.
+
+    Rejection short circuits at the first failing rule (evaluation order:
+    tenant, phone, quantity, total, unit price), quarantine reasons
+    accumulate, and the decision reports the first reject or quarantine
+    reason. Rejections store nothing; quarantines store the row when an
+    honest database value exists for every column (ED-40).
+    """
     tenant_code = (raw_row.get("tenant") or "").strip()
     order_id = (raw_row.get("order_id") or "").strip()
     raw_phone = (raw_row.get("phone") or "").strip()
@@ -194,52 +203,97 @@ def _clean_one_row(row_number: int, raw_row: dict[str, str]) -> RowDecision:
     raw_status = (raw_row.get("status") or "").strip()
     raw_payment = (raw_row.get("payment") or "").strip()
 
-    reject_reasons: list[CleaningReason] = []
-    quarantine_reasons: list[CleaningReason] = []
     changes: list[CleaningChange] = []
+    quarantine_reasons: list[CleaningReason] = []
+
+    def rejected(reason: CleaningReason) -> RowDecision:
+        return RowDecision(
+            row_number=row_number,
+            tenant_code=tenant_code,
+            order_id=order_id,
+            outcome=CleaningOutcome.REJECTED,
+            changes=tuple(changes),
+            reason=reason,
+        )
+
+    def decided(
+        quarantine_reason: CleaningReason | None,
+        payment_method: PaymentMethod,
+        is_storable: bool,
+        phone_e164: str,
+        qty: int,
+        total_bdt: int,
+        order_date: date,
+        status: OrderStatus,
+    ) -> RowDecision:
+        cleaned_order: CleanedOrder | None = None
+        if is_storable:
+            cleaned_order = CleanedOrder(
+                tenant_code=tenant_code,
+                order_id=order_id,
+                phone_e164=phone_e164,
+                item=item,
+                qty=qty,
+                total_bdt=total_bdt,
+                order_date=order_date,
+                status=status,
+                payment_method=payment_method,
+                quality_flags=QualityFlags(
+                    changes=tuple(changes), quarantine_reason=quarantine_reason
+                ),
+            )
+        if quarantine_reason is not None:
+            return RowDecision(
+                row_number=row_number,
+                tenant_code=tenant_code,
+                order_id=order_id,
+                outcome=CleaningOutcome.QUARANTINED,
+                changes=tuple(changes),
+                reason=quarantine_reason,
+                order=cleaned_order,
+            )
+        return RowDecision(
+            row_number=row_number,
+            tenant_code=tenant_code,
+            order_id=order_id,
+            outcome=CleaningOutcome.ACCEPTED,
+            changes=tuple(changes),
+            reason=None,
+            order=cleaned_order,
+        )
 
     if tenant_code not in KNOWN_TENANT_CODES:
-        quarantine_reasons.append(CleaningReason.UNKNOWN_TENANT)
+        return rejected(CleaningReason.UNKNOWN_TENANT)
 
-    phone_e164: str | None = None
     try:
         phone_e164 = normalize_bangladeshi_phone(raw_phone)
-        if phone_e164 != raw_phone:
-            changes.append(CleaningChange.PHONE_NORMALIZED)
     except InvalidPhoneError:
-        reject_reasons.append(CleaningReason.INVALID_PHONE)
-        phone_e164 = None
+        return rejected(CleaningReason.INVALID_PHONE)
+    if phone_e164 != raw_phone:
+        changes.append(CleaningChange.PHONE_NORMALIZED)
 
-    qty: int | None = None
     if not re.fullmatch(NON_NEGATIVE_INTEGER_PATTERN, raw_qty):
-        reject_reasons.append(CleaningReason.NON_INTEGER_QUANTITY)
-    else:
-        parsed_qty = int(raw_qty)
-        if parsed_qty <= 0:
-            reject_reasons.append(CleaningReason.NON_POSITIVE_QUANTITY)
-        else:
-            qty = parsed_qty
+        return rejected(CleaningReason.NON_INTEGER_QUANTITY)
+    qty = int(raw_qty)
+    if qty <= 0:
+        return rejected(CleaningReason.NON_POSITIVE_QUANTITY)
 
-    total_bdt: int | None = None
     if not re.fullmatch(INTEGER_PATTERN, raw_total):
-        reject_reasons.append(CleaningReason.NON_INTEGER_TOTAL)
-    else:
-        parsed_total = int(raw_total)
-        if parsed_total < 0:
-            reject_reasons.append(CleaningReason.NEGATIVE_TOTAL)
-        elif parsed_total == 0:
-            quarantine_reasons.append(CleaningReason.ZERO_TOTAL)
-        else:
-            total_bdt = parsed_total
+        return rejected(CleaningReason.NON_INTEGER_TOTAL)
+    total_bdt = int(raw_total)
+    if total_bdt < 0:
+        return rejected(CleaningReason.NEGATIVE_TOTAL)
+    if total_bdt == 0:
+        quarantine_reasons.append(CleaningReason.ZERO_TOTAL)
 
-    order_date: date | None = None
-    parsed_order_date = _parse_order_date(raw_order_date)
-    if parsed_order_date is None:
-        reject_reasons.append(CleaningReason.IMPOSSIBLE_DATE)
-    else:
-        order_date = parsed_order_date
-        if parsed_order_date.isoformat() != raw_order_date:
-            changes.append(CleaningChange.ORDER_DATE_NORMALIZED)
+    order_date = _parse_order_date(raw_order_date)
+    if order_date is None:
+        return rejected(CleaningReason.IMPOSSIBLE_DATE)
+    if order_date.isoformat() != raw_order_date:
+        changes.append(CleaningChange.ORDER_DATE_NORMALIZED)
+
+    if Fraction(total_bdt, qty).denominator != 1:
+        return rejected(CleaningReason.NON_INTEGRAL_UNIT_PRICE)
 
     status = OrderStatus.UNKNOWN
     if not raw_status:
@@ -253,64 +307,29 @@ def _clean_one_row(row_number: int, raw_row: dict[str, str]) -> RowDecision:
             status = OrderStatus.UNKNOWN
 
     payment_method = PaymentMethod.COD
+    is_storable = True
     try:
         payment_method = PaymentMethod(raw_payment.lower())
     except ValueError:
+        # The payment bounded set has no unknown member and guessing is
+        # forbidden (SPEC 4.5, EC-D-11): the row stays undecided but is not
+        # stored, because there is no honest enum value to persist.
         quarantine_reasons.append(CleaningReason.UNKNOWN_PAYMENT_VALUE)
+        is_storable = False
 
     if not item:
         quarantine_reasons.append(CleaningReason.MISSING_ITEM)
 
-    if (
-        total_bdt is not None
-        and qty is not None
-        and Fraction(total_bdt, qty).denominator != 1
-    ):
-        reject_reasons.append(CleaningReason.NON_INTEGRAL_UNIT_PRICE)
-
-    if reject_reasons:
-        return RowDecision(
-            row_number=row_number,
-            tenant_code=tenant_code,
-            order_id=order_id,
-            outcome=CleaningOutcome.REJECTED,
-            changes=tuple(changes),
-            reason=reject_reasons[0],
-        )
-
     quarantine_reason = quarantine_reasons[0] if quarantine_reasons else None
-    cleaned_order = CleanedOrder(
-        tenant_code=tenant_code,
-        order_id=order_id,
-        phone_e164=phone_e164 or "",
-        item=item,
-        qty=int(qty or 0),
-        total_bdt=int(total_bdt or 0),
-        order_date=order_date or date(1970, 1, 1),
-        status=status,
-        payment_method=payment_method,
-        quality_flags=QualityFlags(
-            changes=tuple(changes), quarantine_reason=quarantine_reason
-        ),
-    )
-    if quarantine_reason is not None:
-        return RowDecision(
-            row_number=row_number,
-            tenant_code=tenant_code,
-            order_id=order_id,
-            outcome=CleaningOutcome.QUARANTINED,
-            changes=tuple(changes),
-            reason=quarantine_reason,
-            order=cleaned_order,
-        )
-    return RowDecision(
-        row_number=row_number,
-        tenant_code=tenant_code,
-        order_id=order_id,
-        outcome=CleaningOutcome.ACCEPTED,
-        changes=tuple(changes),
-        reason=None,
-        order=cleaned_order,
+    return decided(
+        quarantine_reason,
+        payment_method,
+        is_storable,
+        phone_e164,
+        qty,
+        total_bdt,
+        order_date,
+        status,
     )
 
 
@@ -341,11 +360,17 @@ def _dedupe_exact_rows(
 
 
 def _enforce_unit_price_consistency(decisions: list[RowDecision]) -> None:
-    """Quarantine rows whose implied unit price is inconsistent for their item."""
+    """Quarantine every row of an item group whose implied unit prices disagree.
+
+    The item group is (tenant, lowercased item). Without a recorded price
+    change history no member of a disagreeing group is trustworthy, so every
+    member quarantines (ED-40). Only loaded rows with integral unit prices
+    participate.
+    """
     prices_by_item: dict[tuple[str, str], set[int]] = {}
     for decision in decisions:
         order = decision.order
-        if order is None or decision.reason is not None:
+        if order is None:
             continue
         unit_price = order.total_bdt // order.qty
         prices_by_item.setdefault((order.tenant_code, order.item.lower()), set()).add(
@@ -353,19 +378,18 @@ def _enforce_unit_price_consistency(decisions: list[RowDecision]) -> None:
         )
     for decision in decisions:
         order = decision.order
-        if order is None or decision.reason is not None:
+        if order is None:
             continue
         unit_price = order.total_bdt // order.qty
         item_prices = prices_by_item[(order.tenant_code, order.item.lower())]
-        if len(item_prices) > 1 and unit_price != min(item_prices):
-            quarantined = decision.model_copy(
+        if len(item_prices) > 1:
+            decisions[decision.row_number - 1] = decision.model_copy(
                 update={
                     "outcome": CleaningOutcome.QUARANTINED,
                     "reason": CleaningReason.INCONSISTENT_UNIT_PRICE,
                     "order": None,
                 }
             )
-            decisions[decision.row_number - 1] = quarantined
 
 
 def clean_orders(raw_rows: list[dict[str, str]], source_sha256: str) -> IngestionReport:
@@ -416,23 +440,17 @@ def render_report_markdown(report: IngestionReport) -> str:
         f" == {report.raw_row_count} |",
         "",
     ]
-    changed = [
+    fixed_changes = [
         decision
         for decision in report.decisions
-        if decision.changes
-        and not all(
-            change is CleaningChange.DUPLICATE_ROW_DEDUPLICATED
-            for change in decision.changes
-        )
+        if decision.outcome is CleaningOutcome.ACCEPTED
     ]
     lines.append("## Fixed changes")
     lines.append("")
     lines.append("| Row | Tenant | Order | Change |")
     lines.append("|---|---|---|---|")
-    for decision in changed:
+    for decision in fixed_changes:
         for change in decision.changes:
-            if change is CleaningChange.DUPLICATE_ROW_DEDUPLICATED:
-                continue
             lines.append(
                 f"| {decision.row_number} | {decision.tenant_code} | "
                 f"{decision.order_id} | {change.value} |"
@@ -440,24 +458,29 @@ def render_report_markdown(report: IngestionReport) -> str:
     lines.append("")
     lines.append("## Rejected rows")
     lines.append("")
-    lines.append("| Row | Tenant | Order | Reason |")
-    lines.append("|---|---|---|---|")
+    lines.append("| Row | Tenant | Order | Reason | Recorded changes |")
+    lines.append("|---|---|---|---|---|")
     for decision in report.decisions:
         if decision.outcome is CleaningOutcome.REJECTED:
+            recorded = ", ".join(change.value for change in decision.changes) or "none"
             lines.append(
                 f"| {decision.row_number} | {decision.tenant_code} | "
-                f"{decision.order_id} | {decision.reason.value if decision.reason else ''} |"
+                f"{decision.order_id} | {decision.reason.value if decision.reason else ''} "
+                f"| {recorded} |"
             )
     lines.append("")
     lines.append("## Quarantined rows (undecided, fail closed)")
     lines.append("")
-    lines.append("| Row | Tenant | Order | Reason |")
-    lines.append("|---|---|---|---|")
+    lines.append("| Row | Tenant | Order | Reason | Stored | Recorded changes |")
+    lines.append("|---|---|---|---|---|---|")
     for decision in report.decisions:
         if decision.outcome is CleaningOutcome.QUARANTINED:
+            stored = "yes" if decision.order is not None else "no"
+            recorded = ", ".join(change.value for change in decision.changes) or "none"
             lines.append(
                 f"| {decision.row_number} | {decision.tenant_code} | "
-                f"{decision.order_id} | {decision.reason.value if decision.reason else ''} |"
+                f"{decision.order_id} | {decision.reason.value if decision.reason else ''} "
+                f"| {stored} | {recorded} |"
             )
     lines.append("")
     return "\n".join(lines)
