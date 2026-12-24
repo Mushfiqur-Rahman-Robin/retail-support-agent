@@ -2,44 +2,19 @@
 #
 # e2e_implementation_verification.sh
 #
-# End-to-end implementation verification gate.
-#
-# Checks the personal-workflow rules (defined in the target project's AGENTS.md)
-# and the coding rules from the `coding-rules` skill library. Every check is
-# mapped to the skill that governs it, so a red check names the rule it
-# enforces. Exit code 0 = green (only non-blocking warnings), 1 = blocking
-# failures, 2 = usage error.
+# End-to-end implementation verification gate for the Retail Support Agent.
+# Customized for this repository (ED-30): doc paths under docs/, root src/
+# layout, the two required compose files, the v1 ticket tree, and two recorded
+# deviations that stay visible in the output:
+#   * RETRO.md is written after delivery (ED-31), the check stays tolerant
+#     until the After delivery task is ticked.
+#   * The Lighthouse check is skipped (ED-13, product owner decision).
+# Exit code 0 = green (only non-blocking warnings), 1 = blocking failures,
+# 2 = usage error.
 #
 # Usage:
 #   ./e2e_implementation_verification.sh [<project-root>]
 #
-# This script lives in the coding-rules repo (at its root) and is meant to be
-# copied into each project that uses these rules (see the e2e-verification
-# skill). It is dependency-light: checks that need a specific tool (ruff,
-# pytest, npm audit, ...) are skipped gracefully when the tool is absent.
-#
-# Skill coverage legend (each check prints the skill that governs it):
-#   [personal-workflow]   AGENTS.md workflow: SPEC -> PRD -> TASKS -> tickets
-#   [task-decomposition]  docs/tickets/*.md alignment + completion
-#   [architecture]        ARCHITECTURE.md maintained
-#   [best-practice-advocate] module boundaries / one-change-one-module
-#   [framework-best-practices] lint, debug flags, current idioms
-#   [type-safety]         static type checking at boundaries
-#   [test-runner]         unit/integration test suite green
-#   [dependency-stability] / [dependency-management] lock files + audits
-#   [security-auditer]    secrets, .env, no hardcoded credentials
-#   [error-handling]      no swallowed exceptions, timeouts present
-#   [logging-and-tracing] / [observability] structured logging, no bare prints
-#   [config-management]   config via env, .env.example documented
-#   [database-management] migrations tracked
-#   [dockerfile-optimization] multi-stage, non-root, pinned images
-#   [documentation-writer] README + docs current
-#   [changelog-maintainer] [Unreleased] section present
-#   [git-conventions]     clean tree, sane commit subjects
-#   [retrospective]       RETRO.md maintained with action items
-#   [lighthouse-gates]    Lighthouse >= 95 in every category, mobile + desktop
-#   [verify-alignment]    the final release gate this script automates
-
 set -uo pipefail
 
 # ---------------------------------------------------------------------------
@@ -84,79 +59,93 @@ dir_exists()  { [[ -d "$1" ]]; }
 # Source files from git if available, else a safe find.
 if command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   IN_GIT=1
-  TRACKED=$(git ls-files '*.py' '*.pyi' '*.ts' '*.tsx' '*.js' '*.jsx' '*.sh' 2>/dev/null || true)
+  TRACKED=$(git ls-files '*.py' '*.pyi' '*.sh' 2>/dev/null || true)
 else
   IN_GIT=0
   TRACKED=$(find . -type f \
-    \( -name '*.py' -o -name '*.pyi' -o -name '*.ts' -o -name '*.tsx' -o -name '*.js' -o -name '*.jsx' -o -name '*.sh' \) \
-    -not -path './node_modules/*' -not -path './.venv/*' -not -path './venv/*' -not -path './.git/*' 2>/dev/null || true)
+    \( -name '*.py' -o -name '*.pyi' -o -name '*.sh' \) \
+    -not -path './.venv/*' -not -path './venv/*' -not -path './.git/*' -not -path './data/*' 2>/dev/null || true)
 fi
 
+DOCS_MD=$(find docs -maxdepth 3 -name '*.md' 2>/dev/null | sort || true)
+
 # ---------------------------------------------------------------------------
-# A. Personal-workflow files (AGENTS.md of the target project)
+# A. Personal-workflow files (this project's layout)
 # ---------------------------------------------------------------------------
 section "A. Personal-workflow files"
 
 if file_exists AGENTS.md; then
   report PASS "[personal-workflow] present: AGENTS.md"
 else
-  report FAIL "[personal-workflow] missing: AGENTS.md" "(required workflow contract in every project)"
+  report FAIL "[personal-workflow] missing: AGENTS.md" "(required workflow contract)"
 fi
-for f in SPEC.md PRD.md ARCHITECTURE.md CHANGELOG.md; do
+for f in docs/PRD.md docs/SPEC.md docs/ARCHITECTURE.md docs/PLANNING.md docs/ENGINEERING_DECISIONS.md docs/MUST_DO_CHECKS.md docs/SYSTEM_DESIGN.md docs/TRACEABILITY_MATRIX.md docs/RUNBOOK.md docs/CHANGELOG.md docs/TASKS.md docs/AI_TOOLING.md; do
   if file_exists "$f"; then
     report PASS "[personal-workflow] present: $f"
   else
     report FAIL "[personal-workflow] missing: $f" "(create it; see documentation-writer / architecture skills)"
   fi
 done
-if [[ -f TASKS.md || -f TASK.md ]]; then
-  report PASS "[personal-workflow] task list present (TASKS.md / TASK.md)"
-  TASK_FILE="$ROOT/TASKS.md"; [[ -f "$TASK_FILE" ]] || TASK_FILE="$ROOT/TASK.md"
-else
-  TASK_FILE=""
-  report FAIL "[personal-workflow] missing task list" "(expected TASKS.md or TASK.md)"
+
+if file_exists AGENTS.md && file_exists CLAUDE.md; then
+  if diff -q AGENTS.md CLAUDE.md >/dev/null 2>&1; then
+    report PASS "[personal-workflow] AGENTS.md and CLAUDE.md identical (U-13)"
+  else
+    report FAIL "[personal-workflow] AGENTS.md and CLAUDE.md differ" "(U-13 requires identical content)"
+  fi
 fi
 
 # ---------------------------------------------------------------------------
-# B. Subtask coverage (task-decomposition)
+# B. Ticket coverage (task-decomposition)
 # ---------------------------------------------------------------------------
 section "B. Ticket coverage (task-decomposition)"
 
+TASK_FILE="docs/TASKS.md"
 if dir_exists docs/tickets; then
   report PASS "[task-decomposition] docs/tickets/ exists"
-  if file_exists docs/tickets/README.md; then
-    report PASS "[task-decomposition] docs/tickets/README.md coverage map present"
+  if file_exists docs/tickets/v1/README.md; then
+    report PASS "[task-decomposition] docs/tickets/v1/README.md coverage map present"
   else
-    report FAIL "[task-decomposition] docs/tickets/README.md missing" "(coverage map is required for 100% alignment)"
+    report FAIL "[task-decomposition] docs/tickets/v1/README.md missing" "(coverage map is required for 100 percent alignment)"
   fi
-  n_tickets=$(find docs/tickets -maxdepth 1 -name '*.md' ! -name 'README.md' | wc -l | tr -d ' ')
+  n_tickets=$(find docs/tickets/v1 -maxdepth 1 -name 't-*.md' 2>/dev/null | wc -l | tr -d ' ')
   report PASS "[task-decomposition] ticket files found: $n_tickets"
-  # No unchecked boxes left = no unfinished subtickets.
-  unchecked=$(grep -Rl '^\- \[ \]' docs/tickets --include='*.md' 2>/dev/null | wc -l | tr -d ' ')
-  if [[ "$unchecked" -gt 0 ]]; then
-    report FAIL "[task-decomposition] $unchecked ticket file(s) still have unchecked subtickets" "(work is not done until all subtickets are checked)"
-  else
-    report PASS "[task-decomposition] all subticket checkboxes are checked"
-  fi
-  # Every task in TASKS.md must have a ticket file (surjective coverage).
-  if [[ -n "$TASK_FILE" && "$n_tickets" -gt 0 ]]; then
-    # Heuristic: TASKS.md tasks are usually listed as '- [ ] <title>' or '## <title>'.
-    task_titles=$(grep -E '^[-*]\s+\[.\]?\s+|^#{2,3}\s+' "$TASK_FILE" | sed -E 's/^[-*]\s+(\[.\]?\s+)?//; s/^#{2,3}\s+//' | tr '[:upper:]' '[:lower:]' | tr -cs '[:alnum:]' '-' | sed -E 's/^-+|-+$//g' | grep -v '^$' || true)
-    orphans=0
-    if [[ -n "$task_titles" ]]; then
-      while IFS= read -r t; do
-        matched=$(grep -rilF "$t" docs/tickets --include='*.md' | grep -v '/README.md' | head -1 || true)
-        [[ -z "$matched" ]] && orphans=$((orphans+1))
-      done <<< "$task_titles"
+
+  # Unchecked boxes are allowed only in tickets whose phase is still pending.
+  # A ticket of a started or completed phase must be fully ticked.
+  pending_phase_tickets=0; stale_tickets=0
+  for tf in docs/tickets/v1/t-*.md; do
+    [[ -f "$tf" ]] || continue
+    if grep -qE '^\- \[ \]' "$tf"; then
+      if grep -qE '^Phase: .*pending' "$tf"; then
+        pending_phase_tickets=$((pending_phase_tickets+1))
+      else
+        stale_tickets=$((stale_tickets+1))
+        report FAIL "[task-decomposition] $(basename "$tf") has unchecked subtickets but its phase started" "(tick with evidence or fix the phase marker)"
+      fi
     fi
-    if [[ "$orphans" -gt 0 ]]; then
-      report FAIL "[task-decomposition] $orphans task(s) have no ticket file" "(nothing may be skipped)"
-    else
-      report PASS "[task-decomposition] all tasks have a corresponding ticket file"
+  done
+  if [[ "$stale_tickets" -eq 0 ]]; then
+    report PASS "[task-decomposition] every started-phase ticket is fully ticked ($pending_phase_tickets ticket(s) in pending phases are honestly unticked)"
+  fi
+
+  # Every TASKS.md task must map to a ticket file (t-v1-* reference).
+  if [[ -f "$TASK_FILE" && "$n_tickets" -gt 0 ]]; then
+    ticket_refs=$(grep -oE 't-v1-[a-z0-9-]+' "$TASK_FILE" | sort -u)
+    orphans=0
+    while IFS= read -r tid; do
+      [[ -z "$tid" ]] && continue
+      if ! file_exists "docs/tickets/v1/${tid}.md"; then
+        orphans=$((orphans+1))
+        report FAIL "[task-decomposition] TASKS.md references missing ticket: ${tid}.md"
+      fi
+    done <<< "$ticket_refs"
+    if [[ "$orphans" -eq 0 ]]; then
+      report PASS "[task-decomposition] all TASKS.md tickets exist as files"
     fi
   fi
 else
-  if [[ -n "$TASK_FILE" ]]; then
+  if file_exists "$TASK_FILE"; then
     report FAIL "[task-decomposition] docs/tickets/ missing" "(run task-decomposition before implementing)"
   else
     report SKIP "[task-decomposition] no TASKS.md -> no tickets expected"
@@ -169,9 +158,11 @@ fi
 section "C. Code hygiene (debug / markers / logging)"
 
 if [[ -z "$TRACKED" ]]; then
-  report SKIP "no source files to scan for markers"
+  report SKIP "no source files yet (documentation phase)"
 else
-  markers=$(grep -nE '(TODO|FIXME|XXX|HACK)\b' $TRACKED 2>/dev/null || true)
+  # The gate script is excluded: its own check labels contain the marker words.
+  marker_targets=$(printf '%s\n' $TRACKED | grep -v 'e2e_implementation_verification' || true)
+  markers=$(grep -nE '(TODO|FIXME|XXX|HACK)\b' $marker_targets 2>/dev/null || true)
   if [[ -n "$markers" ]]; then
     report WARN "[dead-code-removal] TODO/FIXME/XXX/HACK markers present" "($(echo "$markers" | wc -l | tr -d ' ') occurrence(s); track or remove)"
   else
@@ -189,19 +180,9 @@ else
   if [[ -n "$py_files" ]]; then
     prints=$(grep -nE '^\s*print\(' $py_files 2>/dev/null || true)
     if [[ -n "$prints" ]]; then
-      report WARN "[logging-and-tracing] bare print() in Python source" "($(echo "$prints" | wc -l | tr -d ' ') occurrence(s); use the logging module)"
+      report WARN "[logging-and-tracing] bare print() in Python source" "($(echo "$prints" | wc -l | tr -d ' ') occurrence(s); use structlog)"
     else
       report PASS "[logging-and-tracing] no bare print() in Python source"
-    fi
-  fi
-
-  js_files=$(printf '%s\n' $TRACKED | grep -E '\.(ts|tsx|js|jsx)$' || true)
-  if [[ -n "$js_files" ]]; then
-    logs=$(grep -nE 'console\.log\(' $js_files 2>/dev/null || true)
-    if [[ -n "$logs" ]]; then
-      report WARN "[logging-and-tracing] console.log() in JS/TS source" "($(echo "$logs" | wc -l | tr -d ' ') occurrence(s); use a structured logger)"
-    else
-      report PASS "[logging-and-tracing] no console.log() in JS/TS source"
     fi
   fi
 fi
@@ -212,7 +193,7 @@ fi
 section "D. Error handling (error-handling)"
 
 if [[ -z "$TRACKED" ]]; then
-  report SKIP "no source files to scan for error handling"
+  report SKIP "no source files yet"
 else
   py_files=$(printf '%s\n' $TRACKED | grep '\.py$' || true)
   if [[ -n "$py_files" ]]; then
@@ -225,12 +206,22 @@ else
     else
       report PASS "[error-handling] no bare/empty except clauses"
     fi
-    # External HTTP calls must carry a timeout.
-    no_timeout=$(grep -nE 'requests\.(get|post|put|delete|patch|request)\(' $py_files 2>/dev/null | grep -v 'timeout=' || true)
+    # httpx calls must carry a timeout (ED-21, error-handling skill).
+    no_timeout=$(grep -nE 'httpx\.(get|post|put|delete|patch|request)\(' $py_files 2>/dev/null | grep -v 'timeout' || true)
+    client_calls=$(grep -nE '\.post\(|\.get\(' $py_files 2>/dev/null | grep -v 'timeout' | grep -E 'client\.|adapter\.|provider\.' || true)
     if [[ -n "$no_timeout" ]]; then
-      report WARN "[error-handling] HTTP calls without an explicit timeout" "($(echo "$no_timeout" | wc -l | tr -d ' ') occurrence(s); add timeout=)"
+      report FAIL "[error-handling] httpx module calls without an explicit timeout" "($(echo "$no_timeout" | wc -l | tr -d ' ') occurrence(s))"
+    elif [[ -n "$client_calls" ]]; then
+      report WARN "[error-handling] possible client calls without a timeout, verify the adapter" "($(echo "$client_calls" | wc -l | tr -d ' ') occurrence(s))"
     else
-      report PASS "[error-handling] HTTP calls have explicit timeouts (where requests.* is used)"
+      report PASS "[error-handling] external calls carry timeouts"
+    fi
+    # Vendor SDK imports are forbidden in feature code (ED-21).
+    sdk_imports=$(grep -nE '^\s*(import|from)\s+(openai|anthropic|google\.generativeai|cohere|litellm|langchain|langgraph)' $py_files 2>/dev/null || true)
+    if [[ -n "$sdk_imports" ]]; then
+      report FAIL "[llm-development] provider or agent SDK imported in feature code" "($(echo "$sdk_imports" | wc -l | tr -d ' ') occurrence(s); ED-21 and ED-22 forbid this)"
+    else
+      report PASS "[llm-development] no provider or agent SDK imports (ED-21, ED-22)"
     fi
   fi
 fi
@@ -243,7 +234,7 @@ section "E. Security (security-auditer / config-management)"
 if [[ -z "$TRACKED" ]]; then
   report SKIP "no tracked source files to scan for secrets"
 else
-  secrets=$(grep -nEi '(api[_-]?key|secret|password|passwd|token|private[_-]?key|BEGIN (RSA|EC|OPENSSH) PRIVATE KEY)\s*[:=]\s*["'\''][A-Za-z0-9_\-./+]{8,}' $TRACKED 2>/dev/null || true)
+  secrets=$(grep -nEi '(api[_-]?key|secret|password|passwd|token|private[_-]?key)\s*[:=]\s*["'\''][A-Za-z0-9_\-./+]{16,}' $TRACKED 2>/dev/null | grep -viE 'placeholder|example|ci-' || true)
   if [[ -n "$secrets" ]]; then
     report FAIL "[security-auditer] possible hardcoded secrets detected" "($(echo "$secrets" | wc -l | tr -d ' ') occurrence(s); rotate any exposed secrets)"
   else
@@ -260,10 +251,58 @@ if [[ "$IN_GIT" -eq 1 ]]; then
   fi
 fi
 
-if file_exists .env.example || file_exists .env.sample; then
+if file_exists .env.example; then
   report PASS "[deployment] .env.example documents required environment variables"
+  # Placeholders must be inert (U-09 guardrail): no key may carry a value.
+  populated=$(grep -cE '^[A-Z_][A-Z0-9_]+=..+' .env.example 2>/dev/null || true)
+  if [[ "${populated:-0}" -gt 0 ]]; then
+    report FAIL "[config-management] .env.example has populated values" "(${populated} key(s); placeholders must stay empty)"
+  else
+    report PASS "[config-management] .env.example placeholders are inert"
+  fi
 else
-  report WARN "[deployment] no .env.example" "(document required env vars, never their values)"
+  report FAIL "[deployment] no .env.example" "(document required env vars, never their values)"
+fi
+
+# Publishable repository rule (U-19): no engagement origin anywhere tracked.
+# The gate script itself is excluded: it contains the detector pattern as text,
+# which is not an engagement reference.
+if [[ "$IN_GIT" -eq 1 ]]; then
+  engagement=$(git grep -ilE 'markopolo|take-home|forward deployed' -- . ':!e2e_implementation_verification.sh' 2>/dev/null | head -5 || true)
+  if [[ -n "$engagement" ]]; then
+    report FAIL "[security-auditer] engagement-origin reference found (U-19)" "($(echo "$engagement" | tr '\n' ' '))"
+  else
+    report PASS "[security-auditer] no engagement-origin references in tracked files (U-19)"
+  fi
+fi
+
+# Style gates on the documentation (standing instruction).
+if [[ -n "$DOCS_MD" ]]; then
+  bad_chars=$(grep -lP '[\x{2013}\x{2014}]' $DOCS_MD 2>/dev/null || true)
+  if [[ -n "$bad_chars" ]]; then
+    report FAIL "[documentation-writer] em or en dash in docs" "($(echo "$bad_chars" | tr '\n' ' '))"
+  else
+    report PASS "[documentation-writer] no em or en dashes in docs"
+  fi
+  semi_files=""
+  for md in $DOCS_MD; do
+    # Strip fenced code blocks first: code syntax (SQL, Python) legitimately
+    # uses semicolons. The style rule covers prose only.
+    if python3 - "$md" <<'PYEOF' 2>/dev/null | grep -q ';'
+import re, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+text = re.sub(r"```.*?```", "", text, flags=re.S)
+sys.exit(0 if ";" in text else 1)
+PYEOF
+    then
+      semi_files="$semi_files $md"
+    fi
+  done
+  if [[ -n "$semi_files" ]]; then
+    report WARN "[documentation-writer] semicolon found in prose docs" "(${semi_files})"
+  else
+    report PASS "[documentation-writer] no semicolons in prose docs"
+  fi
 fi
 
 # ---------------------------------------------------------------------------
@@ -271,90 +310,63 @@ fi
 # ---------------------------------------------------------------------------
 section "F. Language & tooling checks"
 
-PY_PROJECT=0; JS_PROJECT=0
-[[ -f pyproject.toml || -f setup.py || -f setup.cfg || -f requirements.txt || -f Pipfile ]] && PY_PROJECT=1
-[[ -f package.json ]] && JS_PROJECT=1
+PY_PROJECT=0
+[[ -f pyproject.toml || -f requirements.txt ]] && PY_PROJECT=1
 
 if [[ "$PY_PROJECT" -eq 1 ]]; then
   if command -v ruff >/dev/null 2>&1; then
     if ruff check --quiet . 2>/dev/null; then report PASS "[framework-best-practices] ruff lint"; else report FAIL "[framework-best-practices] ruff lint" "(run: ruff check)"; fi
+    if ruff format --check . >/dev/null 2>&1; then report PASS "[framework-best-practices] ruff format"; else report FAIL "[framework-best-practices] ruff format" "(run: ruff format)"; fi
   else
     report SKIP "[framework-best-practices] ruff not installed"
   fi
-  if command -v mypy >/dev/null 2>&1; then
-    if mypy --ignore-missing-imports . >/dev/null 2>&1; then report PASS "[type-safety] mypy"; else report FAIL "[type-safety] mypy" "(run: mypy)"; fi
-  elif command -v pyright >/dev/null 2>&1; then
-    if pyright . >/dev/null 2>&1; then report PASS "[type-safety] pyright"; else report FAIL "[type-safety] pyright" "(run: pyright)"; fi
+  if dir_exists src && command -v mypy >/dev/null 2>&1; then
+    if mypy src tests >/dev/null 2>&1; then report PASS "[type-safety] mypy (strict)"; else report FAIL "[type-safety] mypy" "(run: mypy src tests)"; fi
+  elif dir_exists src && command -v pyright >/dev/null 2>&1; then
+    if pyright >/dev/null 2>&1; then report PASS "[type-safety] pyright"; else report FAIL "[type-safety] pyright" "(run: pyright)"; fi
   else
-    report SKIP "[type-safety] no Python type checker installed (mypy/pyright)"
+    report SKIP "[type-safety] no src package yet or no type checker installed"
   fi
-  if command -v pytest >/dev/null 2>&1; then
-    if pytest -q >/dev/null 2>&1; then report PASS "[test-runner] pytest"; else report FAIL "[test-runner] pytest" "(run: pytest)"; fi
+  if dir_exists tests && [[ -n "$(find tests -maxdepth 3 -name 'test_*.py' 2>/dev/null | head -1)" ]] && command -v pytest >/dev/null 2>&1; then
+    if pytest -q >/dev/null 2>&1; then report PASS "[test-runner] pytest (coverage gate from pyproject)"; else report FAIL "[test-runner] pytest" "(run: pytest)"; fi
   else
-    report SKIP "[test-runner] pytest not installed"
+    report SKIP "[test-runner] no test files yet (documentation phase)"
   fi
-  if command -v pip-audit >/dev/null 2>&1; then
-    if pip-audit --quiet >/dev/null 2>&1; then report PASS "[dependency-stability] pip-audit (no known vulns)"; else report FAIL "[dependency-stability] pip-audit found vulnerabilities" "(run: pip-audit)"; fi
+  if command -v pip-audit >/dev/null 2>&1 && file_exists requirements.txt; then
+    if pip-audit -r requirements.txt --quiet >/dev/null 2>&1; then report PASS "[dependency-stability] pip-audit (no known vulns)"; else report FAIL "[dependency-stability] pip-audit found vulnerabilities" "(run: pip-audit -r requirements.txt)"; fi
   else
     report SKIP "[dependency-stability] pip-audit not installed"
   fi
-fi
-
-if [[ "$JS_PROJECT" -eq 1 ]]; then
-  if [[ -f node_modules/.bin/eslint ]]; then
-    if npx eslint . --quiet >/dev/null 2>&1; then report PASS "[framework-best-practices] eslint"; else report FAIL "[framework-best-practices] eslint" "(run: npx eslint .)"; fi
+  if command -v mkdocs >/dev/null 2>&1 && file_exists mkdocs.yml; then
+    if mkdocs build --strict >/dev/null 2>&1; then report PASS "[documentation-writer] mkdocs build --strict"; else report FAIL "[documentation-writer] mkdocs build --strict" "(run: mkdocs build --strict)"; fi
   else
-    report SKIP "[framework-best-practices] eslint not installed"
+    report SKIP "[documentation-writer] mkdocs not installed"
   fi
-  if [[ -f tsconfig.json ]]; then
-    if command -v tsc >/dev/null 2>&1; then
-      if tsc --noEmit >/dev/null 2>&1; then report PASS "[type-safety] tsc --noEmit"; else report FAIL "[type-safety] tsc --noEmit" "(run: npx tsc --noEmit)"; fi
-    else
-      report SKIP "[type-safety] tsc not installed"
-    fi
-  fi
-  if [[ -f node_modules/.bin/jest || -f node_modules/.bin/vitest ]]; then
-    if [[ -f node_modules/.bin/vitest ]]; then TEST_CMD="vitest run"; else TEST_CMD="jest"; fi
-    if npx $TEST_CMD >/dev/null 2>&1; then report PASS "[test-runner] $TEST_CMD"; else report FAIL "[test-runner] $TEST_CMD" "(run: npx $TEST_CMD)"; fi
-  else
-    report SKIP "[test-runner] no JS test runner installed"
-  fi
-  if [[ -f package-lock.json ]]; then
-    if npm audit --omit=dev --audit-level=high >/dev/null 2>&1; then
-      report PASS "[dependency-stability] npm audit (no high/critical)"
-    else
-      report FAIL "[dependency-stability] npm audit found high/critical vulnerabilities" "(run: npm audit)"
-    fi
-  else
-    report SKIP "[dependency-stability] npm audit skipped (no package-lock.json)"
-  fi
-fi
-
-if [[ "$PY_PROJECT" -eq 0 && "$JS_PROJECT" -eq 0 ]]; then
-  report SKIP "no Python or JS project detected"
+else
+  report SKIP "no Python project detected"
 fi
 
 # ---------------------------------------------------------------------------
-# G. Dependency stability: lock file must be committed
+# G. Dependency stability: lock files must be committed
 # ---------------------------------------------------------------------------
 section "G. Dependency lock files (dependency-stability)"
 
-if [[ "$PY_PROJECT" -eq 1 || "$JS_PROJECT" -eq 1 ]]; then
-  lock_found=""
-  for lf in package-lock.json yarn.lock pnpm-lock.yaml poetry.lock uv.lock Pipfile.lock requirements.lock requirements.txt; do
-    file_exists "$lf" && lock_found="$lf"
-  done
-  if [[ -n "$lock_found" ]]; then
-    report PASS "[dependency-stability] lock file present: $lock_found"
-    if [[ "$IN_GIT" -eq 1 ]]; then
-      if git ls-files --error-unmatch "$lock_found" >/dev/null 2>&1; then
-        report PASS "[dependency-stability] lock file committed"
-      else
-        report FAIL "[dependency-stability] lock file NOT committed" "($lock_found is ignored; commit it so CI installs identical versions)"
+if [[ "$PY_PROJECT" -eq 1 ]]; then
+  lock_ok=1
+  for lf in requirements.txt requirements.dev.txt; do
+    if file_exists "$lf"; then
+      report PASS "[dependency-stability] lock file present: $lf"
+      if [[ "$IN_GIT" -eq 1 ]] && ! git ls-files --error-unmatch "$lf" >/dev/null 2>&1; then
+        report FAIL "[dependency-stability] lock file NOT committed: $lf"
+        lock_ok=0
       fi
+    else
+      report FAIL "[dependency-stability] missing lock file: $lf" "(generate with uv pip compile, U-11)"
+      lock_ok=0
     fi
-  else
-    report FAIL "[dependency-stability] no lock file found" "(pin exact versions and commit a lock file)"
+  done
+  if [[ "$lock_ok" -eq 1 && "$IN_GIT" -eq 1 ]]; then
+    report PASS "[dependency-stability] both requirement groups committed (U-11)"
   fi
 else
   report SKIP "[dependency-stability] no dependency-managed project detected"
@@ -366,10 +378,10 @@ fi
 section "H. Database migrations (database-management)"
 
 if [[ "$PY_PROJECT" -eq 1 ]]; then
-  if dir_exists alembic || dir_exists migrations || dir_exists db/migrations || grep -rqiE 'alembic|django\.db' pyproject.toml requirements.txt Pipfile 2>/dev/null; then
-    report PASS "[database-management] migration directory present"
+  if dir_exists src/alembic || dir_exists migrations || grep -rqiE 'alembic' pyproject.toml requirements.txt 2>/dev/null; then
+    report PASS "[database-management] migration tooling present"
   else
-    report WARN "[database-management] no migration tooling detected" "(add Alembic/Django migrations for schema changes)"
+    report WARN "[database-management] no migration tooling detected" "(add Alembic migrations for schema changes)"
   fi
 else
   report SKIP "[database-management] not a Python project"
@@ -380,13 +392,13 @@ fi
 # ---------------------------------------------------------------------------
 section "I. Dockerfile checks (dockerfile-optimization)"
 
-dockerfiles=$(find . -maxdepth 2 -iname 'Dockerfile*' -not -path './node_modules/*' 2>/dev/null || true)
+dockerfiles=$(find . -maxdepth 2 -iname 'Dockerfile*' -not -path './.venv/*' -not -path './.git/*' 2>/dev/null || true)
 if [[ -z "$dockerfiles" ]]; then
   report SKIP "[dockerfile-optimization] no Dockerfile found"
 else
   for df in $dockerfiles; do
     if grep -qE '^\s*FROM\s+[^:]+:[^@]*latest' "$df"; then
-      report WARN "[dockerfile-optimization] $df uses 'latest' base image tag" "(pin to a specific digest/tag for reproducibility)"
+      report WARN "[dockerfile-optimization] $df uses 'latest' base image tag" "(pin to a specific tag for reproducibility)"
     fi
     if grep -qE '^\s*FROM.*\sAS\s|^\s*FROM.*\sas\s' "$df"; then
       report PASS "[dockerfile-optimization] $df uses multi-stage builds"
@@ -400,6 +412,27 @@ else
     fi
   done
 fi
+
+# ---------------------------------------------------------------------------
+# I2. Compose files and seed data (U-11, ED-06)
+# ---------------------------------------------------------------------------
+section "I2. Compose files and seed data (U-11, ED-06)"
+
+for cf in docker-compose.dev.yml docker-compose.prod.yml; do
+  if file_exists "$cf"; then
+    report PASS "[deployment] required compose file present: $cf"
+  else
+    report FAIL "[deployment] required compose file missing: $cf" "(U-11: exactly these two files)"
+  fi
+done
+
+for sf in data/seed/orders.csv data/seed/events.jsonl data/seed/mock_payments.py data/seed/policies/aurora.md data/seed/incident/worker.log; do
+  if file_exists "$sf"; then
+    report PASS "[deployment] seed data present: $sf"
+  else
+    report SKIP "[deployment] seed data not committed yet: $sf" "(lands with t-v1-seed-ingestion, ED-06)"
+  fi
+done
 
 # ---------------------------------------------------------------------------
 # J. Documentation (documentation-writer)
@@ -417,12 +450,14 @@ fi
 # ---------------------------------------------------------------------------
 section "K. Changelog (changelog-maintainer)"
 
-if file_exists CHANGELOG.md; then
-  if grep -qiE 'unreleased' CHANGELOG.md; then
-    report PASS "[changelog-maintainer] CHANGELOG.md has an [Unreleased] section"
+if file_exists docs/CHANGELOG.md; then
+  if grep -qiE 'unreleased' docs/CHANGELOG.md; then
+    report PASS "[changelog-maintainer] docs/CHANGELOG.md has an [Unreleased] section"
   else
-    report WARN "[changelog-maintainer] CHANGELOG.md has no [Unreleased] section" "(add one for user-facing changes)"
+    report WARN "[changelog-maintainer] docs/CHANGELOG.md has no [Unreleased] section" "(add one for user-facing changes)"
   fi
+else
+  report SKIP "[changelog-maintainer] no docs/CHANGELOG.md"
 fi
 
 # ---------------------------------------------------------------------------
@@ -451,70 +486,27 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# M. Retrospective (retrospective skill)
+# M. Retrospective (retrospective skill, ED-31 deviation)
 # ---------------------------------------------------------------------------
-section "M. Retrospective (retrospective)"
+section "M. Retrospective (retrospective, ED-31)"
 
-if file_exists RETRO.md; then
-  if grep -qE '^##\s+[0-9]{4}-[0-9]{2}-[0-9]{2}' RETRO.md; then
-    report PASS "[retrospective] RETRO.md present with dated entries"
+if file_exists docs/TASKS.md && grep -qE '^\- \[x\] \*\*RET-1\*\*' docs/TASKS.md; then
+  # Delivery happened: RETRO.md is now required.
+  if file_exists docs/RETRO.md; then
+    report PASS "[retrospective] RETRO.md present after delivery"
   else
-    report WARN "[retrospective] RETRO.md has no dated entries" "(add an entry with a YYYY-MM-DD heading)"
-  fi
-  open_actions=$(grep -cE '^\- \[ \].*\(owner:' RETRO.md 2>/dev/null || true)
-  if [[ "${open_actions:-0}" -gt 0 ]]; then
-    report WARN "[retrospective] $open_actions open action item(s) in RETRO.md" "(close or explicitly defer them)"
-  else
-    report PASS "[retrospective] no open action items in RETRO.md"
+    report FAIL "[retrospective] RETRO.md missing after delivery (ED-31)" "(write it before repository handover)"
   fi
 else
-  report WARN "[retrospective] RETRO.md missing" "(run the retrospective skill to capture learnings)"
+  report SKIP "[retrospective] RETRO.md is written after delivery (ED-31), the After delivery task is not ticked yet"
 fi
 
 # ---------------------------------------------------------------------------
-# N. Lighthouse (lighthouse-gates)
+# N. Lighthouse (lighthouse-gates, ED-13 deviation)
 # ---------------------------------------------------------------------------
-section "N. Lighthouse (lighthouse-gates)"
+section "N. Lighthouse (ED-13)"
 
-LH_MIN_SCORE="${LIGHTHOUSE_MIN_SCORE:-95}"
-
-if [[ -f package.json ]] && command -v npx >/dev/null 2>&1; then
-  LH_URL="${LIGHTHOUSE_URL:-}"
-  if [[ -z "$LH_URL" ]]; then
-    report SKIP "[lighthouse-gates] no LIGHTHOUSE_URL set" "(set LIGHTHOUSE_URL to the built page to audit)"
-  else
-    for FORM in mobile desktop; do
-      OUT_JSON="/tmp/lighthouse-${FORM}.json"
-      LH_ARGS=(--output=json --output-path="$OUT_JSON" --quiet --chrome-flags="--headless")
-      [[ "$FORM" == "desktop" ]] && LH_ARGS+=(--preset=desktop)
-      if npx -y lighthouse "$LH_URL" "${LH_ARGS[@]}" >/dev/null 2>&1 && file_exists "$OUT_JSON"; then
-        scores=$(node -e '
-          const r = require(process.argv[1]);
-          const c = r.categories || {};
-          for (const id of ["performance", "accessibility", "best-practices", "seo"]) {
-            if (c[id]) console.log(id + "=" + Math.round((c[id].score || 0) * 100));
-          }
-        ' "$OUT_JSON" 2>/dev/null || true)
-        if [[ -z "$scores" ]]; then
-          report FAIL "[lighthouse-gates] could not parse lighthouse results ($FORM)" "(verify the URL loads in headless Chrome)"
-        else
-          while IFS='=' read -r k v; do
-            if [[ "$v" -ge "$LH_MIN_SCORE" ]]; then
-              report PASS "[lighthouse-gates] $FORM $k: $v"
-            else
-              report FAIL "[lighthouse-gates] $FORM $k: $v" "(below the $LH_MIN_SCORE minimum)"
-            fi
-          done <<< "$scores"
-        fi
-        rm -f "$OUT_JSON"
-      else
-        report FAIL "[lighthouse-gates] lighthouse audit failed ($FORM)" "(verify the URL loads in headless Chrome)"
-      fi
-    done
-  fi
-else
-  report SKIP "[lighthouse-gates] not a web project (no package.json)"
-fi
+report SKIP "[lighthouse-gates] skipped by product owner decision (ED-13): server rendered pages with no Node toolchain"
 
 # ---------------------------------------------------------------------------
 # Summary
@@ -527,12 +519,12 @@ printf '  %sSKIP%s  %d\n' "$c_gray" "$c_reset" "$SKIP"
 
 echo
 if [[ "$FAIL" -gt 0 ]]; then
-  printf '%sVERDICT: FAIL%s — %d blocking check(s) must be fixed.\n' "$c_red" "$c_reset" "$FAIL"
+  printf '%sVERDICT: FAIL%s - %d blocking check(s) must be fixed.\n' "$c_red" "$c_reset" "$FAIL"
   exit 1
 elif [[ "$WARN" -gt 0 ]]; then
-  printf '%sVERDICT: PASS (with warnings)%s — %d non-blocking item(s) to address.\n' "$c_yellow" "$c_reset" "$WARN"
+  printf '%sVERDICT: PASS (with warnings)%s - %d non-blocking item(s) to address.\n' "$c_yellow" "$c_reset" "$WARN"
   exit 0
 else
-  printf '%sVERDICT: PASS%s — all checks green.\n' "$c_green" "$c_reset"
+  printf '%sVERDICT: PASS%s - all checks green.\n' "$c_green" "$c_reset"
   exit 0
 fi

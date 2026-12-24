@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+#
+# deploy.sh - deploy an immutable image tag to the VPS (ED-05, ED-29).
+# Usage (on the server, from the deploy path):
+#   IMAGE_TAG=<40-char-sha> ./deploy.sh
+# Steps: pull, migrate, (re)create payments, start the new app, health check,
+# switch, verify. Health failure after switch triggers automatic rollback to
+# the previous tag. Migration failure aborts before any switch happens.
+#
+set -euo pipefail
+
+IMAGE_TAG="${IMAGE_TAG:?IMAGE_TAG is required (40-char commit sha)}"
+PROJECT="retail-support-agent"
+DEPLOY_PATH="${DEPLOY_PATH:-/opt/retail-support-agent}"
+COMPOSE="docker compose --project-name ${PROJECT} --env-file ${DEPLOY_PATH}/.env.production -f ${DEPLOY_PATH}/docker-compose.prod.yml"
+HEALTH_URL="http://127.0.0.1:18000/health"
+
+log() { printf '[deploy] %s\n' "$*"; }
+
+previous_tag() {
+    # The currently running tag, read from the running app's label, or empty.
+    docker inspect rsa-prod-app --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' 2>/dev/null || true
+}
+
+PREVIOUS="$(previous_tag)"
+log "deploying ${IMAGE_TAG} (previous: ${PREVIOUS:-none})"
+
+log "pulling image"
+docker pull "ghcr.io/mushfiqur-rahman-robin/retail-support-agent:${IMAGE_TAG}"
+
+log "running database migrations (expand-then-contract: app rollback never needs schema rollback)"
+${COMPOSE} run --rm --no-deps app alembic upgrade head
+
+log "starting payments mock and dependencies"
+${COMPOSE} up -d --wait mock-payments postgres redis
+
+log "starting app at ${IMAGE_TAG}"
+${COMPOSE} up -d --no-deps --wait app
+
+log "health check"
+sleep 3
+if ! curl -fsS "${HEALTH_URL}" | grep -q "${IMAGE_TAG:0:7}"; then
+    log "health check failed or revision mismatch"
+    if [[ -n "${PREVIOUS}" && "${PREVIOUS}" != "${IMAGE_TAG}" ]]; then
+        log "rolling back to ${PREVIOUS}"
+        IMAGE_TAG="${PREVIOUS}" "$0"
+    fi
+    exit 1
+fi
+
+log "pruning old images for this project only"
+docker image prune -f --filter "label=org.opencontainers.image.source=retail-support-agent" >/dev/null 2>&1 || true
+
+log "deployed ${IMAGE_TAG} and healthy"

@@ -1,0 +1,43 @@
+site_name: Retail Support Agent
+site_description: AI support agent for a three brand retail group, safe by design
+repo_url: https://github.com/Mushfiqur-Rahman-Robin/retail-support-agent
+repo_name: retail-support-agent
+
+theme:
+  name: material
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - content.code.copy
+  palette:
+    primary: indigo
+
+strict: true
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+
+nav:
+  - Home: index.md
+  - PRD: PRD.md
+  - SPEC: SPEC.md
+  - Architecture: ARCHITECTURE.md
+  - System Design: SYSTEM_DESIGN.md
+  - Planning: PLANNING.md
+  - Engineering Decisions: ENGINEERING_DECISIONS.md
+  - Must Do Checks: MUST_DO_CHECKS.md
+  - Tasks: TASKS.md
+  - Tickets: tickets/v1/README.md
+  - Traceability: TRACEABILITY_MATRIX.md
+  - Runbook: RUNBOOK.md
+  - Changelog: CHANGELOG.md
+  - AI Tooling: AI_TOOLING.md

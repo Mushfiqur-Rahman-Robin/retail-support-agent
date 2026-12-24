@@ -1,0 +1,85 @@
+# Retail Support Agent
+
+An AI support agent for a retail group with three brands: Aurora (fashion), ByteKart (electronics), GreenLeaf (grocery). Customers write in Bangla, English or Banglish. The agent answers from that brand's policy and that customer's orders only, takes safe actions (lookup, cancel, address change, refund request, handover), and moves money only through gated paths that can never double refund.
+
+Status: documentation phase. The full engineering documentation is under [docs/](docs/index.md). Application code lands after the doc set is approved.
+
+## How it stays safe
+
+- A deterministic supervisor runs every message through the same stations. Models handle language, never money or data boundaries.
+- Tenant isolation is enforced inside every query: one brand or customer physically cannot read another's data.
+- Refunds above BDT 2,000 need staff approval. Below the limit they need the customer's confirmation of a quoted action. Every refund carries an immutable idempotency key, so retries, crashes and redeliveries can never double refund.
+- Duplicate and out-of-order messages are handled idempotently with per conversation ordering.
+- Every reply and refund can be explained from its append-only audit chain.
+- Every external call has a timeout, bounded retries and a fallback, so provider outages degrade to honest templated replies instead of failures.
+
+## Quick start (fresh clone)
+
+Requirements: Python 3.13, uv, Docker with compose.
+
+```bash
+git clone git@github.com:Mushfiqur-Rahman-Robin/retail-support-agent.git
+cd retail-support-agent
+cp .env.example .env          # fill OPENROUTER_API_KEY, POSTGRES_PASSWORD, REDIS_URL, STAFF_*
+uv sync --extra dev
+docker compose -f docker-compose.dev.yml up -d
+alembic upgrade head
+python -m src.cli.ingest      # loads the sample data, writes the cleaning report
+uvicorn src.api.main:app --reload --port 8000
+```
+
+Open http://localhost:8000/health, the demo chat at http://localhost:8000/, and the staff pages at /login.
+
+Send one sample message:
+
+```bash
+curl -s -X POST http://localhost:8000/webhook \
+  -H 'Content-Type: application/json' \
+  -d '{"event_id":"e01","tenant":"aurora","from":"+8801711000001","seq":1,"sent_at":"2026-12-21T10:00:00+06:00","text":"Amar saree ta te ekta chhera ache, taka ferot chai. ORD-2001"}'
+```
+
+## Tests, evaluation, load
+
+```bash
+pytest                                                   # unit + integration (compose stack up)
+python -m src.eval.run                                   # 39 case evaluation, writes docs/reports/
+locust -f load/locustfile.py --users 50 --run-time 5m    # load test (Day 3 onward)
+./e2e_implementation_verification.sh                     # local end to end gate
+```
+
+## Documentation
+
+```bash
+mkdocs serve    # local docs site
+```
+
+| Document | Contents |
+|---|---|
+| [PRD](docs/PRD.md) | Product requirements, approved baseline |
+| [SPEC](docs/SPEC.md) | Behavioral contracts, data model, APIs, money, evaluation |
+| [ARCHITECTURE](docs/ARCHITECTURE.md) | Components, boundaries, data flow |
+| [SYSTEM_DESIGN](docs/SYSTEM_DESIGN.md) | ER and sequence diagrams |
+| [PLANNING](docs/PLANNING.md) | Phases and gates |
+| [ENGINEERING_DECISIONS](docs/ENGINEERING_DECISIONS.md) | Decision log with rationale |
+| [RUNBOOK](docs/RUNBOOK.md) | Deploy, rollback, operate |
+| [AI_TOOLING](docs/AI_TOOLING.md) | AI tooling disclosure |
+
+## Configuration
+
+All configuration is environment based, documented in `.env.example` and [SPEC Section 18](docs/SPEC.md). No secrets are ever committed. Placeholders are inert by design.
+
+## Repository layout
+
+```
+docs/          engineering documentation + tickets
+src/           application packages (Day 1 onward)
+frontend/      Jinja2 templates and static assets
+tests/         unit and integration tests
+data/seed/     invented sample data (orders, policies, events, payment mock, incident)
+deploy/        nginx, deploy and rollback scripts
+load/          Locust scenarios
+```
+
+## License
+
+Proprietary. All rights reserved by the project owner.
