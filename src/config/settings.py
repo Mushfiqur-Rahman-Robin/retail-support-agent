@@ -1,0 +1,341 @@
+"""Typed application settings, the single environment reader (ED-24).
+
+Feature code never touches environment variables: everything arrives parsed,
+validated and typed through :class:`Settings`, constructed exactly once and
+cached by :func:`get_settings`. Every key of SPEC Section 18 exists here with
+its default, required keys fail fast with a message that names the key, and
+empty environment values fall back to defaults so the inert placeholders in
+``.env.example`` can never activate a half configured integration.
+
+Secrets are ``SecretStr`` so an accidental repr, log line or error message
+masks them; the raw value is extracted only where it is strictly needed
+(config-management skill). Bounded choices are enums (type-safety skill) and
+extra fields are forbidden, so an unknown environment key or a stray field
+fails loudly instead of silently changing behavior.
+"""
+
+import json
+from functools import lru_cache
+
+import pydantic
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    SecretStr,
+    TypeAdapter,
+    field_validator,
+    model_validator,
+)
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from src.config.enums import Environment, LlmProvider, StaffRole
+from src.config.pricing import find_pricing
+
+DEFAULT_ENV_FILE: str = ".env"
+"""Repository .env file read once by the settings source (ED-24)."""
+
+DEFAULT_OPENROUTER_BASE_URL: str = "https://openrouter.ai/api/v1"
+"""OpenRouter endpoint used when OPENROUTER_BASE_URL is not configured."""
+
+DEFAULT_AFFIRMATIVE_TOKENS: tuple[str, ...] = ("yes", "y", "confirm")
+"""Deterministic confirmation tokens (ED-26), the SPEC Section 18 default."""
+
+BUILTIN_BANGLISH_LEXICON: tuple[str, ...] = (
+    "ami",
+    "amar",
+    "apnar",
+    "kemon",
+    "achen",
+    "kothay",
+    "kivabe",
+    "koto",
+    "lagbe",
+    "chai",
+    "chahi",
+    "dorkar",
+    "hobe",
+    "hochhe",
+    "korchhi",
+    "keno",
+    "khub",
+    "bhalo",
+    "emon",
+    "ache",
+    "chilo",
+    "hoyeche",
+    "kichu",
+    "ekhane",
+    "dao",
+    "den",
+    "kore",
+    "erkmn",
+)
+"""Romanized Bengali markers for register detection (SPEC 10 tier two)."""
+
+
+class StaffUserSpec(BaseModel):
+    """One provisioned staff identity (ED-25, FR-26).
+
+    Passwords never travel as plaintext: the owner provisions argon2id hashes
+    via STAFF_USERS_JSON (the runbook documents the hash command), and the
+    strict argon2id prefix check fails misconfigured identities at startup
+    instead of at the first login attempt.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    username: str = Field(min_length=1)
+    role: StaffRole
+    active: bool = True
+    password_hash: SecretStr
+
+    @field_validator("password_hash")
+    @classmethod
+    def validate_password_hash_is_argon2id(cls, value: SecretStr) -> SecretStr:
+        """Reject any hash format other than argon2id at the boundary."""
+        if not value.get_secret_value().startswith("$argon2id$"):
+            raise ValueError("password_hash must be an argon2id hash (ED-25)")
+        return value
+
+
+class Settings(BaseSettings):
+    """The full typed configuration surface of SPEC Section 18."""
+
+    model_config = SettingsConfigDict(
+        env_file=DEFAULT_ENV_FILE,
+        env_file_encoding="utf-8",
+        env_ignore_empty=True,
+        extra="forbid",
+    )
+
+    _staff_users: tuple[StaffUserSpec, ...] = PrivateAttr(())
+
+    # --- Application -------------------------------------------------------
+    environment: Environment = Environment.DEV
+    debug: bool = False
+
+    # --- LLM layer (model agnostic per U-01, ED-07) -------------------------
+    default_llm_provider: LlmProvider
+    openrouter_api_key: SecretStr = SecretStr("")
+    openrouter_model: str = ""
+    openrouter_base_url: str = ""
+    gemini_api_key: SecretStr = SecretStr("")
+    gemini_model: str = ""
+    openai_api_key: SecretStr = SecretStr("")
+    anthropic_api_key: SecretStr = SecretStr("")
+    embedding_provider: LlmProvider | None = None
+    embedding_model: str = ""
+
+    # --- Datastores (ED-19, ED-20) ------------------------------------------
+    postgres_user: str
+    postgres_password: SecretStr
+    postgres_host: str
+    postgres_port: int = Field(ge=1, le=65535)
+    postgres_db: str
+    redis_url: str = ""
+
+    # --- Payment provider mock (SPEC 12.2) ----------------------------------
+    payments_base_url: str = "http://mock-payments:9000"
+    payments_timeout_connect_s: int = Field(default=2, ge=1)
+    payments_timeout_read_s: int = Field(default=8, ge=1)
+
+    # --- Money and conversation behavior (ED-11, ED-26, FR-03, FR-18) -------
+    refund_auto_limit_bdt: int = Field(default=2000, ge=0)
+    confirmation_ttl_seconds: int = Field(default=600, ge=1)
+    confirmation_affirmatives: tuple[str, ...] = DEFAULT_AFFIRMATIVE_TOKENS
+    reorder_window_seconds: int = Field(default=30, ge=0)
+    reply_latency_budget_s: int = Field(default=10, ge=1)
+
+    # --- Cost and intake guards (FR-25, FR-01, EC-M-15, EC-M-16) ------------
+    token_budget_per_message: int = Field(default=4000, ge=1)
+    webhook_text_max_chars: int = Field(default=4000, ge=1)
+    webhook_max_body_bytes: int = Field(default=65536, ge=1)
+    webhook_shared_token: SecretStr = SecretStr("")
+
+    # --- Language detection (SPEC 10, ED-08) --------------------------------
+    language_confidence_floor: float = Field(default=0.6, ge=0, le=1)
+    banglish_lexicon: tuple[str, ...] = ()
+
+    # --- Semantic cache (ED-32) ---------------------------------------------
+    semantic_cache_threshold: float = Field(default=0.93, ge=0, le=1)
+    semantic_cache_ttl_hours: int = Field(default=24, ge=1)
+    semantic_cache_max_per_tenant: int = Field(default=1000, ge=1)
+
+    # --- Rate limiting (ED-33) ----------------------------------------------
+    rate_limit_per_hour: int = Field(default=30, ge=1)
+    rate_limit_burst: int = Field(default=5, ge=1)
+
+    # --- LLM timeouts (SPEC 8) ----------------------------------------------
+    llm_call_timeout_s: int = Field(default=12, ge=1)
+
+    # --- Ingestion and outbox (FR-05, ED-34) --------------------------------
+    seed_ingest_on_start: bool = True
+    outbox_claim_batch: int = Field(default=10, ge=1)
+    outbox_lease_s: int = Field(default=60, ge=1)
+    outbox_prune_interval_s: int = Field(default=600, ge=1)
+    outbox_retention_hours: int = Field(default=24, ge=1)
+
+    # --- Staff auth (FR-26, ED-25) ------------------------------------------
+    staff_users_json: str = "[]"
+    staff_session_secret: SecretStr
+    staff_session_ttl_minutes: int = Field(default=240, ge=1)
+
+    # --- Observability (ED-36) ----------------------------------------------
+    otel_exporter_otlp_endpoint: str = ""
+
+    @field_validator(
+        "confirmation_affirmatives",
+        "banglish_lexicon",
+    )
+    @classmethod
+    def validate_tokens_are_non_empty(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        """Reject empty list entries: exact matching needs real tokens."""
+        if any(not token for token in value):
+            raise ValueError("configured token lists must not contain empty strings")
+        return value
+
+    @model_validator(mode="after")
+    def parse_staff_users(self) -> "Settings":
+        """Parse STAFF_USERS_JSON once, with a message that names the key.
+
+        Malformed configuration must fail at startup with a clear error,
+        never at request time (t-v1-config edge case).
+        """
+        raw = self.staff_users_json
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError as error:
+            raise ValueError(
+                "STAFF_USERS_JSON is not valid JSON: "
+                f"{error.msg} at position {error.pos}"
+            ) from error
+        if not isinstance(parsed, list):
+            raise ValueError(
+                f"STAFF_USERS_JSON must be a JSON array of staff objects, "
+                f"got {type(parsed).__name__}"
+            )
+        try:
+            staff_users = tuple(
+                TypeAdapter(list[StaffUserSpec]).validate_python(parsed)
+            )
+        except pydantic.ValidationError as error:
+            raise ValueError(
+                f"STAFF_USERS_JSON contains an invalid staff entry: {error}"
+            ) from error
+        usernames = [spec.username for spec in staff_users]
+        if len(set(usernames)) != len(usernames):
+            duplicates = sorted(
+                {name for name in usernames if usernames.count(name) > 1}
+            )
+            raise ValueError(
+                f"STAFF_USERS_JSON contains duplicate usernames: {duplicates}"
+            )
+        self._staff_users = staff_users
+        return self
+
+    @model_validator(mode="after")
+    def validate_provider_requirements(self) -> "Settings":
+        """Require the credentials and model ids of the configured adapters.
+
+        The primary adapter needs its key and its pinned model id; the Gemini
+        fallback must always be runnable (FR-18); an optional adapter that is
+        selected must have its key (SPEC Section 18).
+        """
+        if self.default_llm_provider is LlmProvider.OPENROUTER:
+            if not self.openrouter_api_key.get_secret_value():
+                raise ValueError(
+                    "OPENROUTER_API_KEY is required when the default provider "
+                    "is openrouter"
+                )
+            if not self.openrouter_model:
+                raise ValueError(
+                    "OPENROUTER_MODEL is required when the default provider "
+                    "is openrouter (ED-07 pins the model id in config)"
+                )
+        if not self.gemini_api_key.get_secret_value():
+            raise ValueError(
+                "GEMINI_API_KEY is required: the Gemini direct adapter is the "
+                "fallback of FR-18 and must always be configurable"
+            )
+        if not self.gemini_model:
+            raise ValueError("GEMINI_MODEL is required for the Gemini fallback adapter")
+        if self.default_llm_provider is LlmProvider.OPENAI and not (
+            self.openai_api_key.get_secret_value()
+        ):
+            raise ValueError(
+                "OPENAI_API_KEY is required when the default provider is openai"
+            )
+        if self.default_llm_provider is LlmProvider.ANTHROPIC and not (
+            self.anthropic_api_key.get_secret_value()
+        ):
+            raise ValueError(
+                "ANTHROPIC_API_KEY is required when the default provider is anthropic"
+            )
+        for provider, model in (
+            (LlmProvider.OPENROUTER, self.openrouter_model),
+            (LlmProvider.GEMINI, self.gemini_model),
+        ):
+            if model and find_pricing(provider, model) is None:
+                raise ValueError(
+                    f"model {model!r} for provider {provider.value} is not in "
+                    "the pricing table (src/config/pricing.py): cost accounting "
+                    "would silently report zero (FR-25)"
+                )
+        return self
+
+    @model_validator(mode="after")
+    def validate_production_hardening(self) -> "Settings":
+        """Enforce the production invariants of SPEC Sections 14 and 18."""
+        if self.environment is not Environment.PRODUCTION:
+            return self
+        if not self.redis_url:
+            raise ValueError(
+                "REDIS_URL is required in production (semantic cache, dedup "
+                "marker and rate limits all run on Redis)"
+            )
+        if not self._staff_users:
+            raise ValueError(
+                "STAFF_USERS_JSON must list at least one active staff identity "
+                "in production (FR-26)"
+            )
+        if self.debug:
+            raise ValueError(
+                "DEBUG must not be enabled in production (SPEC Section 18)"
+            )
+        return self
+
+    @property
+    def staff_users(self) -> tuple[StaffUserSpec, ...]:
+        """The parsed staff identities, typed and startup validated (ED-25)."""
+        return self._staff_users
+
+    @property
+    def resolved_openrouter_base_url(self) -> str:
+        """The configured OpenRouter endpoint or the documented default."""
+        if self.openrouter_base_url:
+            return self.openrouter_base_url
+        return DEFAULT_OPENROUTER_BASE_URL
+
+    @property
+    def effective_banglish_lexicon(self) -> tuple[str, ...]:
+        """The configured lexicon or the built-in romanized Bengali markers."""
+        if self.banglish_lexicon:
+            return self.banglish_lexicon
+        return BUILTIN_BANGLISH_LEXICON
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Build the process wide Settings exactly once and cache it.
+
+    The cache guarantees importing settings repeatedly returns the same
+    object (t-v1-config verification item). Tests call
+    ``get_settings.cache_clear()`` to observe environment changes.
+    """
+    # pyright has no pydantic-settings plugin: it cannot see that the
+    # constructor's required fields are supplied from environment sources at
+    # runtime. The runtime guarantee is covered by the unit tests, which is
+    # exactly the boundary those tests own.
+    return Settings()  # pyright: ignore[reportCallIssue]

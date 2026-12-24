@@ -2,7 +2,7 @@
 
 An AI support agent for a retail group with three brands: Aurora (fashion), ByteKart (electronics), GreenLeaf (grocery). Customers write in Bangla, English and Banglish. The agent answers from that brand's policy and that customer's orders only, supports lookup, cancel, address change, refund request and handover, and moves money only through the bundled payment provider mock with human gates where the rules demand them.
 
-**Current status: documentation phase.** The PRD (v1.0, approved 2026-12-24) is locked. The doc set (SPEC, ARCHITECTURE, SYSTEM_DESIGN, PLANNING, ENGINEERING_DECISIONS, MUST_DO_CHECKS, TASKS with tickets) is the current work. No application code exists yet, and none may be written until the product owner approves the doc set. Do not invent implementation details that contradict docs/SPEC.md or docs/ARCHITECTURE.md.
+**Current status: implementation, Day 1.** The PRD (v1.0, approved 2026-12-24) and the approved doc set are the locked baseline. The product owner approved the doc set on 2026-12-24, which unlocked Day 1: application code now exists under src/ and lands ticket by ticket per docs/PLANNING.md and docs/TASKS.md. Do not invent implementation details that contradict docs/SPEC.md or docs/ARCHITECTURE.md.
 
 ---
 

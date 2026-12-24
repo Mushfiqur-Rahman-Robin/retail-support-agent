@@ -97,22 +97,10 @@ Repository = "https://github.com/Mushfiqur-Rahman-Robin/retail-support-agent"
 Issues = "https://github.com/Mushfiqur-Rahman-Robin/retail-support-agent/issues"
 
 [tool.hatch.build.targets.wheel]
-# Flat src layout (ED-17): top-level packages live directly under src/.
+# The import contract is `src.<package>` (SPEC 4.5 CLI, compose and Dockerfile
+# commands): the whole src/ tree is one namespace root, not flat packages.
 packages = [
-    "src/api",
-    "src/agents",
-    "src/domain",
-    "src/llm",
-    "src/guardrails",
-    "src/cache",
-    "src/infrastructure",
-    "src/workers",
-    "src/policies",
-    "src/staff",
-    "src/observability",
-    "src/config",
-    "src/eval",
-    "src/cli",
+    "src",
 ]
 
 [tool.uv]
@@ -125,7 +113,7 @@ dev-dependencies = []
 [tool.ruff]
 line-length = 88
 target-version = "py313"
-src = ["src", "tests"]
+src = [".", "tests"]
 exclude = [
     ".git",
     ".venv",
@@ -171,7 +159,7 @@ convention = "pep257"
 
 [tool.ruff.lint.isort]
 known-first-party = [
-    "api", "agents", "domain", "llm", "guardrails", "cache",
+    "src", "api", "agents", "domain", "llm", "guardrails", "cache",
     "infrastructure", "workers", "policies", "staff",
     "observability", "config", "eval", "cli",
 ]
@@ -191,6 +179,7 @@ python_version = "3.13"
 strict = true
 plugins = ["pydantic.mypy"]
 files = ["src", "tests"]
+mypy_path = "."
 warn_unused_configs = true
 show_error_codes = true
 pretty = true
@@ -213,7 +202,7 @@ testpaths = ["tests/unit", "tests/integration"]
 python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
-pythonpath = ["src"]
+pythonpath = ["."]
 addopts = [
     "--strict-markers",
     "--strict-config",
@@ -224,6 +213,7 @@ addopts = [
     "--cov-report=term-missing:skip-covered",
     "--cov-report=xml",
 ]
+asyncio_default_fixture_loop_scope = "function"
 markers = [
     "slow: marks tests as slow (deselect with -m 'not slow')",
     "integration: marks tests that need the compose stack",

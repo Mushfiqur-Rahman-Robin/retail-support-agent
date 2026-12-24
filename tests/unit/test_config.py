@@ -1,0 +1,436 @@
+"""Unit tests for the configuration module (CFG-1, SPEC Section 18).
+
+Every test constructs Settings directly with the repository .env file
+excluded, so the assertions cover exactly the field definitions, the
+validators, and the pricing table, never the developer's real environment.
+"""
+
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from src.config.enums import Environment, LlmProvider, StaffRole
+from src.config.pricing import (
+    BUILTIN_LLM_PRICING,
+    cost_usd,
+    cost_usd_for_call,
+    find_pricing,
+    round_usd_cost,
+)
+from src.config.settings import (
+    Settings,
+    get_settings,
+)
+
+# ---------------------------------------------------------------------------
+# Defaults: every SPEC Section 18 default, asserted key by key
+# ---------------------------------------------------------------------------
+
+
+class TestDefaults:
+    def test_every_spec_section_18_default_applies(self) -> None:
+        # OPENROUTER_*/GEMINI_* necessarily carry values (their validators
+        # require them with the openrouter provider); their behavior is
+        # covered by the required-key tests. Every remaining default here is
+        # the SPEC Section 18 default.
+        settings = Settings(_env_file=None)
+        assert settings.environment is Environment.DEV
+        assert settings.debug is False
+        assert settings.openrouter_base_url == ""
+        assert settings.openai_api_key.get_secret_value() == ""
+        assert settings.anthropic_api_key.get_secret_value() == ""
+        assert settings.embedding_provider is None
+        assert settings.embedding_model == ""
+        assert settings.redis_url == ""
+        assert settings.payments_base_url == "http://mock-payments:9000"
+        assert settings.payments_timeout_connect_s == 2
+        assert settings.payments_timeout_read_s == 8
+        assert settings.refund_auto_limit_bdt == 2000
+        assert settings.confirmation_ttl_seconds == 600
+        assert settings.confirmation_affirmatives == ("yes", "y", "confirm")
+        assert settings.reorder_window_seconds == 30
+        assert settings.reply_latency_budget_s == 10
+        assert settings.token_budget_per_message == 4000
+        assert settings.webhook_text_max_chars == 4000
+        assert settings.language_confidence_floor == 0.6
+        assert settings.banglish_lexicon == ()
+        assert settings.semantic_cache_threshold == 0.93
+        assert settings.semantic_cache_ttl_hours == 24
+        assert settings.semantic_cache_max_per_tenant == 1000
+        assert settings.rate_limit_per_hour == 30
+        assert settings.rate_limit_burst == 5
+        assert settings.webhook_max_body_bytes == 65536
+        assert settings.webhook_shared_token.get_secret_value() == ""
+        assert settings.staff_session_ttl_minutes == 240
+        assert settings.llm_call_timeout_s == 12
+        assert settings.seed_ingest_on_start is True
+        assert settings.outbox_claim_batch == 10
+        assert settings.outbox_lease_s == 60
+        assert settings.outbox_prune_interval_s == 600
+        assert settings.outbox_retention_hours == 24
+        assert settings.otel_exporter_otlp_endpoint == ""
+
+    def test_environment_values_parse_from_env(self, make_settings: object) -> None:
+        del make_settings
+        settings = Settings(_env_file=None, environment="staging")
+        assert settings.environment is Environment.STAGING
+
+    def test_env_ignore_empty_falls_back_to_defaults(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("REFUND_AUTO_LIMIT_BDT", "")
+        monkeypatch.setenv("RATE_LIMIT_BURST", "")
+        monkeypatch.setenv("SEED_INGEST_ON_START", "")
+        monkeypatch.setenv("ENVIRONMENT", "")
+        settings = Settings(_env_file=None)
+        assert settings.refund_auto_limit_bdt == 2000
+        assert settings.rate_limit_burst == 5
+        assert settings.seed_ingest_on_start is True
+        assert settings.environment is Environment.DEV
+
+
+# ---------------------------------------------------------------------------
+# Required keys fail fast with clear messages
+# ---------------------------------------------------------------------------
+
+
+class TestRequiredKeysFailFast:
+    @pytest.mark.parametrize(
+        ("key", "message_fragment"),
+        [
+            ("DEFAULT_LLM_PROVIDER", "default_llm_provider"),
+            ("POSTGRES_USER", "postgres_user"),
+            ("POSTGRES_PASSWORD", "postgres_password"),
+            ("POSTGRES_HOST", "postgres_host"),
+            ("POSTGRES_PORT", "postgres_port"),
+            ("POSTGRES_DB", "postgres_db"),
+            ("STAFF_SESSION_SECRET", "staff_session_secret"),
+        ],
+    )
+    def test_missing_required_key_names_the_field(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        key: str,
+        message_fragment: str,
+    ) -> None:
+        monkeypatch.delenv(key, raising=False)
+        with pytest.raises(ValidationError) as error_info:
+            Settings(_env_file=None)
+        assert message_fragment in str(error_info.value)
+
+    def test_empty_required_key_is_treated_as_missing(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("STAFF_SESSION_SECRET", "")
+        with pytest.raises(ValidationError) as error_info:
+            Settings(_env_file=None)
+        assert "staff_session_secret" in str(error_info.value)
+
+
+# ---------------------------------------------------------------------------
+# Provider conditional requirements (SPEC 18: required for the chosen adapter)
+# ---------------------------------------------------------------------------
+
+
+class TestProviderRequirements:
+    def test_openrouter_provider_needs_key_and_model(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+        with pytest.raises(ValidationError) as error_info:
+            Settings(_env_file=None)
+        assert "OPENROUTER_API_KEY" in str(error_info.value)
+
+    def test_openrouter_provider_without_model_fails(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("OPENROUTER_MODEL", raising=False)
+        with pytest.raises(ValidationError) as error_info:
+            Settings(_env_file=None)
+        assert "OPENROUTER_MODEL" in str(error_info.value)
+
+    def test_gemini_fallback_key_and_model_are_always_required(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+        with pytest.raises(ValidationError) as error_info:
+            Settings(_env_file=None)
+        assert "GEMINI_API_KEY" in str(error_info.value)
+
+    def test_gemini_provider_without_model_fails(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("GEMINI_MODEL", raising=False)
+        with pytest.raises(ValidationError) as error_info:
+            Settings(_env_file=None)
+        assert "GEMINI_MODEL" in str(error_info.value)
+
+    def test_openai_provider_needs_its_key(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("DEFAULT_LLM_PROVIDER", "openai")
+        with pytest.raises(ValidationError) as error_info:
+            Settings(_env_file=None)
+        assert "OPENAI_API_KEY" in str(error_info.value)
+
+    def test_anthropic_provider_needs_its_key(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("DEFAULT_LLM_PROVIDER", "anthropic")
+        with pytest.raises(ValidationError) as error_info:
+            Settings(_env_file=None)
+        assert "ANTHROPIC_API_KEY" in str(error_info.value)
+
+    def test_pinned_model_must_be_in_the_pricing_table(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("OPENROUTER_MODEL", "unknown/unpriced-model")
+        with pytest.raises(ValidationError) as error_info:
+            Settings(_env_file=None)
+        assert "pricing table" in str(error_info.value)
+
+
+# ---------------------------------------------------------------------------
+# Staff identity list (ED-25): parse once, fail at startup, never at request
+# ---------------------------------------------------------------------------
+
+
+class TestStaffUsersJson:
+    def test_valid_list_parses_into_typed_specs(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv(
+            "STAFF_USERS_JSON",
+            '[{"username":"amina","role":"approver","active":true,'
+            '"password_hash":"$argon2id$v=19$m=65540,t=3,p=4'
+            '$c29tZXNhbHQ$c2FsdGVkaGFzaA"}]',
+        )
+        settings = Settings(_env_file=None)
+        staff_users = settings.staff_users
+        assert len(staff_users) == 1
+        assert staff_users[0].username == "amina"
+        assert staff_users[0].role is StaffRole.APPROVER
+        assert staff_users[0].active is True
+
+    def test_default_empty_list_is_allowed_outside_production(self) -> None:
+        settings = Settings(_env_file=None)
+        assert settings.staff_users == ()
+
+    def test_malformed_json_fails_at_startup_with_the_key_named(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("STAFF_USERS_JSON", "[{username: amina}]")
+        with pytest.raises(ValidationError) as error_info:
+            Settings(_env_file=None)
+        message = str(error_info.value)
+        assert "STAFF_USERS_JSON" in message
+        assert "valid JSON" in message
+
+    def test_non_list_json_fails_at_startup(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("STAFF_USERS_JSON", '{"username":"amina"}')
+        with pytest.raises(ValidationError) as error_info:
+            Settings(_env_file=None)
+        assert "JSON array" in str(error_info.value)
+
+    def test_unknown_fields_are_rejected(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv(
+            "STAFF_USERS_JSON",
+            '[{"username":"amina","role":"viewer","password":"plain"}]',
+        )
+        with pytest.raises(ValidationError) as error_info:
+            Settings(_env_file=None)
+        assert "STAFF_USERS_JSON" in str(error_info.value)
+
+    def test_role_must_be_a_known_role(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv(
+            "STAFF_USERS_JSON",
+            '[{"username":"amina","role":"superadmin","active":true,'
+            '"password_hash":"$argon2id$x"}]',
+        )
+        with pytest.raises(ValidationError) as error_info:
+            Settings(_env_file=None)
+        assert "role" in str(error_info.value)
+
+    def test_password_hash_must_be_argon2id(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv(
+            "STAFF_USERS_JSON",
+            '[{"username":"amina","role":"viewer","active":true,'
+            '"password_hash":"bcrypt-or-plain"}]',
+        )
+        with pytest.raises(ValidationError) as error_info:
+            Settings(_env_file=None)
+        assert "argon2id" in str(error_info.value)
+
+    def test_duplicate_usernames_fail_at_startup(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        entry = (
+            '{"username":"amina","role":"viewer","active":true,'
+            '"password_hash":"$argon2id$x"}'
+        )
+        monkeypatch.setenv("STAFF_USERS_JSON", f"[{entry}, {entry}]")
+        with pytest.raises(ValidationError) as error_info:
+            Settings(_env_file=None)
+        assert "duplicate" in str(error_info.value).lower()
+
+    def test_production_requires_a_non_empty_staff_list(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("ENVIRONMENT", "production")
+        monkeypatch.setenv("REDIS_URL", "redis://redis:6379/0")
+        with pytest.raises(ValidationError) as error_info:
+            Settings(_env_file=None)
+        assert "STAFF_USERS_JSON" in str(error_info.value)
+
+
+# ---------------------------------------------------------------------------
+# Production hardening (SPEC 18 and SPEC 14)
+# ---------------------------------------------------------------------------
+
+
+class TestProductionHardening:
+    def test_production_requires_redis(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("ENVIRONMENT", "production")
+        monkeypatch.setenv(
+            "STAFF_USERS_JSON",
+            '[{"username":"amina","role":"admin","active":true,'
+            '"password_hash":"$argon2id$x"}]',
+        )
+        with pytest.raises(ValidationError) as error_info:
+            Settings(_env_file=None)
+        assert "REDIS_URL" in str(error_info.value)
+
+    def test_production_forbids_debug(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("ENVIRONMENT", "production")
+        monkeypatch.setenv("DEBUG", "true")
+        monkeypatch.setenv(
+            "STAFF_USERS_JSON",
+            '[{"username":"amina","role":"admin","active":true,'
+            '"password_hash":"$argon2id$x"}]',
+        )
+        monkeypatch.setenv("REDIS_URL", "redis://redis:6379/0")
+        with pytest.raises(ValidationError) as error_info:
+            Settings(_env_file=None)
+        assert "DEBUG" in str(error_info.value)
+
+    def test_empty_redis_url_is_allowed_in_dev(self) -> None:
+        settings = Settings(_env_file=None)
+        assert settings.redis_url == ""
+
+
+# ---------------------------------------------------------------------------
+# Pricing table and cost math (ED-07, ED-23, SPEC Section 8)
+# ---------------------------------------------------------------------------
+
+
+class TestPricing:
+    def test_builtin_table_carries_the_verified_pin_date(self) -> None:
+        models = {(entry.provider, entry.model) for entry in BUILTIN_LLM_PRICING}
+        assert (LlmProvider.OPENROUTER, "google/gemini-2.5-flash-lite") in models
+        assert (LlmProvider.GEMINI, "gemini-2.5-flash-lite") in models
+        assert (LlmProvider.GEMINI, "gemini-embedding-001") in models
+        for entry in BUILTIN_LLM_PRICING:
+            assert entry.verified_date.isoformat() == "2026-12-24"
+
+    def test_find_pricing_returns_the_matching_row(self) -> None:
+        row = find_pricing(LlmProvider.OPENROUTER, "google/gemini-2.5-flash-lite")
+        assert row is not None
+        assert row.input_usd_per_million_tokens == Decimal("0.10")
+        assert row.cached_input_usd_per_million_tokens == Decimal("0.01")
+        assert row.output_usd_per_million_tokens == Decimal("0.40")
+
+    def test_find_pricing_returns_none_for_unknown_model(self) -> None:
+        assert find_pricing(LlmProvider.OPENAI, "gpt-unknown") is None
+
+    def test_cost_math_follows_the_spec_formula(self) -> None:
+        row = find_pricing(LlmProvider.OPENROUTER, "google/gemini-2.5-flash-lite")
+        assert row is not None
+        cost = cost_usd(
+            row, prompt_tokens=1000, cached_tokens=600, completion_tokens=200
+        )
+        expected = (
+            Decimal(400) * Decimal("0.10")
+            + Decimal(600) * Decimal("0.01")
+            + Decimal(200) * Decimal("0.40")
+        ) / Decimal(1_000_000)
+        assert cost == expected
+        assert cost == Decimal("0.000126")
+
+    def test_cost_math_is_zero_when_nothing_is_spent(self) -> None:
+        row = find_pricing(LlmProvider.GEMINI, "gemini-2.5-flash-lite")
+        assert row is not None
+        assert cost_usd(row, 0, 0, 0) == Decimal("0")
+
+    def test_cached_tokens_may_not_exceed_prompt_tokens(self) -> None:
+        row = find_pricing(LlmProvider.OPENROUTER, "google/gemini-2.5-flash-lite")
+        assert row is not None
+        with pytest.raises(ValueError, match="cached tokens"):
+            cost_usd(row, 10, 11, 5)
+
+    def test_cost_usd_for_call_uses_the_table(self) -> None:
+        cost = cost_usd_for_call(
+            LlmProvider.GEMINI,
+            "gemini-embedding-001",
+            prompt_tokens=2_000_000,
+            cached_tokens=0,
+            completion_tokens=0,
+        )
+        assert cost == Decimal("0.30")
+
+    def test_cost_usd_for_call_raises_a_typed_error_for_unknown_models(self) -> None:
+        with pytest.raises(LookupError):
+            cost_usd_for_call(LlmProvider.OPENAI, "gpt-unknown", 10, 0, 5)
+
+    def test_round_usd_cost_quantizes_to_the_record_boundary(self) -> None:
+        raw = Decimal("0.000126123456789")
+        assert round_usd_cost(raw) == Decimal("0.000126")
+        assert round_usd_cost(Decimal("0.0001265")) == Decimal("0.000127")
+
+
+# ---------------------------------------------------------------------------
+# Cached settings access (t-v1-config verification item)
+# ---------------------------------------------------------------------------
+
+
+class TestCachedSettings:
+    def test_get_settings_returns_the_same_object(self) -> None:
+        get_settings.cache_clear()
+        first = get_settings()
+        second = get_settings()
+        assert first is second
+
+    def test_environment_changes_take_effect_after_cache_clear(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        get_settings.cache_clear()
+        settings_before = get_settings()
+        monkeypatch.setenv("ENVIRONMENT", "staging")
+        get_settings.cache_clear()
+        settings_after = get_settings()
+        assert settings_before is not settings_after
+        assert settings_after.environment is Environment.STAGING
+
+
+# ---------------------------------------------------------------------------
+# The .env.example template must carry exactly the settings key set
+# ---------------------------------------------------------------------------
+
+
+class TestEnvExampleAlignment:
+    def test_env_example_keys_match_settings_fields_exactly(self) -> None:
+        repository_root = Path(__file__).resolve().parents[2]
+        env_example = repository_root / ".env.example"
+        documented_keys = {
+            line.split("=", 1)[0].strip()
+            for line in env_example.read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.lstrip().startswith("#") and "=" in line
+        }
+        field_keys = {field_name.upper() for field_name in Settings.model_fields}
+        assert field_keys == documented_keys
