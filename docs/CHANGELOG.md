@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows Keep
 
 ## [Unreleased]
 
+### Added
+
+- Rendered PNG figures for all eight system design diagrams (2x scale), generated from the committed Mermaid sources by scripts/render-diagrams.sh, and embedded in docs/SYSTEM_DESIGN.md so every viewer shows them identically (ED-35).
+
 ### Changed
 
 - Quickstart runs the stack through the compose app service (migrations, ingestion and server in one step), with host-side alternatives documented for the remapped ports.

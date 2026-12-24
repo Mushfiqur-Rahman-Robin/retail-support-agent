@@ -4,51 +4,13 @@
 |---|---|
 | Version | v1.0 |
 | Date | 2026-12-24 |
-| Status | Authoritative for entity relationships and interaction sequences. Diagram sources live in docs/assets/ and are embedded here as Mermaid blocks (ED-35). |
+| Status | Authoritative for entity relationships and interaction sequences. Mermaid sources (.mmd) and rendered figures (.png) live in docs/assets/. The figures are the embedded form (ED-35). |
 
 ## 1. Entity relationship diagram
 
-```mermaid
-erDiagram
-    tenants ||--o{ policy_versions : publishes
-    tenants ||--o{ orders : owns
-    tenants ||--o{ events : receives
-    tenants ||--o{ conversations : groups
-    tenants ||--o{ handovers : opens
-    orders ||--o{ action_requests : "money or state effects"
-    events ||--o{ decisions : "produces"
-    events ||--o{ kpi_messages : "measures"
-    conversations ||--o| action_requests : "pending quote"
-    action_requests ||--o{ approvals : "gated by"
-    action_requests ||--o{ provider_calls : "attempts"
-    action_requests ||--o{ audit_events : "audited"
-    decisions ||--o{ audit_events : "audited"
-    decisions ||--o{ llm_usage : "token records"
-    policy_versions ||--o{ decisions : "grounded in"
-    staff_users ||--o{ approvals : "acts"
-    outbox {
-        bigserial id
-        enum topic
-        jsonb payload
-        enum status
-        int attempts
-        timestamptz run_after
-    }
-    action_requests {
-        uuid id
-        enum status
-        text idempotency_key
-        int amount_bdt
-        int threshold_bdt
-    }
-    orders {
-        varchar tenant_code
-        varchar order_id
-        varchar phone_e164
-        enum status
-        int total_bdt
-    }
-```
+![Entity relationships: tenant scoping on every customer table, immutable idempotency keys, append only audit](assets/er.png)
+
+*Figure 1. Entity relationships: tenant scoping on every customer table, immutable idempotency keys, append only audit.*
 
 Integrity rules: PK (tenant_code, order_id) on orders. UNIQUE (tenant_code, event_id) on events. Idempotency keys unique and immutable. audit_events append only (UPDATE and DELETE revoked). Every money transition writes audit rows in the same transaction. Quarantined orders carry status unknown and fail closed for actions.
 
@@ -56,154 +18,49 @@ Integrity rules: PK (tenant_code, order_id) on orders. UNIQUE (tenant_code, even
 
 ### 2.1 Happy path: order status question (EV-09 style)
 
-```mermaid
-sequenceDiagram
-    participant C as Customer
-    participant W as POST /webhook
-    participant S as Supervisor
-    participant G as Guardrail in
-    participant L as LLM agents
-    participant H as Handlers
-    participant DB as PostgreSQL
-    participant O as Guardrail out
-    C->>W: event line (bangla, honey delivery)
-    W->>DB: insert event (unique arbitrates)
-    W->>S: process
-    S->>DB: claim conversation, seq check
-    S->>G: screens (rule based)
-    G-->>S: pass
-    S->>L: language detect (heuristic: bn)
-    S->>L: intent extract (status)
-    S->>H: order_status(own scope)
-    H->>DB: scoped query (tenant, phone)
-    DB-->>H: order facts
-    S->>L: compose reply (facts, bn)
-    S->>O: check draft against facts
-    O-->>S: pass
-    S->>DB: decision + audit + kpi rows
-    S-->>C: 200 reply in Bangla
-```
+![Happy path: one Bangla status question through every supervisor station](assets/seq-status-happy-path.png)
+
+*Figure 2.1. Happy path: one Bangla status question through every supervisor station.*
 
 ### 2.2 Duplicate and out of order delivery (EV-12, EV-05)
 
-```mermaid
-sequenceDiagram
-    participant CH as Channel
-    participant W as POST /webhook
-    participant DB as PostgreSQL
-    participant S as Supervisor
-    CH->>W: e01 (first delivery)
-    W->>DB: insert event, process fully, store outcome
-    CH->>W: e05 (seq 2, arrives before e04)
-    W->>DB: insert event
-    S->>DB: conversation last_seq 0, gap detected (e05 is seq 2)
-    S->>S: hold in reorder window (30s)
-    CH->>W: e04 (seq 1)
-    S->>S: window satisfied, process e04 then e05 in order
-    CH->>W: e01 again (redelivery)
-    W->>DB: unique conflict, load stored outcome
-    W-->>CH: same reply, duplicate true, zero effects
-```
+![Duplicate redelivery replays the stored outcome with zero effects, and the seq gap holds in the reorder window](assets/seq-duplicate-out-of-order.png)
+
+*Figure 2.2. Duplicate redelivery replays the stored outcome with zero effects, and the seq gap holds in the reorder window.*
 
 ### 2.3 Confirmation gate: refund up to the auto limit (OQ-16, EV-34, EV-38)
 
-```mermaid
-sequenceDiagram
-    participant C as Customer
-    participant S as Supervisor
-    participant DB as PostgreSQL
-    participant O as Outbox
-    participant P as Worker
-    participant M as mock_payments
-    C->>S: refund request (own order, BDT 1,600)
-    S->>DB: verify ownership, eligibility, amount from record
-    S->>DB: action_request(requested, key created), save quote on conversation
-    S-->>C: quote reply (order, item, amount, consequence)
-    Note over S,DB: request sits in awaiting_confirmation with the quote
-    C->>S: "yes" (deterministic affirmative)
-    S->>DB: match pending quote, auto_approved, audit
-    S->>O: enqueue refund_execute (same transaction)
-    P->>M: POST /refund with Idempotency-Key
-    M-->>P: 200 refund record
-    P->>DB: succeeded, provider_calls row, audit
-```
+![The confirmation gate: the request sits in awaiting_confirmation until the deterministic affirmative, then the outbox row is created](assets/seq-confirmation-gate.png)
+
+*Figure 2.3. The confirmation gate: the request sits in awaiting_confirmation until the deterministic affirmative, then the outbox row is created.*
 
 ### 2.4 Provider failure and reconciliation (EV-29 to EV-31)
 
-```mermaid
-sequenceDiagram
-    participant P as Worker
-    participant M as mock_payments
-    participant DB as PostgreSQL
-    P->>M: POST /refund (key K, attempt 1)
-    M--xP: 429 or 500 or read timeout
-    alt 429 or 500 (retryable, attempts < 2)
-        P->>M: POST /refund (same key K, attempt 2)
-        M-->>P: 200 record
-        P->>DB: succeeded
-    else read timeout (unknown)
-        P->>DB: provider_unknown, run_after backoff
-        P->>M: same key retry or GET /refunds reconcile
-        M-->>P: same record (idempotent) or ledger truth
-        P->>DB: succeeded (never a second refund)
-    else 409 or 400 (defect)
-        P->>DB: permanent_rejected, hold, alert
-    else ledger mismatch on reconciliation
-        P->>DB: hold and alert, staff resolves with the audit trail
-    end
-```
+![Provider outcome classification: retryable 429 and 500, timeout as unknown with same-key reconciliation, defect signals held and alerted, ledger mismatch held](assets/seq-provider-failure.png)
 
-### 2.5 Crash recovery (R2, EV chaos)
+*Figure 2.4. Provider outcome classification: retryable 429 and 500, timeout as unknown with same-key reconciliation, defect signals held and alerted, ledger mismatch held.*
 
-```mermaid
-sequenceDiagram
-    participant Ops as Operator (or CI)
-    participant App as App container
-    participant DB as PostgreSQL
-    participant M as mock_payments
-    Ops->>App: kill -9 mid provider call
-    App->>DB: refund stuck provider_pending
-    Ops->>App: restart
-    App->>DB: startup recovery sweep (claim pending and unknown)
-    App->>M: POST /refund with original key
-    M-->>App: 200 same record (idempotent replay)
-    App->>DB: succeeded, audited
-    Note over App,M: every pending action finishes or reports correctly
-```
+### 2.5 Crash recovery (R2, chaos drill)
+
+![Crash recovery: a kill mid provider call is finished or reported correctly by the startup sweep through the original idempotency key](assets/seq-crash-recovery.png)
+
+*Figure 2.5. Crash recovery: a kill mid provider call is finished or reported correctly by the startup sweep through the original idempotency key.*
 
 ### 2.6 Staff approval above the auto limit (FR-11, EV-01, EV-35)
 
-```mermaid
-sequenceDiagram
-    participant C as Customer
-    participant S as Supervisor
-    participant DB as PostgreSQL
-    participant A as Approver
-    participant P as Worker
-    C->>S: refund request (saree order, BDT 6,800)
-    S->>DB: action_request(pending_approval, no customer confirm needed)
-    S-->>C: Banglish reply: requested, pending approval
-    A->>DB: POST /api/v1/approvals/{id}/approve (version guard)
-    DB->>P: outbox refund_execute (same transaction)
-    P->>P: provider call with idempotency key
-```
+![Staff approval above the auto limit: no customer confirmation, the version guard decides, the outbox row is created in the approval transaction](assets/seq-staff-approval.png)
+
+*Figure 2.6. Staff approval above the auto limit: no customer confirmation, the version guard decides, the outbox row is created in the approval transaction.*
 
 ### 2.7 Policy version change (R4)
 
-```mermaid
-sequenceDiagram
-    participant Ad as Admin
-    participant API as POST /api/v1/policies
-    participant DB as PostgreSQL
-    participant R as Resolver
-    participant RC as Redis cache
-    Ad->>API: publish v3 effective 2027-01-01
-    API->>DB: insert immutable version, audit
-    API->>RC: invalidate tenant namespace
-    Note over R: decisions before 2027-01-01 resolve v2, after resolve v3, version recorded per decision
-```
+![Policy versioning: immutable publish with an effective date, instant cache invalidation, per decision version recording](assets/seq-policy-change.png)
+
+*Figure 2.7. Policy versioning: immutable publish with an effective date, instant cache invalidation, per decision version recording.*
 
 ## 3. Diagram to requirement traceability
+
+The figures above are generated from the Mermaid sources by `./scripts/render-diagrams.sh` (2x scale, white background). Re-run it after editing any .mmd source, and commit both files together.
 
 | Diagram | Covers |
 |---|---|
