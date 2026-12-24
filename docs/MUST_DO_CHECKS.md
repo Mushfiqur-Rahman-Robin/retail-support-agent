@@ -74,6 +74,12 @@ Never hand edit schema or destroy volumes to fix migration drift. Stop and ask.
 - Environmental gaps reported, never hidden. An honestly red gate beats a fake green.
 - Status overclaims get corrected as soon as an audit finds them.
 
+## 6a. Session lessons (2026-12-24, documentation phase)
+
+1. Never pipe a gate through `tail` inside an `&&` chain: the pipe masks the exit code and a red gate merged once. Gate verdicts are checked as a separate step, always.
+2. No `||` fallback chains in git flow commands: they hid which branch a commit landed on. One git operation per step, verified.
+3. Never construct rm commands against absolute system paths, even inside cleanup one-liners. Cleanup targets are always project relative paths, verified with ls before removal.
+
 ## 7. Self-maintenance protocol
 
 This file updates itself in the same session a new repeated instruction appears, and prunes what no longer applies. The PRD's U-14 (ask before every push), U-19 (publishable repo), U-20 (AI tooling disclosure upkeep) and the key-name-only secret rule are examples of instructions that arrived in session and became standing.
