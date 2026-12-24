@@ -25,9 +25,9 @@ uv sync --extra dev
 docker compose -f docker-compose.dev.yml up -d
 ```
 
-The compose app service applies migrations, ingests the sample data, and serves on port 8000. Open http://localhost:8000/health, the demo chat at http://localhost:8000/, and the staff pages at /login. Host ports are remapped to avoid clashes: Postgres 5433, Redis 6380, payments 9000.
+The compose app service applies migrations, ingests the sample data, and serves on port 8000. Open http://localhost:8000/health, the demo chat at http://localhost:8000/, and the staff pages at /login. Host ports are remapped to avoid clashes: Postgres 5434, Redis 6381, payments 9000 (ED-37).
 
-To run commands on the host instead of inside compose, point the environment at the remapped ports first: `POSTGRES_HOST=localhost`, `POSTGRES_PORT=5433`, `REDIS_URL=redis://localhost:6380/0`. Then `alembic upgrade head`, `python -m src.cli.ingest`, and `uvicorn src.api.main:app --reload --port 8000` on a free port.
+To run commands on the host instead of inside compose, point the environment at the remapped ports first: `POSTGRES_HOST=localhost`, `POSTGRES_PORT=5434`, `REDIS_URL=redis://localhost:6381/0`. Then `alembic upgrade head`, `python -m src.cli.ingest`, and `uvicorn src.api.main:app --reload --port 8000` on a free port.
 
 Send one sample message:
 

@@ -56,7 +56,7 @@ docker compose -f docker-compose.dev.yml exec app alembic upgrade head
 pytest -q                        # quick sanity before starting
 ```
 
-Host ports are remapped (Postgres 5433, Redis 6380). For host side commands set POSTGRES_HOST=localhost, POSTGRES_PORT=5433, REDIS_URL=redis://localhost:6380/0 first.
+Host ports are remapped (Postgres 5434, Redis 6381, ED-37). For host side commands set POSTGRES_HOST=localhost, POSTGRES_PORT=5434, REDIS_URL=redis://localhost:6381/0 first.
 
 Never hand edit schema or destroy volumes to fix migration drift. Stop and ask.
 
