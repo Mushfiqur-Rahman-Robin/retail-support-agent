@@ -16,7 +16,7 @@ One typed settings module that reads the environment once. Feature code never to
 - [x] Parsed staff list model (STAFF_USERS_JSON) with argon2 hash fields (ED-25). (src/config/settings.py::StaffUserSpec, tests/unit/test_config.py::TestStaffUsersJson)
 - [x] Pricing table model for LLM providers with verified_date (ED-07). (src/config/pricing.py, rates verified against the published provider pricing on 2026-12-24, tests/unit/test_config.py::TestPricing)
 - [x] .env.example updated to match the final key set exactly, placeholders inert. (verified key for key by tests/unit/test_config.py::TestEnvExampleAlignment, no edit needed, the committed template already matched)
-- [x] Tests: required-key failure messages, defaults, staff list parsing, pricing math. (tests/unit/test_config.py, 42 passed)
+- [x] Tests: required-key failure messages, defaults, staff list parsing, pricing math. (tests/unit/test_config.py, 46 passed)
 
 ## Out of scope
 - Reading the config into feature modules (each module's ticket).

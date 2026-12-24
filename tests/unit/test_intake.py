@@ -192,5 +192,18 @@ class TestConfirmationMatch:
             idempotency_key="idem-1",
         )
         banglish_quote = build_confirmation_quote(quote, Language.BANGLISH)
-        assert "cancel order ORD-1" in banglish_quote
+        assert "order ORD-1 (Denim jacket) cancel" in banglish_quote
         assert "yes" in banglish_quote.lower()
+        assert "batil kora jabe na" in banglish_quote
+
+    def test_quote_localizes_per_register(self) -> None:
+        quote = PendingQuote(
+            action_type="cancel",
+            order_id="ORD-1",
+            item="Denim jacket",
+            idempotency_key="idem-1",
+        )
+        bn_quote = build_confirmation_quote(quote, Language.BN)
+        en_quote = build_confirmation_quote(quote, Language.EN)
+        assert "অর্ডার ORD-1" in bn_quote
+        assert "cancel order ORD-1 (Denim jacket)" in en_quote

@@ -13,8 +13,6 @@ from pydantic import BaseModel, ConfigDict, Field
 from src.domain.language import Language
 from src.domain.templates import render_template
 
-CONFIRMATION_MATCH_TRIM: str = ""
-
 
 class PendingQuote(BaseModel):
     """One quoted action awaiting the customer's deterministic affirmative."""
@@ -28,12 +26,29 @@ class PendingQuote(BaseModel):
     idempotency_key: str = Field(min_length=1)
 
 
+CONFIRMATION_SUMMARIES: dict[Language, str] = {
+    Language.EN: "cancel order {order_id} ({item})",
+    Language.BANGLISH: "order {order_id} ({item}) cancel",
+    Language.BN: "অর্ডার {order_id} ({item}) বাতিল",
+}
+"""The action summary per register, localized (SPEC 12.4 quote content)."""
+
+REFUND_SUMMARIES: dict[Language, str] = {
+    Language.EN: "refund {amount_bdt} BDT for order {order_id} ({item})",
+    Language.BANGLISH: "order {order_id} ({item}) er {amount_bdt} taka refund",
+    Language.BN: "অর্ডার {order_id} ({item}) এর {amount_bdt} টাকা রিফান্ড",
+}
+
+
 def build_confirmation_quote(quote: PendingQuote, language: Language) -> str:
     """Render the confirmation quote text in the customer's language."""
-    summary = f"cancel order {quote.order_id} ({quote.item})"
     if quote.amount_bdt is not None:
-        summary = (
-            f"refund {quote.amount_bdt} BDT for order {quote.order_id} ({quote.item})"
+        summary = REFUND_SUMMARIES[language].format(
+            order_id=quote.order_id, item=quote.item, amount_bdt=quote.amount_bdt
+        )
+    else:
+        summary = CONFIRMATION_SUMMARIES[language].format(
+            order_id=quote.order_id, item=quote.item
         )
     return render_template("confirmation-quote", language, action_summary=summary)
 

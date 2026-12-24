@@ -115,6 +115,7 @@ class Settings(BaseSettings):
     # --- Application -------------------------------------------------------
     environment: Environment = Environment.DEV
     debug: bool = False
+    app_revision: str = "dev"
 
     # --- LLM layer (model agnostic per U-01, ED-07) -------------------------
     default_llm_provider: LlmProvider

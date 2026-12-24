@@ -232,6 +232,9 @@ markers = [
 branch = true
 source = ["src"]
 omit = ["*/tests/*", "*/__init__.py", "src/alembic/*"]
+# greenlet tracing is required: SQLAlchemy runs async IO through greenlet
+# spawns, and without it async module coverage undercounts (audit finding 21).
+concurrency = ["greenlet", "thread"]
 
 [tool.coverage.report]
 # Overall gate (the money and identity core gate is enforced per module set in
