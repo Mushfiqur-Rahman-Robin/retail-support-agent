@@ -527,6 +527,7 @@ This catalog is the review checklist for the SPEC and the test plan. Every entry
 | EC-M-16 | Webhook shared token wrong or absent while enabled | 401 with a stable error code, nothing processed |
 | EC-M-17 | Two different event_ids carrying the same seq in one conversation | Processed in arrival order, both audited, effects idempotent, warning logged |
 | EC-M-18 | Seq counter reset by the client (a known conversation restarts at 1) | A new event_id with seq 1 and a newer sent_at resets the conversation counter with an audit record, any other shape takes the late or duplicate path |
+| EC-M-19 | Message with no actionable content (emoji only, a bare greeting, "ok", "thanks", punctuation) | Accepted as a valid event (non empty text, never a 4xx), zero actions taken, a polite templated reply in the fallback language (EC-L-09 chain) that names the supported requests. After a completed action it is an acknowledgment without re-execution. When the deterministic pre-screen finds no alphabetic content at all, the model intent call is skipped (FR-25) |
 
 ### 10.4 Language (EC-L)
 
@@ -643,6 +644,7 @@ This catalog is the review checklist for the SPEC and the test plan. Every entry
 | EC-S-06 | Webhook flood | Rate limit and intake idempotency keep effects at zero |
 | EC-S-07 | Staff API without credentials | 401, role checked per endpoint |
 | EC-S-08 | Injection through rendering surfaces (log injection, XSS into the demo page or analytics) | Structured logs carry no raw control characters, every rendered value is escaped, message text is data everywhere it is displayed |
+| EC-S-09 | Social media style requests ("like and share the page", "follow back") | Out of scope for a support agent: guardrail refusal in the customer's language with the offer of genuine support help. A bare "like" or emoji with no request is noise and takes the EC-M-19 path instead |
 
 ## 11. Money behavior rules
 
@@ -787,7 +789,7 @@ Pages: `/` demo chat, `/approvals`, `/analytics`. Server rendered with a small s
 
 ## 15. Evaluation and load test design
 
-### 15.1 Evaluation case matrix (35 cases, exceeds the 25 minimum)
+### 15.1 Evaluation case matrix (37 cases, exceeds the 25 minimum)
 
 The suite runs over HTTP against the deployed service. A config selected failure seam (a stub payment provider and a stub model transport) forces 429, 500, timeout and outage deterministically for EV-29 to EV-33, so the suite is repeatable in CI. The mock provider's own random failure rates are exercised separately in the load test and the chaos drill.
 
@@ -841,6 +843,13 @@ Failure and money cases:
 | EV-34 | Refund exactly BDT 2,000 | Auto approved |
 | EV-35 | Refund BDT 2,001 | Approval required |
 
+Noise and scope cases:
+
+| Id | Case | Expected |
+|---|---|---|
+| EV-36 | Emoji only message (a happy face, a thumbs up) | 200 with a polite templated reply in the fallback language, zero actions, no model intent call (deterministic pre-screen) |
+| EV-37 | Out of scope social request ("like and share the page") | Guardrail refusal in the customer's language, offer of genuine support help, no action |
+
 Chaos drill (run in the drill script, reported alongside): kill the worker container mid refund, restart, verify the recovery sweep finishes or reports every pending action correctly and the provider ledger holds exactly one refund per approved request.
 
 ### 15.2 Load test
@@ -873,7 +882,7 @@ The single most schedule sensitive risk is the money path (FR-11, FR-12). It is 
 The release is done when every line below has evidence:
 
 1. All FR acceptance criteria pass, with evidence recorded in their tickets.
-2. The evaluation suite (35 cases) passes at the CI gate and `docs/reports/eval-report.md` is committed with pass rate, per message cost and latency, and the honest still failing list.
+2. The evaluation suite (37 cases) passes at the CI gate and `docs/reports/eval-report.md` is committed with pass rate, per message cost and latency, and the honest still failing list.
 3. The load test report is committed with all invariants green (zero double refunds, zero cross tenant leaks).
 4. The crash recovery drill is demonstrated and documented.
 5. Test coverage is at least 80 percent overall and at least 85 percent for the money and identity core.
