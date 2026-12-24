@@ -15,6 +15,7 @@ This note says which AI coding tools helped build this repository, where they we
 | Data analysis (orders.csv, events.jsonl, the incident log) | Wrote the recount and normalization scripts, summarized the incident log | The scripts were run and their outputs read directly. Every number in the documentation traces to a script run or a file read |
 | Provider facts (caching behavior and pricing shape) | Collected current documentation claims | Recorded as configuration with a verification date, never hardcoded as truth in code |
 | Engineering doc set (SPEC, ARCHITECTURE, SYSTEM_DESIGN, PLANNING, decisions, tickets, tooling) | Drafted and structured | Three independent audit passes (requirements alignment, cross document consistency, style and public readiness): 73 findings, all applied before review. The e2e gate, mkdocs strict build, compose validation and pre-commit run as recorded evidence |
+| Configuration module (src/config, CFG-1) | Drafted the typed settings surface, the staff identity parsing and the LLM pricing table | Model ids and rates checked against the published provider pricing on 2026-12-24 through several independent price listings that all agreed, pinned with that date in src/config/pricing.py. 42 unit tests cover defaults, required key failures, staff parsing, production hardening and the cost formula |
 | Repository scaffolding and workflow rules | Composed configuration and standing rules | Checked by running the gates (lint, pre-commit, secret scans) before anything landed |
 
 ## Where it was wrong

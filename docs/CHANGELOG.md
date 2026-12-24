@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows Keep
 
 ### Added
 
+- Typed configuration module (src/config): every SPEC Section 18 key parsed and validated at startup (ED-24), staff identity list with argon2id hash checks (ED-25), and the built-in LLM pricing table with provider rates verified on 2026-12-24 and pinned with that date (ED-07, ED-23).
 - Rendered PNG figures for all eight system design diagrams (2x scale), generated from the committed Mermaid sources by scripts/render-diagrams.sh, and embedded in docs/SYSTEM_DESIGN.md so every viewer shows them identically (ED-35).
 
 ### Changed
