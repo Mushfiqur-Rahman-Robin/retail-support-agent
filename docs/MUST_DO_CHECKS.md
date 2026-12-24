@@ -80,6 +80,12 @@ Never hand edit schema or destroy volumes to fix migration drift. Stop and ask.
 2. No `||` fallback chains in git flow commands: they hid which branch a commit landed on. One git operation per step, verified.
 3. Never construct rm commands against absolute system paths, even inside cleanup one-liners. Cleanup targets are always project relative paths, verified with ls before removal.
 
+## 6b. Session lessons (2026-12-24/25, implementation phase)
+
+1. Even a one file chore commit goes through a feature branch into dev. A secrets baseline commit landed directly on dev once: harmless, but the discipline has no size exception.
+2. Never round trip a database URL through a password hidden rendering for a live connection: `render_as_string(hide_password=True)` is for review output only. Build the engine from the URL object, so the password never becomes a literal `***` credential.
+3. `detect-secrets scan --baseline` rewrites the baseline file on every run (timestamp churn). Gate commands use the non-mutating hook form, and a deliberately regenerated baseline is committed once, not checkout reverted afterwards.
+
 ## 7. Self-maintenance protocol
 
 This file updates itself in the same session a new repeated instruction appears, and prunes what no longer applies. The PRD's U-14 (ask before every push), U-19 (publishable repo), U-20 (AI tooling disclosure upkeep) and the key-name-only secret rule are examples of instructions that arrived in session and became standing.
