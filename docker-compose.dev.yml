@@ -1,0 +1,93 @@
+# ---------------------------------------------------------------------------
+# Retail Support Agent - full dev stack (backend + postgres + redis + payments).
+# Host ports are remapped so locally installed services never clash:
+# Postgres 5433, Redis 6380, app 8000, mock payments 9000.
+# Secrets come from the repository .env (never hardcoded here).
+# ---------------------------------------------------------------------------
+services:
+  postgres:
+    image: postgres:16.13-alpine
+    container_name: rsa_db
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-rsa}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rsa_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-retail_support}
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-rsa} -d ${POSTGRES_DB:-retail_support}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis/redis-stack-server:7.2.0-v10
+    container_name: rsa_redis
+    ports:
+      - "6380:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  mock-payments:
+    # The client payment provider mock, byte identical and unmodifiable (ED-06).
+    # Random 429s, 500s and slow completions are its real behavior: the money
+    # path is built around them.
+    image: retail-support-agent:dev
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: rsa_mock_payments
+    command: ["python", "data/seed/mock_payments.py"]
+    environment:
+      PORT: "9000"
+    ports:
+      - "9000:9000"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:9000/refunds', timeout=4)\" || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  app:
+    image: retail-support-agent:dev
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: rsa_app
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      ENVIRONMENT: dev
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: ${POSTGRES_USER:-rsa}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rsa_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-retail_support}
+      REDIS_URL: redis://redis:6379/0
+      PAYMENTS_BASE_URL: http://mock-payments:9000
+      DEFAULT_LLM_PROVIDER: ${DEFAULT_LLM_PROVIDER:-openrouter}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      mock-payments:
+        condition: service_started
+    # Apply migrations, then serve. Migration failures must never be masked.
+    command: >
+      sh -c "alembic upgrade head &&
+             python -m src.cli.ingest &&
+             uvicorn src.api.main:app --host 0.0.0.0 --port 8000"
+
+volumes:
+  postgres_data:
+  redis_data:

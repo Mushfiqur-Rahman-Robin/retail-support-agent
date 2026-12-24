@@ -1,0 +1,77 @@
+# MUST DO CHECKS - Retail Support Agent
+
+Self-maintaining session checklist. When the product owner corrects behavior or adds a standing instruction, it lands here in the same session, without being asked. Stale rules get pruned. Every session starts with Section 0.
+
+## 0. Standing instructions (binding, from the product owner)
+
+1. Read everything first. All provided documents, the data pack, previous session claims. Re-verify claims before building on them. Nothing hallucinated, nothing invented, no fake green.
+2. Documents before code. The approved doc set is the source of truth. Locked docs (PRD, SPEC, ARCHITECTURE, SYSTEM_DESIGN, PLANNING, ENGINEERING_DECISIONS) are never edited without the product owner's explicit instruction for that file. TASKS and tickets are tick only, with evidence.
+3. Never break working code, the server, or the agreed design. Destructive actions get asked first.
+4. Stay in scope. Inside the current ticket and phase. No build ahead, no over engineering.
+5. Every decision that needs the product owner's output gets asked. Common ground trade-offs are decided by engineering and recorded as EDs.
+6. Ask before every push. Never push unprompted. Feature branch into dev, explicit merges to main, main is sacred.
+7. No secrets ever. Read key names, never key values. `.env` untracked, placeholders inert, scans green, history clean.
+8. The repository stays publishable: no engagement origin, no recruiting context, no external brief framing in any committed file or history item (U-19).
+9. Tests, docs, and tickets are part of done. Coverage gates 80 overall, 85 money and identity core. Lint, types, security scans clean.
+10. Grill and regrill. Fresh independent review passes for documents and implementations. Honest gaps reported straight.
+11. Use Context7 or official docs before writing code against any library API.
+12. Keep every number identical everywhere it appears. One source of truth per figure.
+
+## 1. Verification gates (run all before any task is called done)
+
+| Gate | Command |
+|---|---|
+| End to end local gate | ./e2e_implementation_verification.sh |
+| Lint and format | ruff check . and ruff format --check . |
+| Types | mypy src tests and pyright |
+| Security | bandit -c pyproject.toml -r src and pip-audit |
+| Dead code | vulture src (min confidence 80) |
+| Tests and coverage | pytest (gates: >= 80 overall, >= 85 money and identity core) |
+| Docs build | mkdocs build --strict |
+| Secrets scan | detect-secrets scan --baseline .secrets.baseline (zero new) |
+| Integration stack | docker compose -f docker-compose.dev.yml up -d, then alembic upgrade head |
+
+A red gate is reported honestly. No suppression, no weakened thresholds, no skipped tests claimed as run.
+
+## 2. Alignment duties (every change)
+
+- Check the change against SPEC section, edge cases, and the decision log entry that authorizes it.
+- Any change touching module boundaries, data flow, external calls, API contract, or money answers the ARCHITECTURE review checklist (Section 9).
+- Diagrams and every affected doc updated in the same change.
+
+## 3. Git and CI
+
+- Branches: type/short-description. Conventional commits, imperative, 72 char subject.
+- Feature branch into dev, explicit merges to main. Delete merged branches.
+- Push only with the product owner's approval for that push. Verify CI green on the pushed SHA before calling work done.
+- Re-audit merged trees: merges resurrect defects.
+
+## 4. Session start sync
+
+```
+git fetch --all --prune
+git checkout dev && git pull
+docker compose -f docker-compose.dev.yml up -d
+alembic upgrade head            # run inside the app container or the venv
+pytest -q                        # quick sanity before starting
+```
+
+Never hand edit schema or destroy volumes to fix migration drift. Stop and ask.
+
+## 5. Docker hygiene
+
+- Images pinned by digest or exact tag, non-root user, no latest in prod.
+- Rebuild the app image when the Dockerfile or requirement groups changed.
+- Compose project name fixed in prod, ports 127.0.0.1 only, no published database ports.
+- Provider secret values only in .env, never in compose files.
+
+## 6. Honesty rules
+
+- Tick only with evidence: file, commit, or test path.
+- Blocked items stay visibly unticked with the named blocker.
+- Environmental gaps reported, never hidden. An honestly red gate beats a fake green.
+- Status overclaims get corrected as soon as an audit finds them.
+
+## 7. Self-maintenance protocol
+
+This file updates itself in the same session a new repeated instruction appears, and prunes what no longer applies. The PRD's U-14 (ask before every push), U-19 (publishable repo), U-20 (AI tooling disclosure upkeep) and the key-name-only secret rule are examples of instructions that arrived in session and became standing.
