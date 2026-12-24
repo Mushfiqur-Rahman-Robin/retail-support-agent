@@ -19,6 +19,7 @@ The intake path: validate, dedup, order, guardrail pass-through wiring, identity
 - [ ] Pending quote store on conversations (single action, TTL, deterministic affirmative match) per ED-26.
 - [ ] Supervisor pipeline skeleton with station order per ARCHITECTURE Section 5, extensible for Day 2 stations.
 - [ ] Rate limiting hook point (limiter lands with t-v1-cache-limits).
+- [ ] App startup wiring: the api lifespan must NOT run ingestion itself (the compose app service already runs python -m src.cli.ingest at startup behind SEED_INGEST_ON_START), so no double ingestion path exists.
 - [ ] Unit tests: every EC-M case mapped, integration tests: dedup race, ordering with the seed events, confirmation store.
 
 ## Out of scope

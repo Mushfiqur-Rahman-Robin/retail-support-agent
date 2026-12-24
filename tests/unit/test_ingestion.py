@@ -118,10 +118,12 @@ class TestSeedAnomalies:
         assert report.undecided_count == 1
         assert report.decisions[0].reason is CleaningReason.UNKNOWN_STATUS_VALUE
 
-    def test_unknown_payment_value_quarantines(self) -> None:
+    def test_unknown_payment_value_quarantines_never_guessed(self) -> None:
         report = clean_orders([_row(payment="crypto")], "sha")
         assert report.undecided_count == 1
-        assert report.decisions[0].reason is CleaningReason.UNKNOWN_PAYMENT_VALUE
+        decision = report.decisions[0]
+        assert decision.reason is CleaningReason.UNKNOWN_PAYMENT_VALUE
+        assert decision.order is None
 
 
 class TestCleaningRules:
@@ -165,26 +167,38 @@ class TestCleaningRules:
         assert report.decisions[0].reason is CleaningReason.INVALID_PHONE
         assert report.decisions[0].order is None
 
-    def test_unknown_tenant_quarantines(self) -> None:
+    def test_unknown_tenant_rejects_fail_closed(self) -> None:
         report = clean_orders([_row(tenant="unknownbrand")], "sha")
-        assert report.undecided_count == 1
+        assert report.rejected_count == 1
         assert report.decisions[0].reason is CleaningReason.UNKNOWN_TENANT
+        assert report.decisions[0].order is None
 
     def test_non_integral_unit_price_rejects(self) -> None:
         report = clean_orders([_row(qty="3", total_bdt="1000")], "sha")
         assert report.rejected_count == 1
         assert report.decisions[0].reason is CleaningReason.NON_INTEGRAL_UNIT_PRICE
 
-    def test_inconsistent_unit_price_quarantines_the_minority(self) -> None:
+    def test_missing_item_quarantines_and_stores_empty(self) -> None:
+        report = clean_orders([_row(item="")], "sha")
+        assert report.undecided_count == 1
+        decision = report.decisions[0]
+        assert decision.reason is CleaningReason.MISSING_ITEM
+        assert decision.order is not None
+        assert decision.order.item == ""
+
+    def test_inconsistent_unit_price_quarantines_the_whole_group(self) -> None:
         rows = [
             _row(order_id="ORD-A", item="Kurti", qty="2", total_bdt="2900"),
             _row(order_id="ORD-B", item="Kurti", qty="1", total_bdt="1450"),
             _row(order_id="ORD-C", item="Kurti", qty="1", total_bdt="9000"),
         ]
         report = clean_orders(rows, "sha")
-        assert report.undecided_count == 1
-        inconsistent = [d for d in report.decisions if d.order_id == "ORD-C"]
-        assert inconsistent[0].reason is CleaningReason.INCONSISTENT_UNIT_PRICE
+        assert report.undecided_count == 3
+        assert all(
+            decision.reason is CleaningReason.INCONSISTENT_UNIT_PRICE
+            for decision in report.decisions
+        )
+        assert len(report.stored_orders) == 0
 
     def test_rejection_outranks_quarantine(self) -> None:
         report = clean_orders([_row(total_bdt="-5", status="")], "sha")

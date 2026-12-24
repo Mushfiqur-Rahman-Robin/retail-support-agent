@@ -12,7 +12,7 @@ A byte identical copy of the invented sample data under data/seed/ with provenan
 ## Subtickets
 
 - [x] data/seed/ populated byte identical from the source pack (orders.csv, policies, events.jsonl, mock_payments.py, pr/refund.py, incident), provenance note in the docs. (data/seed/ committed after a byte by byte cmp verification of all nine files, provenance note in docs/RUNBOOK.md Section 11)
-- [x] Ingestion CLI (python -m src.cli.ingest) and startup task behind SEED_INGEST_ON_START. (src/cli/ingest.py with run_ingestion(), the compose app service runs the CLI before serving, and the app startup hook wiring of SEED_INGEST_ON_START lands with t-v1-webhook-intake which creates the api module)
+- [x] Ingestion CLI (python -m src.cli.ingest) as the startup task behind SEED_INGEST_ON_START: the compose app service runs it at startup behind the flag (anything other than the literal false enables it), and the api lifespan hook must not run ingestion itself (recorded in t-v1-webhook-intake, ED-40). (docker-compose.dev.yml command, src/cli/ingest.py with run_ingestion())
 - [x] Cleaning rules per SPEC 4.5: phone normalization, date parsing (day first for slashes), rejects (negative total, impossible date, bad qty), quarantine (missing status, unknown values, non integral implied price), dedupe of exact rows. (src/domain/ingestion.py with every rule and ED-40 for the choices SPEC leaves open, tests/unit/test_ingestion.py with a named test per rule)
 - [x] Ingestion run recorded (counts, sha256 of the file), report generated at docs/reports/data-cleaning-report.md by one command. (ingestion_runs row per run, deterministic markdown render, verified byte identical across two runs)
 - [x] Policy seeding into policy_versions preserving internal effective dates (aurora base 2026-03-01, notice 2026-11-15, bytekart 2026-10-10, greenleaf 2026-09-01). (the CLI re-asserts the file backed versions with ON CONFLICT DO NOTHING and the schema seed migration owns the aurora v1 base, ED-40, all four rows verified present with their dates)
@@ -28,7 +28,8 @@ A byte identical copy of the invented sample data under data/seed/ with provenan
 
 ## Verification
 - [x] python -m src.cli.ingest produces the report with the verified counts. (185 raw, 157 fixed, 2 rejected, 26 undecided, 157 + 2 + 26 == 185, 182 order rows stored, verified live on 2026-12-25)
-- [x] pytest tests covering every rule green. (91 total across the suite, coverage 96.99 percent)
+- [x] pytest tests covering every rule green. (91 total across the suite at the seed commit, coverage 96.99 percent)
+- [x] Full gate battery green for this change: ruff lint and format, mypy strict, pyright strict, bandit, vulture, pip-audit, detect-secrets hook, mkdocs strict, e2e gate PASS 52 with the seed data checks now running. (run 2026-12-25)
 
 ## Definition of Done
 - [x] All subticket checkboxes checked with evidence
