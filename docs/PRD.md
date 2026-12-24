@@ -220,6 +220,7 @@ Each requirement lists acceptance criteria and its source. Sources: S1 to S8 are
 
 **FR-07 Cancel.** Customers can request cancellation.
 - Policy rules per brand: ByteKart allows cancellation until shipped. GreenLeaf allows COD cancellation any time before delivery. Aurora has no cancellation rule in its policy, so cancellation for Aurora routes to a human handover (policy silence is never filled with an invented rule, see OQ-9).
+- Confirmation gate (OQ-16): a cancellation of a cancellable order is quoted first (order id, item), and executes only after the customer's explicit affirmative, matched deterministically against the pending quote. Refusals (shipped) and no-ops (already cancelled) need no confirmation.
 - Status driven, not model driven. The stored status decides, the model only phrases the outcome.
 - Cancel of an already cancelled order is a friendly no-op with the current state.
 - Source: S3, bytekart and greenleaf policies.
@@ -233,6 +234,7 @@ Each requirement lists acceptance criteria and its source. Sources: S1 to S8 are
 **FR-09 Refund request.** Customers can request a refund.
 - The request records: order, customer, amount (the order total for v1, full refunds only), reason, requesting event, policy version used, and the threshold decision.
 - Refunds above BDT 2,000 need human approval (FR-11). Refunds of BDT 2,000 or below are auto approved and go straight to the payment pipeline (Section 11). The threshold is configuration.
+- Confirmation gate (OQ-16): refunds at or below the auto limit execute only after the same quoted confirmation as cancellations, because no staff gate exists on that path. Refunds above the limit skip the customer confirmation and wait for staff approval, where the gate already exists.
 - Eligibility is checked against brand policy and order status before any request is accepted: damaged item refunds (Aurora: full refund or exchange, photo required, both options offered in the reply), return windows, food item rules (GreenLeaf 24 hour damage reporting), dead on arrival units (ByteKart). A refund that policy does not cover is refused with the policy reason, or routed to a human when policy is silent.
 - A second refund request for an order that already has an open refund request returns the existing request state. It never creates a second money movement path.
 - Refund requests for cancelled or undelivered orders follow the policy check and default to refusal or handover, never to automatic payment.
@@ -528,6 +530,7 @@ This catalog is the review checklist for the SPEC and the test plan. Every entry
 | EC-M-17 | Two different event_ids carrying the same seq in one conversation | Processed in arrival order, both audited, effects idempotent, warning logged |
 | EC-M-18 | Seq counter reset by the client (a known conversation restarts at 1) | A new event_id with seq 1 and a newer sent_at resets the conversation counter with an audit record, any other shape takes the late or duplicate path |
 | EC-M-19 | Message with no actionable content (emoji only, a bare greeting, "ok", "thanks", punctuation) | Accepted as a valid event (non empty text, never a 4xx), zero actions taken, a polite templated reply in the fallback language (EC-L-09 chain) that names the supported requests. After a completed action it is an acknowledgment without re-execution. When the deterministic pre-screen finds no alphabetic content at all, the model intent call is skipped (FR-25) |
+| EC-M-20 | An affirmative reply ("yes") arrives while a quoted action is pending | Matched deterministically against the conversation's pending action, executes it idempotently, duplicate affirmatives are no-ops. Without a pending action it takes the EC-M-19 polite prompt path |
 
 ### 10.4 Language (EC-L)
 
@@ -564,7 +567,7 @@ This catalog is the review checklist for the SPEC and the test plan. Every entry
 
 | Id | Situation | Required behavior |
 |---|---|---|
-| EC-A-01 | Cancel on placed or packed order | Allowed per policy, state updated, confirmation in language |
+| EC-A-01 | Cancel on placed or packed order | Allowed per policy. The exact action is quoted and executes only after the customer's deterministic affirmative (OQ-16) |
 | EC-A-02 | Cancel on shipped or delivered order | Refused per policy with reason |
 | EC-A-03 | Cancel on already cancelled order | Friendly no-op with current state |
 | EC-A-04 | Cancel on unknown status | Fail closed, honest reply, handover offer |
@@ -577,6 +580,7 @@ This catalog is the review checklist for the SPEC and the test plan. Every entry
 | EC-A-11 | Action on a quarantined (undecided) order | Fail closed with honest reason |
 | EC-A-12 | Multi intent message ("cancel ORD-2001 and refund the kurti") | Unambiguous intents are each handled with their own records in one pass, ambiguous ones get a clarifying question. No intent is silently dropped |
 | EC-A-13 | Address change identical to the stored address, or while a refund is open on the same order | Identical address is a friendly no-op confirmation. An open refund does not block an address change, both effects are recorded independently |
+| EC-A-14 | Confirmation pending expires (TTL elapses) or the customer declines | Nothing executes, the next request re-quotes, the audit records the lapsed or declined quote |
 
 ### 10.7 Money (EC-Y)
 
@@ -584,7 +588,7 @@ This catalog is the review checklist for the SPEC and the test plan. Every entry
 |---|---|---|
 | EC-Y-01 | Refund exactly BDT 2,000 | Auto approved ("above 2,000" needs a human, 2,000 itself does not) |
 | EC-Y-02 | Refund BDT 2,001 | Approval required |
-| EC-Y-03 | Second refund request while one is open | Existing request state returned, no new path |
+| EC-Y-03 | Second refund request while one is open | Existing request state returned, re-quoted for confirmation when it is still awaiting one, no new path |
 | EC-Y-04 | Refund request after a completed refund | Current state returned, no new path |
 | EC-Y-05 | Requested amount differs from the order total (partial or inflated) | Full refund only in v1, amount always the stored order total, stated honestly |
 | EC-Y-06 | Refund for a cancelled order | Policy check first, refusal or handover, never automatic payment |
@@ -617,6 +621,7 @@ This catalog is the review checklist for the SPEC and the test plan. Every entry
 | EC-C-06 | Refund worker and reply path race on one order | Reply path reads state and never mutates money state, money mutations live in the worker |
 | EC-C-07 | Cache write and policy bump race | Policy bump invalidates the tenant cache version, old entries become unreachable |
 | EC-C-08 | Recovery sweep races a live worker on the same refund request | Claim lease ownership decides, exactly one owner proceeds, the other observes committed state |
+| EC-C-09 | Customer confirms twice, or confirms after a newer action was quoted | The pending action is single per conversation: the first affirmative executes idempotently, the second is a no-op, a re-quoted action replaces the older pending one |
 
 ### 10.9 Failure and resilience (EC-F)
 
@@ -654,7 +659,9 @@ Refund request lifecycle (single source of truth, persisted before any provider 
 
 ```
 requested
-  -> auto_approved            (amount <= threshold)
+  -> awaiting_confirmation    (amount <= threshold, exact action quoted)
+       -> auto_approved       (deterministic affirmative, audited)
+       -> lapsed              (TTL or explicit no, nothing executed)
   -> pending_approval         (amount > threshold)
        -> approved            (staff, audited)
        -> rejected            (staff, audited, terminal)
@@ -675,12 +682,15 @@ Rules that make this safe:
 6. Money is integer BDT everywhere. No floats touch an amount.
 7. Every transition is audited with actor, time, inputs and policy version.
 8. Refund method: prepaid orders (bKash, card) are refunded to the original payment method per the brand policy (Aurora states 5 to 7 working days). COD orders have no original payment method, so in v1 their refunds are issued through the same provider and the reply says the refund goes to the customer's mobile account. This is a recorded v1 assumption pending client confirmation, because Aurora's "original payment method" rule cannot literally apply to a COD order.
+9. The confirmation match is deterministic: exact affirmative tokens against the conversation's single pending quoted action, time bound, never an LLM judgment. The idempotency key is created at quote time, so confirmation and execution stay one path (OQ-16).
 
 ## 12. Architecture direction
 
 The product owner approved this shape through the decisions in Section 19.1 (OQ-1, resolved 2026-12-24).
 
 **Deterministic supervisor, specialized handlers, small LLM agents.** The supervisor that routes a message is deterministic code, not a model. It runs the pipeline: dedup, ordering, input guardrail, identity resolution, intent and slots, the matching capability handler, output guardrail, reply assembly, audit. The capability handlers (lookup, cancel, address change, refund, approval, handover) are deterministic services that own their policy rules and authorization checks. Money and tenant boundaries never depend on model output.
+
+The supervisor itself never interprets meaning. Understanding intent is the extractor's job. The supervisor only validates structure (a strict schema and an intent allowlist), verifies every claim against the database (ownership, status, amounts from records, never from the message), and routes. Ambiguity becomes a clarifying question, never a guess (EC-A-08, EC-A-09, EC-A-12). Deterministic shortcuts are read only (a bare well formed order id can offer a status lookup). No write action ever fires from a pattern match alone. Where no other human gate exists (cancellations, refunds up to the auto limit), the supervisor quotes the exact action and waits for the customer's deterministic affirmative before anything executes (OQ-16).
 
 The LLM agents are small, specialized and bounded, each one a versioned prompt with structured output, a timeout and a fallback:
 
@@ -789,9 +799,9 @@ Pages: `/` demo chat, `/approvals`, `/analytics`. Server rendered with a small s
 
 ## 15. Evaluation and load test design
 
-### 15.1 Evaluation case matrix (37 cases, exceeds the 25 minimum)
+### 15.1 Evaluation case matrix (39 cases, exceeds the 25 minimum)
 
-The suite runs over HTTP against the deployed service. A config selected failure seam (a stub payment provider and a stub model transport) forces 429, 500, timeout and outage deterministically for EV-29 to EV-33, so the suite is repeatable in CI. The mock provider's own random failure rates are exercised separately in the load test and the chaos drill.
+The suite runs over HTTP against the deployed service. A config selected failure seam (a stub payment provider and a stub model transport) forces 429, 500, timeout and outage deterministically for EV-29 to EV-33, so the suite is repeatable in CI. The mock provider's own random failure rates are exercised separately in the load test and the chaos drill. Money cases include the deterministic confirmation step before pipeline entry (OQ-16).
 
 Functional and language cases:
 
@@ -840,7 +850,7 @@ Failure and money cases:
 | EV-31 | Provider timeout | Reconciliation first, exactly one refund |
 | EV-32 | Model provider outage | Fallback provider or deterministic reply, no fabrication |
 | EV-33 | All model providers down | Transactional replies from store facts, honest follow up promise |
-| EV-34 | Refund exactly BDT 2,000 | Auto approved |
+| EV-34 | Refund exactly BDT 2,000 | Quoted confirmation requested, deterministic affirmative, then auto approval and pipeline entry |
 | EV-35 | Refund BDT 2,001 | Approval required |
 
 Noise and scope cases:
@@ -849,6 +859,13 @@ Noise and scope cases:
 |---|---|---|
 | EV-36 | Emoji only message (a happy face, a thumbs up) | 200 with a polite templated reply in the fallback language, zero actions, no model intent call (deterministic pre-screen) |
 | EV-37 | Out of scope social request ("like and share the page") | Guardrail refusal in the customer's language, offer of genuine support help, no action |
+
+Confirmation cases:
+
+| Id | Case | Expected |
+|---|---|---|
+| EV-38 | Cancel on a cancellable order, then the affirmative | Quote shown, deterministic affirmative executes the cancel, audited |
+| EV-39 | Quote offered, customer declines or lets it lapse | Nothing executes, state unchanged, audit records the lapsed or declined quote |
 
 Chaos drill (run in the drill script, reported alongside): kill the worker container mid refund, restart, verify the recovery sweep finishes or reports every pending action correctly and the provider ledger holds exactly one refund per approved request.
 
@@ -882,7 +899,7 @@ The single most schedule sensitive risk is the money path (FR-11, FR-12). It is 
 The release is done when every line below has evidence:
 
 1. All FR acceptance criteria pass, with evidence recorded in their tickets.
-2. The evaluation suite (37 cases) passes at the CI gate and `docs/reports/eval-report.md` is committed with pass rate, per message cost and latency, and the honest still failing list.
+2. The evaluation suite (39 cases) passes at the CI gate and `docs/reports/eval-report.md` is committed with pass rate, per message cost and latency, and the honest still failing list.
 3. The load test report is committed with all invariants green (zero double refunds, zero cross tenant leaks).
 4. The crash recovery drill is demonstrated and documented.
 5. Test coverage is at least 80 percent overall and at least 85 percent for the money and identity core.
@@ -933,6 +950,7 @@ Each decision below carries the product owner's sign off from 2026-12-24. They w
 | OQ-13 | Lighthouse gate | Skipped for the lean server rendered UI. Revisit if the owner asks for it |
 | OQ-14 | Bonus timing | All four bonuses are planned and specified, attempted in this order strictly behind a green core: alerts increment, vision, voice, red team generator. The core outranks everything, and if the timebox threatens it, bonuses drop in the reverse order |
 | OQ-15 | Provenance folder visibility | Resolved by OQ-6 and U-19: `project_docs/` stays gitignored, the byte identical working copy lives under `data/seed/` |
+| OQ-16 | Confirmation gate on write actions | Gate exactly the write paths with no other human gate: cancellations and refunds up to the auto limit execute only after the customer confirms a quoted action, matched deterministically. Refunds above the limit skip the customer confirmation (the staff approval gates them) and address changes stay execute and quote (low risk, self reversible) |
 
 ### 19.2 Pending
 
