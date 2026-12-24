@@ -2,9 +2,9 @@
 
 | Field | Value |
 |---|---|
-| Version | v1.0 draft for review |
+| Version | v1.0 approved baseline |
 | Date | 2026-12-24 |
-| Status | Draft. Awaiting product owner approval. |
+| Status | Approved by the product owner on 2026-12-24. Locked. |
 | Client engagement | Retail Support Agent v1, product build |
 | Product owner | Retail Support Agent project owner (this repository) |
 | Sources of truth | This PRD (it internalizes the product brief), the seed data pack (byte identical copy committed under `data/seed/` at build start), the product owner instructions recorded for this project, and the standing rules in `.agents/personal-workflow/` |
@@ -395,7 +395,7 @@ These are the product owner's standing requirements for this repository, recorde
 | U-11 | Two requirement groups (`requirements.txt` runtime, `requirements.dev.txt` tooling), lockfiles generated, and the two compose files `docker-compose.dev.yml` and `docker-compose.prod.yml` |
 | U-12 | MkDocs documentation site from the docs set, later hosted on a subdomain |
 | U-13 | `AGENTS.md` and `CLAUDE.md` carry identical content |
-| U-14 | Git flow: one branch per task, conventional commits, feature branch into dev, explicit merges to main, main is sacred, no push without the product owner asking |
+| U-14 | Git flow: one branch per task, conventional commits, feature branch into dev, explicit merges to main, main is sacred. Every push needs the product owner's explicit approval for that push: ask each time, never push unprompted |
 | U-15 | `e2e_implementation_verification.sh` customized for this repository (checks this repo's paths, gates and compose files) as a mandatory local gate before any task is called done |
 | U-16 | Infrastructure as code under `deploy/` (compose, nginx, scripts). Terraform deferred with a recorded decision |
 | U-17 | A simple demo chat page (HTML, CSS, a small script) posting to the webhook, rendering the reply and action cards. Server rendered, no Node build chain |
