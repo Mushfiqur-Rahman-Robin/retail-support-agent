@@ -19,7 +19,7 @@ An AI support agent for a retail group with three brands: Aurora (fashion), Byte
 
 In scope: the eight service requirement areas, the seven operational requirement lines, the five companion deliverables, the staff surfaces (approvals, analytics, policy management), the evaluation and load test programs, deployment with rollback, and the product owner mandates U-01 to U-20.
 
-Out of scope: real channel connectors, customer accounts, voice and photo (bonus backlog), Grafana, an MCP server, Terraform, a Node toolchain, partial refunds, push notifications, multi region deployment. Full list with reasons: PRD Section 5.2. Bonus backlog and its gates: PRD Section 5.3, ED-14.
+Out of scope: real channel connectors, customer accounts, Grafana, an MCP server, Terraform, a Node toolchain, partial refunds, push notifications, multi region deployment. Full list with reasons: PRD Section 5.2. Stretch scope: the four bonus items (alerts increment, vision, voice, red team generator) are in scope per the owner instruction of 2026-12-24, gated behind the green core (PRD Section 5.3, ED-14).
 
 ## 3. High-level message flow
 

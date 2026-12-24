@@ -32,7 +32,7 @@ Every decision here is binding for the SPEC, ARCHITECTURE, tickets, and code. If
 | ED-11 | Threshold semantics (OQ-11) | Strict: refunds above BDT 2,000 need a human, BDT 2,000 auto approves. |
 | ED-12 | Grafana (OQ-12) | Deferred. Logfire dashboards plus the in app analytics page cover the need. |
 | ED-13 | Lighthouse (OQ-13) | Skipped for the server rendered UI. |
-| ED-14 | Bonus timing (OQ-14) | All four bonuses planned, attempt order behind a green core: alerts, vision, voice, red team generator. Drop in reverse order if the timebox threatens the core. |
+| ED-14 | Bonus timing (OQ-14) | All four bonuses planned, attempt order behind a green core: alerts, vision, voice, red team generator. Drop in reverse order if the timebox threatens the core. Amended 2026-12-24 by owner instruction: the bonus items are in scope for this delivery (previously framed as a stretch backlog), gates unchanged. |
 | ED-15 | Provenance folder (OQ-15) | `project_docs/` stays gitignored, working copy under `data/seed/`. |
 | ED-16 | Confirmation gate (OQ-16) | Cancellations and refunds up to the auto limit execute only after the customer confirms a quoted action. Above the limit the staff approval gates. Address changes stay execute and quote. |
 
