@@ -19,7 +19,10 @@ ticket:
   with ON DELETE RESTRICT everywhere: domain rows never cascade away silently.
 - Integrity defense in depth on orders (qty above zero, non negative total),
   events (seq above zero), conversations (pending quote and TTL stored
-  together), and the idempotency key uniqueness of action_requests.
+  together), the idempotency key uniqueness of action_requests, and the
+  approvals optimistic concurrency guard (UNIQUE action_request_id and
+  request_version: the second same version insert fails at the database,
+  SPEC Section 6).
 - audit_events is append only two ways: UPDATE and DELETE are revoked from
   PUBLIC, and an unconditional trigger raises on any UPDATE or DELETE, which
   also holds when the application role owns the table (FR-19).
@@ -270,7 +273,7 @@ def _create_customer_tables() -> None:
                 REFERENCES tenants(code) ON DELETE RESTRICT,
             phone_e164 text NOT NULL,
             last_seq integer NOT NULL DEFAULT 0,
-            last_event_at timestamptz,
+            last_event_at timestamptz NOT NULL DEFAULT now(),
             pending_action_json jsonb,
             pending_expires_at timestamptz,
             claim_token uuid,
@@ -292,7 +295,7 @@ def _create_customer_tables() -> None:
                 REFERENCES tenants(code) ON DELETE RESTRICT,
             intent decision_intent NOT NULL,
             language reply_language NOT NULL,
-            language_confidence real
+            language_confidence real NOT NULL
                 CHECK (language_confidence >= 0 AND language_confidence <= 1),
             policy_version_id bigint
                 REFERENCES policy_versions(id) ON DELETE RESTRICT,
@@ -380,9 +383,11 @@ def _create_action_tables() -> None:
             staff_username text NOT NULL
                 REFERENCES staff_users(username) ON DELETE RESTRICT,
             decision approval_decision NOT NULL,
-            note text,
+            note text NOT NULL DEFAULT '',
             request_version integer NOT NULL,
-            created_at timestamptz NOT NULL DEFAULT now()
+            created_at timestamptz NOT NULL DEFAULT now(),
+            CONSTRAINT uq_approvals_request_version
+                UNIQUE (action_request_id, request_version)
         )
         """
     )

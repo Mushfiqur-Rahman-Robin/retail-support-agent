@@ -1,1 +1,1 @@
-"""Offline unit tests: hermetic, no network, no compose stack (ED-28)."""
+"""Integration tests against the compose Postgres and Redis (ED-28, ED-37)."""
