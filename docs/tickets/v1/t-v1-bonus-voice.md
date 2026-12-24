@@ -1,6 +1,6 @@
 # t-v1-bonus-voice: Bangla voice message (BON-3)
 
-Phase: Stretch (in scope, gated)
+Phase: Stretch (in scope, gated, pending until the green core)
 
 ## Source
 - PRD: bonus item 2, ED-14

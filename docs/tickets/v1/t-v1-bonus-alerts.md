@@ -1,6 +1,6 @@
 # t-v1-bonus-alerts: Analytics alerts increment (BON-1)
 
-Phase: Stretch (in scope, gated)
+Phase: Stretch (in scope, gated, pending until the green core)
 
 ## Source
 - PRD: bonus item 3 (alerts part), ED-14

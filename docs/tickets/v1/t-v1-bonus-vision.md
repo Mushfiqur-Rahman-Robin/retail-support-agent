@@ -1,6 +1,6 @@
 # t-v1-bonus-vision: Damaged item photo check (BON-2)
 
-Phase: Stretch (in scope, gated)
+Phase: Stretch (in scope, gated, pending until the green core)
 
 ## Source
 - PRD: bonus item 1, ED-14
