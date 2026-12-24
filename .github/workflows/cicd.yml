@@ -86,7 +86,7 @@ jobs:
       - name: pip-audit (dependency vulnerabilities)
         run: pip-audit -r requirements.txt -r requirements.dev.txt --strict
       - name: detect-secrets (no new secrets)
-        run: detect-secrets scan --baseline .secrets.baseline --list-all-scanned-files
+        run: detect-secrets-hook --baseline .secrets.baseline $(git ls-files)
 
   test:
     name: Tests (unit + integration, coverage gate)
