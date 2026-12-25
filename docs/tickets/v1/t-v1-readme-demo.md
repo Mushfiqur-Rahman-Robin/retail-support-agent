@@ -11,7 +11,7 @@ A README that takes a fresh clone to a running full stack in under 10 minutes, a
 
 ## Subtickets
 
-- [x] README verified on a fresh clone: clone, .env from example, keys, compose up, migrate, ingest, open pages, webhook curl example, tests, eval, load, mkdocs serve. Evidence: fresh clone at commit 4a82357 in /tmp/rsa-fresh-clone; quickstart time 57 seconds; pytest 453 passed 1 skipped; python -m src.eval.run 39/39 exit 0; python -m load.run exit 0 with 2976 requests, p95 4200 ms and all invariants PASS; mkdocs build --strict exit 0
+- [x] README verified on a fresh clone: clone, .env from example, keys, compose up, migrate, ingest, open pages, webhook curl example, tests, eval, load, mkdocs serve. Evidence: fresh clone at commit 4a82357 in /tmp/rsa-fresh-clone. Quickstart time 57 seconds. pytest 453 passed, 1 skipped. python -m src.eval.run 39/39 exit 0. python -m load.run exit 0 with 2976 requests, p95 4200 ms and all invariants PASS. mkdocs build --strict exit 0
 - [x] Demo page: chat box posting to /webhook, reply rendering, action cards, confirmation quotes, language visible. Evidence: frontend/templates/index.html, frontend/static/app.js DOM safe rendering with language badge, status, duplicate, policy version, decision id and action cards, tests/integration/test_analytics.py page smoke and live curl check pending fresh clone run
 - [x] Video script outline: system walkthrough plus one failure case (crash recovery or injection refusal). Evidence: docs/VIDEO_SCRIPT.md covers lookup, isolation, safety, staff approval, analytics, chaos drill failure case and close
 - [x] AI_TOOLING.md updated with the implementation phase rows (U-20). Evidence: docs/AI_TOOLING.md includes Day 2 and Day 3 rows, reply budget correction, load and chaos live findings
