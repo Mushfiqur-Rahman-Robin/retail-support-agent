@@ -581,7 +581,10 @@ class TestEmbeddingsAdapter:
         ):
             await adapter.embed(("hello",))
         assert len(telemetry.usage_records) == 1
-        assert telemetry.usage_records[0].outcome == "timeout"
+        record = telemetry.usage_records[0]
+        assert record.outcome == "timeout"
+        assert record.retry_count == 0
+        assert record.cost_usd == Decimal("0")
         await client.aclose()
 
     async def test_embeddings_reject_unimplemented_provider(self) -> None:
