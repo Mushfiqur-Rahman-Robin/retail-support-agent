@@ -18,7 +18,8 @@ Policy versioning without redeploy: immutable versions with effective dates, a r
 - [x] Seed versions loaded by the ingestion task (SEED-1 dependency). Evidence: src/cli/ingest.py, src/domain/ingestion.py, tests/integration/test_lookup.py policy resolution
 - [x] Cache namespace invalidation hook on publish (ED-32, EC-C-07). Evidence: src/api/policy_routes.py, tests/integration/test_policy.py::test_publish_invokes_cache_invalidation_hook
 - [x] Version listing endpoint (viewer+) tenant-scoped for brand staff with audited 404 outside scope. Evidence: src/api/policy_routes.py, tests/integration/test_policy.py::TestPolicyApi
-- [x] Tests: EC-P-01 to EC-P-12 named, resolver ordering, publish validation, invalidation call. Evidence: tests/unit/test_policy.py, tests/integration/test_policy.py (13 tests)
+- [x] Tests: EC-P-01 to EC-P-12 named, resolver ordering, publish validation, invalidation call. Evidence: tests/unit/test_policy.py, tests/integration/test_policy.py (14 tests)
+- [x] Policy versions page at `/policies` for viewer and higher with tenant-scoped version listing and admin publish form (ED-59). Evidence: src/api/page_routes.py policies_page, src/policies/service.py list_tenant_codes, frontend/templates/policies.html, frontend/static/app.js setupPolicyForm, tests/integration/test_policy.py::TestPolicyApi::test_policy_page_is_role_gated_and_scoped
 
 ## Out of scope
 - The semantic cache internals (t-v1-cache-limits).

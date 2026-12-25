@@ -496,7 +496,7 @@ Versioned under `/api/v1`. All errors: `{"error": code, "details": [...]}`.
 | POST | /api/v1/policies/{tenant}/versions | admin | Publish version {content, effective_from} |
 | GET | /api/v1/policies/{tenant}/versions | viewer+ | Version list |
 
-Pages (server rendered, session gated except the demo): `/` demo chat, `/approvals`, `/analytics`, `/login`. The analytics page carries the ingestion report view (FR-05).
+Pages (server rendered, session gated except the demo chat and login): `/` AI agent chat demo, `/login`, `/approvals`, `/approvals/{action_request_id}/provenance`, `/analytics`, `/policies`. The analytics page carries the group-only ingestion report view (FR-05) and an admin-only customer drilldown panel. HTML pages are served with `Cache-Control: no-store` and fingerprinted CSS and JS asset URLs (ED-59).
 
 Stable error codes: validation_failed, unknown_tenant, bad_phone, payload_too_large, rate_limited, unauthorized, forbidden, conflict_stale, not_found_in_scope, duplicate_collision, provider_error, internal_error.
 

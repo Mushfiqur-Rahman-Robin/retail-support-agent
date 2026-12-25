@@ -18,6 +18,7 @@ Complete audit and KPI wiring for every path, the staff analytics page and summa
 - [x] Per customer drilldown (admin). Evidence: src/observability/analytics.py, tests/integration/test_analytics.py::TestCustomerDrilldown
 - [x] Analytics page (Jinja2): per brand cards and total, ingestion report only for group-scope staff, no alerting in v1 (ED-14). Evidence: frontend/templates/analytics.html, src/api/page_routes.py, tests/integration/test_analytics.py::TestAnalyticsPage
 - [x] Tests: aggregates math on seeded KPI rows, percentile correctness, role gates, provenance completeness for a refund chain. Evidence: tests/integration/test_analytics.py (13 tests)
+- [x] Verdict-first analytics summary and admin-only customer lookup panel backed by the existing tenant-scoped analytics API (ED-59). Evidence: frontend/templates/analytics.html verdict banner, src/api/page_routes.py ms/usd formatting filters, frontend/static/app.js setupCustomerLookup and renderCustomerLookup, tests/integration/test_analytics.py page tests
 
 ## Out of scope
 - Alerts (bonus, ED-14). Grafana (ED-12).

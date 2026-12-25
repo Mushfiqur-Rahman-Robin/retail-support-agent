@@ -376,6 +376,7 @@ class TestAnalyticsSummary:
         assert "Warning" in page.text
         assert 'data-alert-code="cost_per_message"' in page.text
         assert 'data-alert-code="pending_approval_age"' in page.text
+        assert "All monitored thresholds are within target" not in page.text
 
     def test_error_rate_counts_failed_refund_and_held_refund_in_isolation(
         self, analytics_client: TestClient
@@ -718,6 +719,7 @@ class TestProvenanceAndDecisionAudit:
             f"/approvals/{action_id}/provenance", headers=headers
         )
         assert page.status_code == 200, page.text
+        assert page.headers.get("cache-control") == "no-store"
         assert "Refund provenance" in page.text
         assert order_id in page.text
         assert "Audit timeline" in page.text
@@ -830,11 +832,25 @@ class TestAnalyticsPage:
         assert "Window 7d" in spaced_page.text
         demo = analytics_client.get("/")
         assert demo.status_code == 200
-        assert "Support inbox" in demo.text
+        assert "AI Agent Chat" in demo.text
+        assert "Talk to your support agent" in demo.text
         assert "chat-form" in demo.text
+        assert "/static/style.css?v=" in demo.text
+        assert "/static/app.js?v=" in demo.text
+        assert demo.headers.get("cache-control") == "no-store"
+        assert 'value="+8801716252221"' in demo.text
+        assert 'data-tenant="greenleaf" data-phone="+8801711000001"' in demo.text
         login = analytics_client.get("/login")
         assert login.status_code == 200
         assert "login-form" in login.text
+        assert "Customer lookup" not in page.text
+        assert "Customer lookup" in tenant_page.text
+        tenant_viewer = analytics_client.get(
+            "/analytics",
+            headers={"Authorization": f"Bearer {_login(analytics_client, 'auditor')}"},
+        )
+        assert tenant_viewer.status_code == 200
+        assert "Customer lookup" not in tenant_viewer.text
         analytics_client.cookies.clear()
         denied = analytics_client.get("/approvals")
         assert denied.status_code == 401

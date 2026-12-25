@@ -225,6 +225,14 @@ def create_app() -> FastAPI:
                 request_id=request_id,
             )
             _apply_common_headers(response, request_id)
+            if request.url.path in {
+                "/",
+                "/login",
+                "/approvals",
+                "/analytics",
+                "/policies",
+            } or request.url.path.startswith("/approvals/"):
+                response.headers["Cache-Control"] = "no-store"
             return response
         finally:
             clear_log_context()

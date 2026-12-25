@@ -8,7 +8,7 @@
 
 ## 1. System overview
 
-A modular monolith: one FastAPI service, one PostgreSQL database, one Redis, the payment provider mock, and background workers inside the same service process pool. Three staff pages and one demo page are served by the same application. No separate frontend build, no agent framework, no message broker. Every external capability sits behind an adapter (LLM providers, embeddings, payment provider) so swaps are configuration.
+A modular monolith: one FastAPI service, one PostgreSQL database, one Redis, the payment provider mock, and background workers inside the same service process pool. Six server rendered pages are served by the same application: the demo chat at `/`, staff login at `/login`, refund approvals at `/approvals`, refund provenance at `/approvals/{action_request_id}/provenance`, analytics at `/analytics`, and policy versions at `/policies`. No separate frontend build, no agent framework, no message broker. Every external capability sits behind an adapter (LLM providers, embeddings, payment provider) so swaps are configuration.
 
 ```
                  ┌────────────────────────────────────────────────┐
@@ -28,7 +28,7 @@ A modular monolith: one FastAPI service, one PostgreSQL database, one Redis, the
         │                                                    embeddings adapter
         ▼
   mock_payments.py (unmodifiable) ◄── refund_execute workers
-  staff pages: /login /approvals /analytics        demo page: /
+  pages: /login /approvals /approvals/{id}/provenance /analytics /policies   demo: /
 ```
 
 ## 2. Component map

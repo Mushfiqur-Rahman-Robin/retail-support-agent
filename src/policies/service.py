@@ -29,6 +29,7 @@ __all__ = [
     "PolicyValidationError",
     "PolicyVersionRecord",
     "list_policy_versions",
+    "list_tenant_codes",
     "publish_policy",
     "resolve_policy",
 ]
@@ -107,6 +108,13 @@ async def publish_policy(
                 error_type=type(error).__name__,
             )
     return record
+
+
+async def list_tenant_codes(engine: AsyncEngine) -> list[str]:
+    """Return every known tenant code in stable alphabetical order."""
+    async with engine.connect() as connection:
+        rows = await connection.execute(text("SELECT code FROM tenants ORDER BY code"))
+        return [str(row[0]) for row in rows.fetchall()]
 
 
 async def list_policy_versions(

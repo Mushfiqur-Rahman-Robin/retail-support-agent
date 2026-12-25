@@ -1,7 +1,7 @@
-/** Client behavior for the server rendered operations pages. */
+/** Client behavior for the AI agent chat and operations pages. */
 
 const ERROR_MESSAGES = {
-  unauthorized: "Invalid username or password.",
+  unauthorized: "Your session is missing or invalid. Sign in again.",
   rate_limited: "Too many attempts. Wait a moment and try again.",
   validation_failed: "Please check the submitted values.",
   conflict_stale: "This request changed while you were working. Refresh to see the latest state.",
@@ -59,7 +59,7 @@ function setupNavigation() {
   const closeButton = byId("nav-close");
   const backdrop = byId("sidebar-backdrop");
   if (!sidebar || !openButton) return;
-  const isMobile = () => window.innerWidth <= 960;
+  const isMobile = () => window.innerWidth <= 1024;
 
   const syncClosedState = () => {
     const mobileClosed = isMobile() && !sidebar.classList.contains("is-open");
@@ -74,8 +74,8 @@ function setupNavigation() {
     document.body.style.overflow = open ? "hidden" : "";
     syncClosedState();
     if (open && isMobile()) {
-      const firstLink = sidebar.querySelector("a, button");
-      if (firstLink) firstLink.focus();
+      const firstControl = sidebar.querySelector("a, button");
+      if (firstControl) firstControl.focus();
     } else if (!open && restoreFocus) {
       openButton.focus();
     }
@@ -111,9 +111,7 @@ function setupLogout() {
     setButtonBusy(button, true, "Signing out...");
     try {
       const response = await fetch("/api/v1/staff/session", { method: "DELETE" });
-      if (!response.ok) {
-        throw new Error("logout_failed");
-      }
+      if (!response.ok) throw new Error("logout_failed");
       window.location.href = "/login";
     } catch (_error) {
       setButtonBusy(button, false);
@@ -140,7 +138,12 @@ async function submitLogin(event) {
     });
     const body = await response.json().catch(() => ({}));
     if (!response.ok) {
-      if (errorBox) errorBox.textContent = errorText(body, "Login failed.");
+      if (errorBox) {
+        errorBox.textContent =
+          body.error === "unauthorized"
+            ? "Invalid username or password."
+            : errorText(body, "Login failed.");
+      }
       return;
     }
     const role = body.role || "viewer";
@@ -156,13 +159,9 @@ function formatAge(seconds) {
   const total = Math.max(0, Number(seconds) || 0);
   if (total < 60) return `${total}s`;
   if (total < 3600) {
-    const minutes = Math.floor(total / 60);
-    const remainder = total % 60;
-    return `${minutes}m ${remainder}s`;
+    return `${Math.floor(total / 60)}m ${total % 60}s`;
   }
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
-  return `${hours}h ${minutes}m`;
+  return `${Math.floor(total / 3600)}h ${Math.floor((total % 3600) / 60)}m`;
 }
 
 function setupAges() {
@@ -199,9 +198,8 @@ async function requeueRefund(actionId, button) {
       showToast(message, "error");
       return;
     }
-    const message = `Request ${body.id} requeued with the same key.`;
-    setDecisionStatus(message, "success");
-    showToast("Refund requeued for the provider pipeline.", "success");
+    setDecisionStatus(`Request ${body.id} requeued with the same key.`, "success");
+    showToast("Refund requeued for the payment pipeline.", "success");
     if (row) row.remove();
   } catch (_error) {
     setDecisionStatus("The service could not be reached. Try again.", "error");
@@ -229,10 +227,11 @@ async function decideApproval(actionId, decision, button) {
       showToast(message, "error");
       return;
     }
-    const message = `Request ${body.id} is now ${body.status}.`;
-    setDecisionStatus(message, "success");
+    setDecisionStatus(`Request ${body.id} is now ${body.status}.`, "success");
     showToast(
-      decision === "approved" ? "Refund approved and queued for payment." : "Refund rejected.",
+      decision === "approved"
+        ? "Refund approved and queued for payment."
+        : "Refund rejected.",
       "success",
     );
     if (row) row.remove();
@@ -260,6 +259,31 @@ function setupApprovals() {
 }
 
 const conversationSequences = new Map();
+let initialWelcome = null;
+let initialResult = null;
+
+function selectedBrandLabel() {
+  const select = byId("tenant");
+  if (!select) return "Aurora";
+  const text = select.options[select.selectedIndex]
+    ? select.options[select.selectedIndex].textContent
+    : "Aurora";
+  return String(text).split("·")[0].trim() || "Aurora";
+}
+
+function updateChatContext() {
+  const tenantSelect = byId("tenant");
+  const phoneInput = byId("phone");
+  if (!tenantSelect || !phoneInput) return;
+  const brand = selectedBrandLabel();
+  const tenant = tenantSelect.value;
+  const title = byId("agent-brand-title");
+  const badge = byId("tenant-badge");
+  const scope = byId("composer-scope");
+  if (title) title.textContent = brand;
+  if (badge) badge.textContent = brand;
+  if (scope) scope.textContent = `${brand} · ${phoneInput.value.trim() || "phone"}`;
+}
 
 function nextSequence(tenant, phone) {
   const key = `${tenant}:${phone}`;
@@ -269,28 +293,27 @@ function nextSequence(tenant, phone) {
 }
 
 function appendChatBubble(stream, role, content) {
-  const empty = byId("chat-empty");
-  if (empty) empty.remove();
+  const welcome = byId("chat-empty");
+  if (welcome) welcome.remove();
   const bubble = makeElement("div", `chat-bubble chat-bubble--${role}`);
-  const label = makeElement(
-    "div",
-    "chat-bubble-label",
-    role === "user" ? "Customer" : "Support agent",
+  bubble.appendChild(
+    makeElement(
+      "div",
+      "chat-bubble-label",
+      role === "user" ? "Customer" : "Support agent",
+    ),
   );
-  bubble.appendChild(label);
-  const body = makeElement("p", "", content);
-  bubble.appendChild(body);
+  bubble.appendChild(makeElement("p", "", content));
   stream.appendChild(bubble);
   stream.scrollTop = stream.scrollHeight;
   return bubble;
 }
 
 function appendTypingBubble(stream) {
-  const empty = byId("chat-empty");
-  if (empty) empty.remove();
+  const welcome = byId("chat-empty");
+  if (welcome) welcome.remove();
   const bubble = makeElement("div", "chat-bubble chat-bubble--assistant");
-  const label = makeElement("div", "chat-bubble-label", "Support agent");
-  bubble.appendChild(label);
+  bubble.appendChild(makeElement("div", "chat-bubble-label", "Support agent"));
   const typing = makeElement("div", "chat-typing");
   typing.appendChild(makeElement("span"));
   typing.appendChild(makeElement("span"));
@@ -307,17 +330,14 @@ function renderResponseActions(actions) {
     const card = makeElement("div", "action-card");
     const head = makeElement("div", "action-card-head");
     head.appendChild(makeElement("span", "action-card-title", String(action.type || "action")));
-    const status = makeElement("span", "badge badge--brand", String(action.status || "recorded"));
-    head.appendChild(status);
+    head.appendChild(makeElement("span", "badge badge--brand", String(action.status || "recorded")));
     card.appendChild(head);
-
     const fields = [
       ["Order", action.order_id],
       ["Amount", action.amount_bdt ? `${action.amount_bdt} BDT` : ""],
       ["Action id", action.action_id],
       ["Reason", action.reason],
     ].filter(([, value]) => value !== undefined && value !== null && value !== "");
-
     if (fields.length) {
       const grid = makeElement("div", "action-card-grid");
       fields.forEach(([label, value]) => {
@@ -339,26 +359,58 @@ function renderChatResult(result, body) {
   meta.appendChild(makeElement("span", "badge badge--neutral", `status ${body.status}`));
   meta.appendChild(makeElement("span", "badge badge--brand", String(body.language || "unknown")));
   if (body.duplicate) meta.appendChild(makeElement("span", "badge badge--warning", "duplicate replay"));
-  if (body.policy_version) meta.appendChild(makeElement("span", "badge badge--neutral", `policy ${body.policy_version}`));
-  if (body.decision_id) meta.appendChild(makeElement("span", "badge badge--neutral", String(body.decision_id)));
   result.appendChild(meta);
 
-  result.appendChild(makeElement("p", "response-reply", String(body.reply || "")));
+  const facts = makeElement("div", "action-card");
+  const factsHead = makeElement("div", "action-card-head");
+  factsHead.appendChild(makeElement("span", "action-card-title", "What the agent recorded"));
+  facts.appendChild(factsHead);
+  const grid = makeElement("div", "action-card-grid");
+  const rows = [
+    ["Language", String(body.language || "unknown")],
+    ["Policy version", body.policy_version || "not resolved"],
+    ["Decision", body.decision_id || "none"],
+    ["Actions", String(Array.isArray(body.actions) ? body.actions.length : 0)],
+  ];
+  rows.forEach(([label, value]) => {
+    const cell = makeElement("div");
+    cell.appendChild(makeElement("span", "", label));
+    cell.appendChild(makeElement("strong", "", value));
+    grid.appendChild(cell);
+  });
+  facts.appendChild(grid);
+  result.appendChild(facts);
+
   const actions = Array.isArray(body.actions) ? body.actions : [];
   if (actions.length) {
     result.appendChild(renderResponseActions(actions));
   }
 
   const details = makeElement("details", "raw-details");
-  details.appendChild(makeElement("summary", "", "Inspect response JSON"));
+  details.appendChild(makeElement("summary", "", "Technical response JSON"));
   details.appendChild(makeElement("pre", "code-block", JSON.stringify(body, null, 2)));
   result.appendChild(details);
 
   const badge = byId("result-status-badge");
   if (badge) {
-    badge.textContent = body.duplicate ? "Duplicate" : String(body.status || "Processed");
+    badge.textContent = body.duplicate ? "Duplicate" : "Replied";
     badge.className = body.duplicate ? "badge badge--warning" : "badge badge--success";
   }
+}
+
+function resetConversation(stream, result) {
+  conversationSequences.clear();
+  if (initialWelcome) stream.replaceChildren(initialWelcome.cloneNode(true));
+  if (initialResult) {
+    result.replaceChildren(...initialResult.map((node) => node.cloneNode(true)));
+  }
+  const badge = byId("result-status-badge");
+  if (badge) {
+    badge.textContent = "Waiting";
+    badge.className = "badge badge--neutral";
+  }
+  const message = byId("message");
+  if (message) message.focus();
 }
 
 function setupChat() {
@@ -370,10 +422,35 @@ function setupChat() {
   const tenantSelect = byId("tenant");
   const phoneInput = byId("phone");
   const messageInput = byId("message");
+  const resetButton = byId("reset-chat");
+  const welcomeNode = byId("chat-empty");
+  if (welcomeNode) initialWelcome = welcomeNode.cloneNode(true);
+  if (result && result.childNodes.length) {
+    initialResult = Array.from(result.childNodes).map((node) => node.cloneNode(true));
+  }
+
+  updateChatContext();
+  if (tenantSelect) tenantSelect.addEventListener("change", updateChatContext);
+  if (phoneInput) phoneInput.addEventListener("input", updateChatContext);
+
+  if (resetButton) {
+    resetButton.addEventListener("click", () => resetConversation(stream, result));
+  }
+
+  if (stream) {
+    stream.addEventListener("click", (event) => {
+      const button = event.target.closest(".chip-button");
+      if (!button) return;
+      if (button.dataset.tenant) tenantSelect.value = button.dataset.tenant;
+      if (button.dataset.phone) phoneInput.value = button.dataset.phone;
+      if (button.dataset.message) messageInput.value = button.dataset.message;
+      updateChatContext();
+      chatForm.requestSubmit();
+    });
+  }
 
   chatForm.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (!stream || !result) return;
     const tenant = tenantSelect.value;
     const phone = phoneInput.value.trim();
     const message = messageInput.value.trim();
@@ -381,6 +458,11 @@ function setupChat() {
 
     appendChatBubble(stream, "user", message);
     const typingBubble = appendTypingBubble(stream);
+    const badge = byId("result-status-badge");
+    if (badge) {
+      badge.textContent = "Thinking";
+      badge.className = "badge badge--brand";
+    }
     setButtonBusy(submitButton, true, "Sending...");
     try {
       const eventId = `demo-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
@@ -404,7 +486,6 @@ function setupChat() {
         appendChatBubble(stream, "error", detail);
         result.replaceChildren();
         result.appendChild(makeElement("div", "chat-bubble chat-bubble--error", detail));
-        const badge = byId("result-status-badge");
         if (badge) {
           badge.textContent = "Rejected";
           badge.className = "badge badge--danger";
@@ -420,7 +501,6 @@ function setupChat() {
       appendChatBubble(stream, "error", failure);
       result.replaceChildren();
       result.appendChild(makeElement("div", "chat-bubble chat-bubble--error", failure));
-      const badge = byId("result-status-badge");
       if (badge) {
         badge.textContent = "Offline";
         badge.className = "badge badge--danger";
@@ -431,19 +511,161 @@ function setupChat() {
   });
 
   messageInput.addEventListener("keydown", (event) => {
-    if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+    if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       chatForm.requestSubmit();
     }
   });
+}
 
-  document.querySelectorAll(".chip-button").forEach((button) => {
-    button.addEventListener("click", () => {
-      if (button.dataset.tenant) tenantSelect.value = button.dataset.tenant;
-      if (button.dataset.phone) phoneInput.value = button.dataset.phone;
-      if (button.dataset.message) messageInput.value = button.dataset.message;
-      chatForm.requestSubmit();
+function setupPolicyForm() {
+  const form = byId("policy-form");
+  if (!form) return;
+  const status = byId("policy-status");
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const button = form.querySelector('button[type="submit"]');
+    const tenant = byId("policy-tenant").value;
+    const content = byId("policy-content").value;
+    const effectiveFrom = byId("policy-effective").value;
+    if (status) {
+      status.textContent = "";
+      status.className = "status-message";
+    }
+    setButtonBusy(button, true, "Publishing...");
+    try {
+      const response = await fetch(`/api/v1/policies/${encodeURIComponent(tenant)}/versions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content, effective_from: effectiveFrom }),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const message = errorText(body, "Publish failed.");
+        if (status) {
+          status.textContent = message;
+          status.className = "status-message status-message--error";
+        }
+        return;
+      }
+      if (status) {
+        status.textContent = `Published ${body.tenant_code} v${body.version}, effective ${body.effective_from}. Reloading...`;
+        status.className = "status-message status-message--success";
+      }
+      showToast(`Policy v${body.version} published for ${body.tenant_code}.`, "success");
+      window.setTimeout(() => window.location.reload(), 800);
+    } catch (_error) {
+      if (status) {
+        status.textContent = "The service could not be reached. Try again.";
+        status.className = "status-message status-message--error";
+      }
+    } finally {
+      setButtonBusy(button, false);
+    }
+  });
+}
+
+function renderCustomerLookup(result, data) {
+  result.replaceChildren();
+  const total = data.total || {};
+  const summary = makeElement("div", "customer-summary");
+  const items = [
+    ["Customer", data.phone_e164 || ""],
+    ["Messages", String(total.messages ?? 0)],
+    ["Error rate", `${((Number(total.error_rate) || 0) * 100).toFixed(2)}%`],
+    ["Spend", `$${Number(total.cost_usd ?? 0).toFixed(6)}`],
+    ["Pending approvals", String(total.pending_approvals?.count ?? 0)],
+  ];
+  items.forEach(([label, value]) => {
+    const cell = makeElement("div");
+    cell.appendChild(makeElement("span", "", label));
+    cell.appendChild(makeElement("strong", "", value));
+    summary.appendChild(cell);
+  });
+  result.appendChild(summary);
+
+  const brands = data.brands || {};
+  const brandRow = makeElement("div", "badge-row");
+  Object.entries(brands).forEach(([brand, metrics]) => {
+    brandRow.appendChild(
+      makeElement("span", "badge badge--brand", `${brand}: ${metrics.messages} messages`),
+    );
+  });
+  if (Object.keys(brands).length) result.appendChild(brandRow);
+
+  const refunds = Array.isArray(data.refunds) ? data.refunds : [];
+  if (refunds.length) {
+    const wrap = makeElement("div", "table-wrap");
+    const table = makeElement("table", "data-table");
+    const thead = makeElement("thead");
+    const headRow = makeElement("tr");
+    ["Brand", "Order", "Type", "Amount", "Status", "Created"].forEach((label) => {
+      headRow.appendChild(makeElement("th", "", label));
     });
+    thead.appendChild(headRow);
+    table.appendChild(thead);
+    const tbody = makeElement("tbody");
+    refunds.forEach((refund) => {
+      const row = makeElement("tr");
+      [
+        refund.tenant_code,
+        refund.order_id,
+        refund.type,
+        `৳${refund.amount_bdt}`,
+        refund.status,
+        refund.created_at,
+      ].forEach((value) => row.appendChild(makeElement("td", "", String(value ?? ""))));
+      tbody.appendChild(row);
+    });
+    table.appendChild(tbody);
+    wrap.appendChild(table);
+    result.appendChild(wrap);
+  } else {
+    result.appendChild(makeElement("p", "muted small", "No refund requests for this customer."));
+  }
+}
+
+function setupCustomerLookup() {
+  const form = byId("customer-lookup-form");
+  if (!form) return;
+  const status = byId("customer-lookup-status");
+  const result = byId("customer-result");
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const button = form.querySelector('button[type="submit"]');
+    const phone = byId("customer-phone").value.trim();
+    const windowName = form.dataset.window || "24h";
+    if (status) {
+      status.textContent = "Loading customer analytics...";
+      status.className = "status-message";
+    }
+    setButtonBusy(button, true, "Loading...");
+    try {
+      const response = await fetch(
+        `/api/v1/analytics/customer/${encodeURIComponent(phone)}?window=${encodeURIComponent(windowName)}`,
+      );
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        if (status) {
+          status.textContent = errorText(body, "Lookup failed.");
+          status.className = "status-message status-message--error";
+        }
+        result.replaceChildren();
+        return;
+      }
+      if (status) {
+        status.textContent = `Showing ${windowName} activity for ${body.phone_e164}.`;
+        status.className = "status-message status-message--success";
+      }
+      renderCustomerLookup(result, body);
+    } catch (_error) {
+      if (status) {
+        status.textContent = "The service could not be reached. Try again.";
+        status.className = "status-message status-message--error";
+      }
+    } finally {
+      setButtonBusy(button, false);
+    }
   });
 }
 
@@ -453,6 +675,8 @@ document.addEventListener("DOMContentLoaded", () => {
   setupAges();
   setupApprovals();
   setupChat();
+  setupPolicyForm();
+  setupCustomerLookup();
   const loginForm = byId("login-form");
   if (loginForm) loginForm.addEventListener("submit", submitLogin);
 });

@@ -317,6 +317,39 @@ class TestPolicyApi:
         versions = listing.json()["versions"]
         assert any(item["id"] == body["id"] for item in versions)
 
+    def test_policy_page_is_role_gated_and_scoped(
+        self, policy_client: TestClient
+    ) -> None:
+        unauth = policy_client.get("/policies")
+        assert unauth.status_code == 401
+        assert "Access unavailable" in unauth.text
+        viewer_token = _login(policy_client, "viewer")
+        viewer_page = policy_client.get(
+            "/policies", headers={"Authorization": f"Bearer {viewer_token}"}
+        )
+        assert viewer_page.status_code == 200
+        assert viewer_page.headers.get("cache-control") == "no-store"
+        assert "Policy versions" in viewer_page.text
+        assert "Publish a new policy version" not in viewer_page.text
+        assert "aurora" in viewer_page.text
+        assert "bytekart" not in viewer_page.text
+        admin_token = _login(policy_client, "root")
+        admin_page = policy_client.get(
+            "/policies", headers={"Authorization": f"Bearer {admin_token}"}
+        )
+        assert admin_page.status_code == 200
+        assert "Publish a new policy version" in admin_page.text
+        assert 'id="policy-form"' in admin_page.text
+        assert "bytekart" not in admin_page.text
+        group_token = _login(policy_client, "group_root")
+        group_page = policy_client.get(
+            "/policies", headers={"Authorization": f"Bearer {group_token}"}
+        )
+        assert group_page.status_code == 200
+        assert "aurora" in group_page.text
+        assert "bytekart" in group_page.text
+        assert "greenleaf" in group_page.text
+
     def test_viewer_cannot_publish_403(self, policy_client: TestClient) -> None:
         token = _login(policy_client, "viewer")
         response = policy_client.post(
