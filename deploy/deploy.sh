@@ -4,8 +4,9 @@
 # Usage (on the server, from the deploy path):
 #   IMAGE_TAG=<40-char-sha> ./deploy.sh
 # Steps: pull, migrate, (re)create payments, start the new app, health check,
-# switch, verify. Health failure after switch triggers automatic rollback to
-# the previous tag. Migration failure aborts before any switch happens.
+# switch, verify. Health failure after switch triggers a non-recursive rollback
+# to the previous tag without overwriting the recorded rollback target.
+# Migration failure aborts before any switch happens.
 #
 set -euo pipefail
 
@@ -22,7 +23,24 @@ previous_tag() {
     docker inspect rsa-prod-app --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' 2>/dev/null || true
 }
 
-PREVIOUS="$(previous_tag)"
+wait_health() {
+    local expected="$1"
+    local attempt
+    for attempt in $(seq 1 20); do
+        if curl -fsS "${HEALTH_URL}" 2>/dev/null | grep -q "${expected:0:7}"; then
+            return 0
+        fi
+        sleep 2
+    done
+    return 1
+}
+
+start_app() {
+    local tag="$1"
+    IMAGE_TAG="${tag}" ${COMPOSE} up -d --no-deps --wait app
+}
+
+PREVIOUS="$(previous_tag | tr -d '\r\n')"
 log "deploying ${IMAGE_TAG} (previous: ${PREVIOUS:-none})"
 
 log "pulling image"
@@ -38,15 +56,19 @@ log "starting payments mock"
 ${COMPOSE} up -d --wait mock-payments
 
 log "starting app at ${IMAGE_TAG}"
-${COMPOSE} up -d --no-deps --wait app
+start_app "${IMAGE_TAG}"
 
 log "health check"
-sleep 3
-if ! curl -fsS "${HEALTH_URL}" | grep -q "${IMAGE_TAG:0:7}"; then
+if ! wait_health "${IMAGE_TAG}"; then
     log "health check failed or revision mismatch"
     if [[ -n "${PREVIOUS}" && "${PREVIOUS}" != "${IMAGE_TAG}" ]]; then
         log "rolling back to ${PREVIOUS}"
-        IMAGE_TAG="${PREVIOUS}" "$0"
+        start_app "${PREVIOUS}" || true
+        if wait_health "${PREVIOUS}"; then
+            log "rolled back to ${PREVIOUS}; keeping the recorded rollback target unchanged"
+        else
+            log "rollback health check failed for ${PREVIOUS}; operator action required"
+        fi
     fi
     exit 1
 fi

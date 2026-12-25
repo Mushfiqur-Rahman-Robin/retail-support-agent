@@ -186,6 +186,22 @@ async def _audit_trigger_guard_active(database_url: URL) -> bool:
         await engine.dispose()
 
 
+async def _staff_tenant_column_exists(database_url: URL) -> bool:
+    engine = create_async_engine(database_url)
+    try:
+        async with engine.connect() as connection:
+            rows = await connection.execute(
+                text(
+                    "SELECT is_nullable FROM information_schema.columns "
+                    "WHERE table_name = 'staff_users' AND column_name = 'tenant_code'"
+                )
+            )
+            row = rows.first()
+            return row is not None and str(row[0]) == "YES"
+    finally:
+        await engine.dispose()
+
+
 @pytest.mark.integration
 def test_upgrade_head_creates_the_full_schema_and_downgrade_clears_it(
     monkeypatch: pytest.MonkeyPatch,
@@ -214,6 +230,7 @@ def test_upgrade_head_creates_the_full_schema_and_downgrade_clears_it(
                 reloptions = await _reloptions_for(url, churn_table)
                 assert "autovacuum_vacuum_scale_factor=0.02" in reloptions
             assert await _audit_trigger_guard_active(url) is True
+            assert await _staff_tenant_column_exists(url) is True
 
         asyncio.run(verify_upgraded())
 

@@ -94,8 +94,7 @@ async def process_refund_action(
                     action_request_id=request.id,
                     error_type=type(error).__name__,
                 )
-                await _schedule_unknown_retry(engine, request, worker_id)
-                return "provider_unknown"
+                return await _schedule_unknown_retry(engine, request, worker_id)
             matching = [
                 refund
                 for refund in refunds
@@ -116,8 +115,7 @@ async def process_refund_action(
                 return "failed"
         if request.attempts >= MAX_REFUND_ATTEMPTS:
             if request.status == "provider_unknown":
-                await _schedule_unknown_retry(engine, request, worker_id)
-                return "provider_unknown"
+                return await _schedule_unknown_retry(engine, request, worker_id)
             await _finalize_retries_exhausted(engine, request, worker_id)
             return "failed"
         was_unknown = request.status == "provider_unknown"
@@ -151,8 +149,7 @@ async def process_refund_action(
         )
         if attempt_no >= MAX_REFUND_ATTEMPTS:
             if was_unknown:
-                await _schedule_unknown_retry(engine, request, worker_id)
-                return "provider_unknown"
+                return await _schedule_unknown_retry(engine, request, worker_id)
             await _finalize_retries_exhausted_at(
                 engine, action_request_id, attempt_no, worker_id
             )
@@ -244,10 +241,20 @@ async def _reconcile_success(
         locked = await repository.get_action_request_for_update(request.id)
         if locked is None or locked.status == "succeeded":
             return
+        reconciliation_attempt = locked.attempts + 1
+        await repository.insert_provider_call(
+            action_request_id=locked.id,
+            attempt=reconciliation_attempt,
+            idempotency_key=locked.idempotency_key,
+            outcome="success",
+            http_status=200,
+            refund_id=ledger_refund.refund_id,
+            latency_ms=0,
+        )
         await repository.update_provider_state(
             locked.id,
             status="succeeded",
-            attempts=locked.attempts,
+            attempts=reconciliation_attempt,
             next_retry_at=None,
         )
         await _audit_transition(
@@ -257,6 +264,7 @@ async def _reconcile_success(
             actor_id=worker_id,
             extra={
                 "reconciled_from_ledger": True,
+                "attempt": reconciliation_attempt,
                 "refund_id": ledger_refund.refund_id,
                 "idempotency_key": locked.idempotency_key,
             },
@@ -622,9 +630,9 @@ async def _schedule_unknown_retry(
     engine: AsyncEngine,
     request: ActionRequestRecord,
     worker_id: str,
-) -> None:
-    """Leave an unknown outcome unresolved and schedule recovery later."""
-    next_retry_at = datetime.now(UTC) + timedelta(seconds=UNKNOWN_RETRY_BACKOFF_SECONDS)
+) -> str:
+    """Retry unknown reconciliation up to the attempt bound, then hold."""
+    next_attempts = request.attempts + 1
     async with engine.begin() as connection:
         repository = ActionRepository(connection)
         locked = await repository.get_action_request_for_update(request.id)
@@ -632,11 +640,50 @@ async def _schedule_unknown_retry(
             "provider_pending",
             "provider_unknown",
         }:
-            return
+            return "provider_unknown"
+        if next_attempts >= MAX_REFUND_ATTEMPTS:
+            await repository.update_provider_state(
+                locked.id,
+                status="failed",
+                attempts=next_attempts,
+                next_retry_at=None,
+            )
+            await _audit_transition(
+                connection,
+                locked,
+                new_status="failed",
+                actor_id=worker_id,
+                extra={
+                    "reason": "unknown_reconciliation_exhausted_held_for_staff",
+                    "attempt": next_attempts,
+                    "idempotency_key": locked.idempotency_key,
+                },
+            )
+            await AuditRepository(connection).record(
+                actor_type="system",
+                actor_id=worker_id,
+                action="refund_held_for_staff",
+                tenant_code=locked.tenant_code,
+                action_request_id=locked.id,
+                payload={
+                    "reason": "unknown_reconciliation_exhausted",
+                    "attempts": next_attempts,
+                    "idempotency_key": locked.idempotency_key,
+                },
+            )
+            logger.error(
+                "refund.held_for_staff",
+                action_request_id=locked.id,
+                reason="unknown_reconciliation_exhausted",
+            )
+            return "failed"
+        next_retry_at = datetime.now(UTC) + timedelta(
+            seconds=UNKNOWN_RETRY_BACKOFF_SECONDS
+        )
         await repository.update_provider_state(
             locked.id,
             status="provider_unknown",
-            attempts=locked.attempts,
+            attempts=next_attempts,
             next_retry_at=next_retry_at,
         )
         await AuditRepository(connection).record(
@@ -648,6 +695,7 @@ async def _schedule_unknown_retry(
             payload={
                 "status": "provider_unknown",
                 "next_retry_at": next_retry_at.isoformat(),
-                "attempts": locked.attempts,
+                "attempts": next_attempts,
             },
         )
+        return "provider_unknown"

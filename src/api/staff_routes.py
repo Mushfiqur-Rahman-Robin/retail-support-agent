@@ -19,6 +19,7 @@ from src.staff.approvals import (
     StaleDecisionError,
     decide_refund,
     list_approval_queue,
+    requeue_refund,
 )
 from src.staff.auth import (
     SESSION_COOKIE_NAME,
@@ -154,6 +155,29 @@ def build_staff_routes() -> APIRouter:
             raise ApiError(
                 "not_found_in_scope", ["no pending approval in your scope"]
             ) from None
+        except StaleDecisionError as error:
+            raise ApiError(
+                "conflict_stale",
+                [error.reason, f"current_status={error.current_status}"],
+            ) from None
+        return JSONResponse(content=result.model_dump(mode="json"))
+
+    @router.post("/approvals/{action_request_id}/requeue")
+    async def requeue_request(
+        action_request_id: str,
+        request: Request,
+        payload: ApprovalNoteIn | None = None,
+    ) -> JSONResponse:
+        """Requeue one failed refund with the same request and key."""
+        principal = await authenticate_request(request, StaffRole.APPROVER)
+        engine: AsyncEngine = request.app.state.engine
+        note = "" if payload is None else payload.note
+        try:
+            result = await requeue_refund(
+                engine, principal, action_request_id, note=note
+            )
+        except ApprovalNotFoundError:
+            raise ApiError("not_found_in_scope", ["no refund in your scope"]) from None
         except StaleDecisionError as error:
             raise ApiError(
                 "conflict_stale",

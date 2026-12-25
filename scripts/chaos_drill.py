@@ -113,7 +113,7 @@ PROVIDER_CALL_COUNT_SQL = text(
 
 PROVIDER_CALLS_SQL = text(
     """
-    SELECT attempt, outcome::text AS outcome, http_status, refund_id
+    SELECT attempt, outcome::text AS outcome, http_status, refund_id, idempotency_key
     FROM provider_calls
     WHERE action_request_id = CAST(:action_id AS uuid)
     ORDER BY id
@@ -279,10 +279,10 @@ def _build_engine(settings: Settings) -> AsyncEngine:
 
 async def _create_attempt(settings: Settings, run_id: str, index: int) -> DrillAttempt:
     """Create one synthetic order, event and pending approval request."""
-    order_id = f"ORD-6{run_id}{index:04d}"
-    phone_e164 = f"+88013{run_id}{index:04d}"
+    order_id = f"ORD-6{run_id}{index:02d}"
+    phone_e164 = f"+88013{run_id}{index:02d}"
     action_id = str(uuid4())
-    event_id = f"chaos-{run_id}-{index:04d}"
+    event_id = f"chaos-{run_id}-{index:02d}"
     today = datetime.now(UTC).date()
     engine = _build_engine(settings)
     try:
@@ -321,7 +321,7 @@ async def _create_attempt(settings: Settings, run_id: str, index: int) -> DrillA
                     "order_id": order_id,
                     "phone_e164": phone_e164,
                     "amount_bdt": 6800,
-                    "idempotency_key": f"refund:aurora:chaos-{run_id}-{index:04d}",
+                    "idempotency_key": f"refund:aurora:chaos-{run_id}-{index:02d}",
                     "threshold_bdt": settings.refund_auto_limit_bdt,
                     "requesting_event_id": event_db_id,
                     "policy_version_id": policy_id,
@@ -375,6 +375,7 @@ async def _provider_calls(settings: Settings, action_id: str) -> list[dict[str, 
                     "outcome": str(row.outcome),
                     "http_status": row.http_status,
                     "refund_id": row.refund_id,
+                    "idempotency_key": str(row.idempotency_key),
                 }
                 for row in rows.fetchall()
             ]
@@ -681,7 +682,7 @@ def _parse_args(settings: Settings) -> argparse.Namespace:
 async def run_drill(args: argparse.Namespace, settings: Settings) -> int:
     """Run the chaos drill and write the report; return 0 on pass."""
     log = DrillLog()
-    run_id = f"{int(time.time() * 1000) % 10000:04d}"
+    run_id = f"{int(time.time() * 1000) % 1000000:06d}"
     order_like = f"ORD-6{run_id}%"
     event_like = f"chaos-{run_id}-%"
     started_at = datetime.now(UTC)
@@ -701,6 +702,7 @@ async def run_drill(args: argparse.Namespace, settings: Settings) -> int:
     outbox_after: tuple[tuple[str, str, int], ...] = ()
     recovery_seconds = 0.0
     final_ledger_count = 0
+    action_key = ""
     cleanup_done = False
 
     health_timeout = httpx.Timeout(30.0, connect=5.0)
@@ -800,6 +802,7 @@ async def run_drill(args: argparse.Namespace, settings: Settings) -> int:
                 recovery_seconds = (
                     0.0 if killed_at is None else round(time.monotonic() - killed_at, 2)
                 )
+                _, _, action_key = await _action_status(settings, drilled.action_id)
                 transitions = await _audit_transitions(settings, drilled.action_id)
                 calls = await _provider_calls(settings, drilled.action_id)
                 outbox_after = await _outbox_jobs(settings, drilled.action_id)
@@ -834,8 +837,14 @@ async def run_drill(args: argparse.Namespace, settings: Settings) -> int:
                     )
                 if not calls:
                     failures.append("no provider call result recorded after recovery")
-                elif not any(call["outcome"] == "success" for call in calls):
-                    failures.append("provider calls contain no success outcome")
+                else:
+                    keys_used = {call["idempotency_key"] for call in calls}
+                    if keys_used != {action_key}:
+                        failures.append(
+                            "provider calls did not reuse the immutable idempotency key"
+                        )
+                    if not any(call["outcome"] == "success" for call in calls):
+                        failures.append("provider calls contain no success outcome")
             # Every synthetic chaos action must end terminal and never double refund.
             final_actions = await _wait_for_chaos_actions(
                 settings, order_like, 30.0, log
@@ -921,6 +930,9 @@ async def run_drill(args: argparse.Namespace, settings: Settings) -> int:
         "- [PASS] Provider ledger holds exactly one refund for the drilled order"
         if final_ledger_count == 1
         else f"- [FAIL] Provider ledger has {final_ledger_count} records",
+        "- [PASS] Every provider call reused the immutable idempotency key"
+        if action_key and all(call["idempotency_key"] == action_key for call in calls)
+        else "- [FAIL] Provider idempotency key reuse was not proven",
         "- [PASS] All chaos attempts terminal with no double refund"
         if not any(
             "ledger records" in item or "non terminal" in item for item in failures

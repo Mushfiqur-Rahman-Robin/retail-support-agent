@@ -19,6 +19,7 @@ from datetime import datetime
 from uuid import uuid4
 
 from fastapi import APIRouter, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
@@ -35,7 +36,12 @@ from src.agents.supervisor import (
     process_delivery,
 )
 from src.api.analytics_routes import build_analytics_routes
-from src.api.errors import ApiError, api_error_handler, error_response
+from src.api.errors import (
+    ApiError,
+    api_error_handler,
+    error_response,
+    request_validation_error_handler,
+)
 from src.api.page_routes import FRONTEND_ROOT, build_page_routes
 from src.api.policy_routes import build_policy_routes
 from src.api.schemas import WebhookEventIn, WebhookReplyAction, WebhookResponse
@@ -155,6 +161,9 @@ def create_app() -> FastAPI:
         title="Retail Support Agent", version="1.0.0", lifespan=lifespan
     )
     application.add_exception_handler(ApiError, api_error_handler)
+    application.add_exception_handler(
+        RequestValidationError, request_validation_error_handler
+    )
     application.add_exception_handler(Exception, unhandled_error_handler)
     application.include_router(_build_routes())
     application.include_router(build_staff_routes())

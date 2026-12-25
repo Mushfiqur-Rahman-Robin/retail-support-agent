@@ -78,6 +78,12 @@ def policy_client(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
                 "password_hash": hash_value,
                 "tenant_code": "aurora",
             },
+            {
+                "username": "group_root",
+                "role": "admin",
+                "active": True,
+                "password_hash": hash_value,
+            },
         ]
     )
     monkeypatch.setenv("STAFF_USERS_JSON", staff_json)
@@ -346,10 +352,22 @@ class TestPolicyApi:
         assert response.status_code == 400
         assert response.json()["error"] == "validation_failed"
 
-    def test_unknown_tenant_publish_and_listing_rejected(
+    def test_malformed_publish_body_returns_stable_validation_envelope(
         self, policy_client: TestClient
     ) -> None:
         token = _login(policy_client, "root")
+        response = policy_client.post(
+            "/api/v1/policies/aurora/versions",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"content": "valid"},
+        )
+        assert response.status_code == 400
+        assert response.json()["error"] == "validation_failed"
+
+    def test_unknown_tenant_publish_and_listing_rejected(
+        self, policy_client: TestClient
+    ) -> None:
+        token = _login(policy_client, "group_root")
         payload = {
             "content": "# Unknown\nReturns: within 5 days.",
             "effective_from": "2027-01-01",
@@ -367,6 +385,39 @@ class TestPolicyApi:
         )
         assert listing.status_code == 400
         assert listing.json()["error"] == "unknown_tenant"
+
+    def test_tenant_scoped_staff_cannot_publish_or_list_other_tenant(
+        self, policy_client: TestClient, clean_policy_rows: None
+    ) -> None:
+        root_token = _login(policy_client, "root")
+        payload = {
+            "content": "# ByteKart\nReturns: within 5 days.",
+            "effective_from": "2027-01-01",
+        }
+        publish = policy_client.post(
+            "/api/v1/policies/bytekart/versions",
+            headers={"Authorization": f"Bearer {root_token}"},
+            json=payload,
+        )
+        assert publish.status_code == 404
+        assert publish.json()["error"] == "not_found_in_scope"
+        viewer_token = _login(policy_client, "viewer")
+        listing = policy_client.get(
+            "/api/v1/policies/bytekart/versions",
+            headers={"Authorization": f"Bearer {viewer_token}"},
+        )
+        assert listing.status_code == 404
+        assert listing.json()["error"] == "not_found_in_scope"
+        audits = _query(
+            "SELECT action FROM audit_events WHERE actor_id = 'root' "
+            "AND action = 'policy_publish_attempt_not_found'",
+            {},
+        )
+        assert ("policy_publish_attempt_not_found",) in audits
+        assert not _query(
+            "SELECT id FROM policy_versions WHERE tenant_code = 'bytekart' AND version > 1",
+            {},
+        )
 
     def test_publish_invokes_cache_invalidation_hook(
         self, policy_client: TestClient, clean_policy_rows: None

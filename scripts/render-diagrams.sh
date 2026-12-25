@@ -15,7 +15,8 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 ASSETS="docs/assets"
-PUPPETEER_CFG="$(mktemp /tmp/opencode/rsa-puppeteer-XXXXXX.json)"
+TMP_ROOT="${TMPDIR:-/tmp}"
+PUPPETEER_CFG="$(mktemp "${TMP_ROOT%/}/rsa-puppeteer-XXXXXX.json")"
 trap 'rm -f "${PUPPETEER_CFG}"' EXIT
 
 # Work under the project sandbox for external tooling (no global installs).

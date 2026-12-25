@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict
 
 from src.composition import build_provider_pair
 from src.config import Settings
+from src.domain.failure_seam import failure_seam_session
 from src.domain.ports import (
     AllProvidersDownError,
     ChatMessage,
@@ -140,6 +141,34 @@ class TestFallbackChain:
         )
         assert parsed.score == 7
         assert result.provider == "gemini"
+        await client.aclose()
+
+    async def test_primary_down_seam_still_calls_fallback_provider(self) -> None:
+        settings = _settings()
+        requested: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            requested.append(str(request.url))
+            if "openrouter.ai" in str(request.url):
+                raise AssertionError("primary seam must skip the primary call")
+            return _gemini_response('{"score": 9}')
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        chain = LlmClient(
+            OpenRouterAdapter(settings, client),
+            GeminiAdapter(settings, client),
+            settings,
+        )
+        with failure_seam_session("llm_primary_down"):
+            parsed, result = await chain.complete_structured(
+                "lang-detector",
+                "v1",
+                (ChatMessage(role="user", content="hi"),),
+                _Rating,
+            )
+        assert parsed.score == 9
+        assert result.provider == "gemini"
+        assert requested and all("openrouter" not in url for url in requested)
         await client.aclose()
 
     async def test_both_providers_down_raises_typed_error(self) -> None:

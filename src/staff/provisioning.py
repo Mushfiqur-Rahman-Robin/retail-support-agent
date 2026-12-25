@@ -13,12 +13,13 @@ from src.config import Settings
 
 UPSERT_STAFF_SQL = text(
     """
-    INSERT INTO staff_users (username, role, password_hash, active)
-    VALUES (:username, :role, :password_hash, :active)
+    INSERT INTO staff_users (username, role, password_hash, active, tenant_code)
+    VALUES (:username, :role, :password_hash, :active, :tenant_code)
     ON CONFLICT (username) DO UPDATE
     SET role = EXCLUDED.role,
         password_hash = EXCLUDED.password_hash,
-        active = EXCLUDED.active
+        active = EXCLUDED.active,
+        tenant_code = EXCLUDED.tenant_code
     """
 )
 
@@ -34,5 +35,6 @@ async def sync_staff_users(engine: AsyncEngine, settings: Settings) -> None:
                     "role": user.role.value,
                     "password_hash": user.password_hash.get_secret_value(),
                     "active": user.active,
+                    "tenant_code": user.tenant_code,
                 },
             )

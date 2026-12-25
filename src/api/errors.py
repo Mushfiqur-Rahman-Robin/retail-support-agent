@@ -5,6 +5,7 @@ machine readable code; no stack traces or internals ever leak.
 """
 
 from fastapi import Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from src.observability import get_logger
@@ -77,3 +78,30 @@ async def api_error_handler(request: Request, error: Exception) -> JSONResponse:
         "api.request_rejected", error_code=error.code, detail_count=len(error.details)
     )
     return error_response(error.code, error.details)
+
+
+def validation_details(error: RequestValidationError) -> list[str]:
+    """Format FastAPI validation errors into stable detail strings."""
+    details: list[str] = []
+    for item in error.errors():
+        location = ".".join(str(part) for part in item.get("loc", ()))
+        message = str(item.get("msg", "invalid value"))
+        details.append(f"field {location}: {message}" if location else message)
+    return details
+
+
+async def request_validation_error_handler(
+    request: Request, error: Exception
+) -> JSONResponse:
+    """Return SPEC Section 7 validation_failed envelope with HTTP 400."""
+    _ = request
+    if not isinstance(error, RequestValidationError):
+        raise error
+    details = validation_details(error)
+    response = error_response("validation_failed", details)
+    get_logger(__name__).warning(
+        "api.request_rejected",
+        error_code="validation_failed",
+        detail_count=len(details),
+    )
+    return response

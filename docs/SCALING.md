@@ -41,7 +41,7 @@ Conversation ordering is serialized per `(tenant, phone)` with a row level claim
 
 The service keeps the flash lite class model pair: OpenRouter as the primary adapter and Gemini direct as fallback, with pricing pinned in configuration and a verified date. The semantic cache answers repeated generic policy questions after the embedding lookup, and the per message token budget fails closed to deterministic templates. At 30 million messages per month the monthly model bill depends linearly on average cost per message:
 
-- At the measured evaluation average of USD 0.000083 per message, 30 million messages cost about USD 2,490 per month.
+- At the measured evaluation average of USD 0.000009 per message, 30 million messages cost about USD 270 per month.
 - At the hard gate of USD 0.005 per message, the same volume would cost USD 150,000 per month, which is why the gate is a release blocker rather than a target.
 - A richer model is routed only for ambiguous messages if quality data ever justifies it. The default stays on the low cost pair, with cache hit rate and fallback rate reviewed weekly.
 

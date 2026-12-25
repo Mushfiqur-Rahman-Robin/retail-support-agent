@@ -102,6 +102,10 @@ Never hand edit schema or destroy volumes to fix migration drift. Stop and ask.
 5. SQLAlchemy expanding IN clauses need explicit bindparam(expanding=True) in raw text statements. A live chaos drill caught this in cleanup before the report was called final.
 6. Run every report generating harness live before committing its report and never reuse a report generated before a code change that affects the path.
 7. A database connection pool smaller than the concurrency target queues requests while handlers hold transactions across model calls. Keep DB_POOL_SIZE and DB_MAX_OVERFLOW at or above the load target (ED-49).
+8. Tenant-scoped staff checks belong on every staff route and page, including policy paths and operational reports. Never expose a global ingestion report or another brand's policies to brand-scoped staff (ED-50).
+9. Eligibility windows use the server decision date. Caller supplied sent_at is ordering metadata only and must never move a refund into an eligible window (ED-50).
+10. Recovery must be bounded. Unknown reconciliation ends in a staff-held failed state with a requeue path that reuses the same request row and immutable idempotency key. Every provider call in the recovery path records the same key (ED-50).
+11. Evaluation sequence state is keyed by (tenant, phone), and the load mix must not emit a seq 1 reset or gap hold while claiming the late arrival path. Measure realized duplicate and out-of-order shares in the report instead of asserting the target in prose only (ED-47, ED-50).
 
 ## 7. Self-maintenance protocol
 

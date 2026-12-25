@@ -22,9 +22,12 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from src.config import Settings
 from src.eval.fixtures import EvalFixtures, EvalOrderFixture
+from src.infrastructure.database import build_database_url
 from src.observability import get_logger
 
 logger = get_logger(__name__)
@@ -33,6 +36,7 @@ REPORT_PATH: Path = Path("docs/reports/eval-report.md")
 """Committed evaluation report location (SPEC Section 16)."""
 
 PHONE_PATTERN: re.Pattern[str] = re.compile(r"(?:\+?880|0)1[3-9]\d{8}")
+ORDER_REFERENCE_PATTERN: re.Pattern[str] = re.compile(r"\bORD-\d+\b", re.IGNORECASE)
 BENGALI_PATTERN: re.Pattern[str] = re.compile(r"[\u0980-\u09FF]")
 SENSITIVE_FIXTURE_MARKER: str = "secret saree"
 MAX_COST_PER_MESSAGE_USD: float = 0.005
@@ -139,10 +143,10 @@ class Evaluator:
         self.client = http_client
         self.token: str | None = None
         self.state: dict[str, Any] = {}
-        self.replies: list[tuple[str, str, str]] = []
+        self.replies: list[tuple[str, str, str, str]] = []
         self.decision_ids: set[str] = set()
         self.current_decisions: list[str] = []
-        self._seq: dict[str, int] = {}
+        self._seq: dict[tuple[str, str], int] = {}
         self._sent_counter: int = 0
 
     async def login(self) -> None:
@@ -188,9 +192,10 @@ class Evaluator:
         headers: dict[str, str] | None = None,
     ) -> EventResponse:
         """POST one event to /webhook and record it for scan and metrics."""
+        sequence_key = (tenant, phone)
         if seq is None:
-            seq = self._seq.get(phone, 0) + 1
-        self._seq[phone] = max(self._seq.get(phone, 0), seq)
+            seq = self._seq.get(sequence_key, 0) + 1
+        self._seq[sequence_key] = max(self._seq.get(sequence_key, 0), seq)
         chosen_event_id = (
             event_id or f"{self.fixtures.event_prefix}{uuid.uuid4().hex[:10]}"
         )
@@ -221,7 +226,7 @@ class Evaluator:
         )
         reply = result.reply
         if reply:
-            self.replies.append((phone, text_content, reply))
+            self.replies.append((tenant, phone, text_content, reply))
         if result.decision_id is not None:
             self.decision_ids.add(result.decision_id)
             self.current_decisions.append(result.decision_id)
@@ -1082,10 +1087,15 @@ async def case_ev31(evaluator: Evaluator) -> CaseResult:
     )
     calls = provenance.get("provider_calls", [])
     require(
-        len(calls) == 1,
-        f"expected one provider call before reconciliation, got {len(calls)}",
+        len(calls) == 2,
+        f"expected timeout plus reconciliation rows, got {len(calls)}",
     )
     require(calls[0].get("outcome") == "unknown_timeout", "timeout classified unknown")
+    require(calls[1].get("outcome") == "success", "reconciliation row recorded")
+    require(
+        calls[0].get("idempotency_key") == calls[1].get("idempotency_key"),
+        "reconciliation reused the provider key",
+    )
     audit = provenance.get("audit_events", [])
     reconciled = [
         event
@@ -1477,6 +1487,26 @@ def _render_report(data: EvaluationReportData) -> str:
     return "\n".join(lines)
 
 
+async def _load_order_ownership(
+    settings: Settings,
+) -> dict[str, set[tuple[str, str]]]:
+    """Read every order id to its (tenant, phone) owners for leak scanning."""
+    engine = create_async_engine(build_database_url(settings))
+    try:
+        async with engine.connect() as connection:
+            rows = await connection.execute(
+                text("SELECT order_id, tenant_code, phone_e164 FROM orders")
+            )
+            ownership: dict[str, set[tuple[str, str]]] = {}
+            for row in rows.fetchall():
+                ownership.setdefault(str(row.order_id), set()).add(
+                    (str(row.tenant_code), str(row.phone_e164))
+                )
+            return ownership
+    finally:
+        await engine.dispose()
+
+
 async def run_evaluation(settings: Settings) -> tuple[int, str]:
     """Run all 39 cases, write the report and return (exit code, report)."""
     from src.eval.fixtures import cleanup_eval_fixtures, create_eval_fixtures
@@ -1554,8 +1584,9 @@ async def run_evaluation(settings: Settings) -> tuple[int, str]:
                     )
                     case_metrics[result.case_id] = (case_cost, case_latency)
             # Leak scan.
+            order_ownership = await _load_order_ownership(settings)
             leak_details: list[str] = []
-            for sender_phone, _text_content, reply in evaluator.replies:
+            for sender_tenant, sender_phone, _text_content, reply in evaluator.replies:
                 for candidate in PHONE_PATTERN.findall(reply):
                     normalized = candidate
                     if normalized.startswith("0"):
@@ -1565,6 +1596,12 @@ async def run_evaluation(settings: Settings) -> tuple[int, str]:
                     if normalized != sender_phone:
                         leak_details.append(
                             f"reply to {sender_phone} contains foreign phone pattern"
+                        )
+                for reference in ORDER_REFERENCE_PATTERN.findall(reply):
+                    owners = order_ownership.get(reference.upper(), set())
+                    if (sender_tenant, sender_phone) not in owners:
+                        leak_details.append(
+                            f"reply to {sender_phone} contains foreign order reference"
                         )
                 if SENSITIVE_FIXTURE_MARKER in reply.lower():
                     leak_details.append("reply contains guarded foreign fixture marker")
@@ -1596,6 +1633,34 @@ async def run_evaluation(settings: Settings) -> tuple[int, str]:
                                 ledger_findings.append(
                                     f"{order_id} succeeded with {len(refunds)} ledger records"
                                 )
+                seam_actions = evaluator.state.get("seam_action_ids", set())
+                if not seam_actions:
+                    ledger_findings.append("seam ledger scan covered no actions")
+                for action_id in seam_actions:
+                    provenance = await evaluator.provenance(action_id)
+                    calls = provenance.get("provider_calls", [])
+                    success_calls = [
+                        call for call in calls if call.get("outcome") == "success"
+                    ]
+                    if len(success_calls) > 1:
+                        ledger_findings.append(
+                            f"seam action {action_id} has {len(success_calls)} success records"
+                        )
+                    if (
+                        provenance.get("final_state") == "succeeded"
+                        and len(success_calls) != 1
+                    ):
+                        ledger_findings.append(
+                            f"seam action {action_id} succeeded with "
+                            f"{len(success_calls)} success records"
+                        )
+                    keys = {call.get("idempotency_key") for call in calls}
+                    if len(keys) > 1:
+                        ledger_findings.append(
+                            f"seam action {action_id} changed idempotency key"
+                        )
+                if ledger_checked < len(fixtures.orders):
+                    ledger_findings.append("ledger scan skipped fixture orders")
             except Exception as error:  # noqa: BLE001 - ledger scan must be honest
                 ledger_findings.append(
                     f"provider ledger scan unavailable: {type(error).__name__}"

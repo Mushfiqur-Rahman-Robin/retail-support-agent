@@ -98,6 +98,12 @@ services:
     init: true
     env_file:
       - .env.production
+    # Production mirrors the dev startup ingestion hook so a fresh deploy
+    # seeds orders, policies and the cleaning report inside the running
+    # container. Re-ingestion is idempotent and preserves mutations (ED-40).
+    command: >
+      sh -c "if [ "$$SEED_INGEST_ON_START" != "false" ]; then python -m src.cli.ingest; fi &&
+             exec uvicorn src.api.main:app --host 0.0.0.0 --port 8000"
     environment:
       ENVIRONMENT: production
       DEBUG: "false"

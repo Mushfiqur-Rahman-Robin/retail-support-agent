@@ -18,7 +18,7 @@ Redis roles with degradation that never breaks flows: semantic cache for generic
 - [x] Dedup marker: short TTL pre-check, database unique constraint remains the authority (EC-M-02). Evidence: src/cache/dedup_marker.py, tests/integration/test_cache_limits.py::TestRedisMarkerAndLimiter, tests/integration/test_webhook.py concurrent dedup race
 - [x] Rate limiter: token bucket 30 per hour burst 5, 429 with the rate_limited code and a polite templated note (EC-S-03, EC-S-06). Evidence: src/cache/rate_limit.py, src/api/main.py, tests/integration/test_cache_limits.py::TestRateLimitApi
 - [x] Degradation: Redis unavailable means cache bypass, db dedup authority, conservative in-process limiter (EC-F-07). Evidence: src/cache, tests/unit/test_cache_limits.py::TestDegradation, tests/integration/test_cache_limits.py::test_embedding_failure_degrades_to_miss
-- [x] Tests: cache hit and miss, threshold boundary, invalidation, personalized bypass, rate limit trip, degradation paths. Evidence: tests/unit/test_cache_limits.py, tests/integration/test_cache_limits.py (14 tests)
+- [x] Tests: cache hit and miss, threshold boundary, invalidation, personalized bypass, rate limit trip, degradation paths. Evidence: tests/unit/test_cache_limits.py, tests/integration/test_cache_limits.py (13 tests)
 
 ## Out of scope
 - Embedding adapter (t-v1-llm-layer owns it).
