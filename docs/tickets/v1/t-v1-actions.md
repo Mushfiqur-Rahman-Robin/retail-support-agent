@@ -16,7 +16,7 @@ The three non-money action handlers with the confirmation gate on cancellation, 
 - [x] Address change handler: ByteKart pre-shipping only, parse and store, quote back, identical address no-op, shipped refusal with reason (EC-A-06), silence routed to handover (ED-09). Evidence: src/agents/handlers/address.py, tests/integration/test_actions.py::TestAddressChangeAction
 - [x] Multi-intent: unambiguous intents handled separately, ambiguous clarified (EC-A-12). Handover handler: record, confirmation reply, duplicates acked (EC-A-10), policy silent routes (ED-09). Evidence: src/agents/handlers/handover.py, src/agents/supervisor.py, tests/integration/test_actions.py::TestHandoverAndMultiIntent
 - [x] Order state updates audited with actor rule and policy version. Evidence: src/agents/supervisor.py audit writes, tests/integration/test_actions.py confirm and quote transitions
-- [x] Unit and integration tests: EC-A-01 to EC-A-14 named, confirmation gate paths (quote, affirm, duplicate, decline, lapse, re-quote), policy silence routes. Evidence: tests/unit/test_guardrails.py, tests/integration/test_actions.py (22 action tests covering EC-A-01 to EC-A-14)
+- [x] Unit and integration tests: EC-A-01 to EC-A-14 named, confirmation gate paths (quote, affirm, duplicate, decline, lapse, re-quote), policy silence routes. Evidence: tests/unit/test_guardrails.py, tests/integration/test_actions.py (21 action tests covering EC-A-01 to EC-A-14)
 
 ## Out of scope
 - Refund money path (t-v1-money).
@@ -26,7 +26,7 @@ The three non-money action handlers with the confirmation gate on cancellation, 
 - Cancel of a quarantined order fails closed (EC-A-11).
 
 ## Verification
-- [x] pytest green with EC-A named tests including confirmation paths. Evidence: pytest tests/integration/test_actions.py passed (full suite 453 passed, 1 skipped at final gate)
+- [x] pytest green with EC-A named tests including confirmation paths. Evidence: pytest tests/integration/test_actions.py passed (full suite 469 passed, 1 skipped at final gate)
 - [x] Integration: quote then affirm executes exactly once. Evidence: tests/integration/test_actions.py::TestCancelAction::test_cancellable_order_quotes_then_executes_once_on_affirmative
 
 ## Definition of Done

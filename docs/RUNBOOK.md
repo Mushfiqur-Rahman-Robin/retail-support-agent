@@ -53,7 +53,7 @@ Manual deployment from GitHub Actions: open the `Deploy` workflow, run it with `
 IMAGE_TAG=<sha> ./deploy/deploy.sh     # pull, migrate, health check, switch
 ```
 
-deploy.sh behavior: pull the image by tag, run migrations, start the new app container on the internal network, health check `/health` (must report the same SHA), then switch nginx upstream. Health failure after switch triggers automatic rollback to the previous tag. `.github/workflows/deploy.yml` repeats the health check from the workflow and runs `rollback.sh` on failure.
+deploy.sh behavior: pull the image by tag, run migrations, start the new app container on the internal network, health check `/health` (must report the same SHA), then switch nginx upstream. Health failure after switch triggers a non-recursive automatic rollback to the previous tag without overwriting `.previous_revision`. `.github/workflows/deploy.yml` passes `DEPLOY_PATH` through both remote calls, verifies the previous tag is healthy after a failure and explicitly restores it only when the automatic rollback did not succeed.
 
 ## 4. Rollback
 

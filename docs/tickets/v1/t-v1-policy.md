@@ -11,14 +11,14 @@ Policy versioning without redeploy: immutable versions with effective dates, a r
 
 ## Subtickets
 
-- [x] Publish endpoint (admin): content validation, effective_from validation, immutable insert, audit, future dates allowed (EC-P-08, EC-P-09). Evidence: src/api/policy_routes.py, src/policies/service.py, src/infrastructure/policy_repository.py, tests/integration/test_policy.py::TestPolicyApi
+- [x] Publish endpoint (admin): content validation, effective_from validation, immutable insert, audit, future dates allowed (EC-P-08, EC-P-09), tenant-scoped staff may publish only their own brand and foreign tenant attempts audit and return in-scope 404. Evidence: src/api/policy_routes.py, src/policies/service.py, src/infrastructure/policy_repository.py, tests/integration/test_policy.py::TestPolicyApi
 - [x] Resolver: newest effective_from <= decision time, tie break created_at then id (EC-P-11), in-flight decisions pinned (EC-P-12). Evidence: src/infrastructure/policy_repository.py, src/policies/service.py, tests/integration/test_policy.py::TestPolicyResolution
 - [x] Structured metadata extraction at publish: window days per category, damage hours, cancellation and address conditions, delivery estimates. Evidence: src/policies/facts.py, tests/unit/test_policy.py::TestPolicyParser
 - [x] Aurora notice semantics: sale item 3 days, others 10 days, sarees sale items in December (EV-13, EV-14). Evidence: src/policies/facts.py, tests/unit/test_policy.py, tests/integration/test_actions.py::TestPolicyQuestionsAndCache
 - [x] Seed versions loaded by the ingestion task (SEED-1 dependency). Evidence: src/cli/ingest.py, src/domain/ingestion.py, tests/integration/test_lookup.py policy resolution
 - [x] Cache namespace invalidation hook on publish (ED-32, EC-C-07). Evidence: src/api/policy_routes.py, tests/integration/test_policy.py::test_publish_invokes_cache_invalidation_hook
-- [x] Version listing endpoint (viewer+). Evidence: src/api/policy_routes.py, tests/integration/test_policy.py::TestPolicyApi
-- [x] Tests: EC-P-01 to EC-P-12 named, resolver ordering, publish validation, invalidation call. Evidence: tests/unit/test_policy.py, tests/integration/test_policy.py (10 tests)
+- [x] Version listing endpoint (viewer+) tenant-scoped for brand staff with audited 404 outside scope. Evidence: src/api/policy_routes.py, tests/integration/test_policy.py::TestPolicyApi
+- [x] Tests: EC-P-01 to EC-P-12 named, resolver ordering, publish validation, invalidation call. Evidence: tests/unit/test_policy.py, tests/integration/test_policy.py (13 tests)
 
 ## Out of scope
 - The semantic cache internals (t-v1-cache-limits).
