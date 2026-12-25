@@ -30,8 +30,8 @@ Tick only with evidence (file, commit, or test path). Every task maps to exactly
 
 ## Day 3: proof and release
 
-- [x] **EVL-1** Evaluation suite: 39 cases over HTTP, failure seam, report generation (t-v1-eval). Evidence: src/eval, docs/reports/eval-report.md (39/39, avg cost USD 0.000009), tests/unit/test_eval.py 17 passed, ED-44.
-- [x] **LOD-1** Load test: Locust scenarios with duplicates, out-of-order mix, approval race, invariant checks, report (t-v1-load). Evidence: load/, docs/reports/load-test-report.md (50 users, 3385 requests, p95 4100 ms, p99 4300 ms, 18.8% duplicates, 9.6% late out-of-order, all invariants PASS), ED-47, ED-49, ED-50.
+- [x] **EVL-1** Evaluation suite: 39 cases over HTTP, failure seam, report generation (t-v1-eval). Evidence: src/eval, docs/reports/eval-report.md (39/39, avg cost USD 0.000000 in the final provider quota fallback run), tests/unit/test_eval.py 20 passed, ED-44.
+- [x] **LOD-1** Load test: Locust scenarios with duplicates, out-of-order mix, approval race, invariant checks, report (t-v1-load). Evidence: load/, docs/reports/load-test-report.md (50 users, 3315 requests, p95 4100 ms, p99 5600 ms, 17.9% duplicates, 9.3% late out-of-order, all invariants PASS), ED-47, ED-49, ED-50.
 - [ ] **REL-1** Release: CI v2 eval gate, image publish, live deploy, rollback drill (t-v1-release).
 - [x] **CMP-1** Companion deliverables: SCALING.md, CODE_REVIEW.md, TEAM_PLAN.md, RELEASE_NOTES.md, POSTMORTEM.md (t-v1-companion). Evidence: docs/SCALING.md, docs/CODE_REVIEW.md, docs/TEAM_PLAN.md, docs/RELEASE_NOTES.md, docs/POSTMORTEM.md, docs/VIDEO_SCRIPT.md.
 - [x] **RDM-1** README verified on a fresh clone under 10 minutes, demo page polish, video script (t-v1-readme-demo). Evidence: fresh clone commit d46c75d, 45 second quickstart, pytest 469 passed 1 skipped, eval 39/39, load exit 0 (3316 requests, p95 4300 ms, p99 5500 ms), mkdocs strict pass, docs/VIDEO_SCRIPT.md.

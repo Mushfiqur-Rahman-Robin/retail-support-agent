@@ -44,6 +44,7 @@ Evidence: .github/workflows/cicd.yml.
 - [x] docker compose config validates both files (prod validated with placeholder envs, proving the :?required guards).
 - [x] CI v1 green on the pushed SHA. Evidence: GitHub Actions run 51664158238 on dev HEAD 817903a, all six jobs success (lint, types, security, tests with coverage gate, docs strict, image build and GHCR push).
 - [x] Local dev container smoke on the Day 1 completion tree: image builds, migrations and idempotent seeded ingestion run at startup, all four services become healthy, /health reports ok with database and Redis ok, /version reports the revision, and the security headers are present.
+- [x] Production compose startup ingestion smoke on the final audit tree: docker compose config resolves SEED_INGEST_ON_START to true for unset and blank values and to false when set to false, and the built image ran idempotent ingestion for unset, blank and true states while skipping ingestion for false. Evidence: temp prod compose config checks and docker run image smoke on 2026-12-25, tests/unit/test_architecture.py guards the quoted compose default, docker-compose.prod.yml app service command and environment.
 
 ## Definition of Done
 - [x] All subticket checkboxes checked with evidence

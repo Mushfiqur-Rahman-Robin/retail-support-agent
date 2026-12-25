@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Generated at | 2026-12-25T10:27:32.319990+00:00 |
+| Generated at | 2026-12-25T11:39:12.584065+00:00 |
 | Target service | http://localhost:8000 |
 | Concurrent users | 50 |
 | Spawn rate | 5 users/s |
@@ -11,15 +11,15 @@
 
 ## Webhook load
 
-- Requests: 3385
+- Requests: 3315
 - Failures: 0
 - Error rate: 0.00%
-- Throughput: 11.31 requests/s
+- Throughput: 11.07 requests/s
 - Latency p50: 3700.0 ms
 - Latency p95: 4100.0 ms
-- Latency p99: 4300.0 ms
-- Latency average: 2840.8 ms
-- Latency max: 5762.2 ms
+- Latency p99: 5600.0 ms
+- Latency average: 2943.7 ms
+- Latency max: 6610.8 ms
 
 ## Approval race
 
@@ -27,56 +27,55 @@
 - Requests: 4
 - Failures: 0
 - Error rate: 0.00%
-- Throughput: 9.86 requests/s
-- Latency p50: 290.0 ms
-- Latency p95: 310.0 ms
-- Latency p99: 310.0 ms
-- Latency average: 181.7 ms
-- Latency max: 314.5 ms
+- Throughput: 15.57 requests/s
+- Latency p50: 210.0 ms
+- Latency p95: 210.0 ms
+- Latency p99: 210.0 ms
+- Latency average: 121.7 ms
+- Latency max: 212.6 ms
 - Winning approval rows: 1
 - `approval_decided` audit rows: 1
 - `approval_attempt_conflict` audit rows: 1
 - `refund_execute` outbox jobs: 1
-- Race action final status: succeeded
+- Race action final status: failed
 
 ## Invariants
 
 | Invariant | Result | Detail |
 |---|---|---|
-| All events accounted | PASS | 2750 events, 2750 decisions, 0 received, 0 missing |
-| Zero cross tenant content | PASS | 2750 replies scanned, 0 finding(s) |
-| Zero double refunds | PASS | 98 orders checked, 96 ledger records, 0 finding(s) |
-| No stuck actions or outbox jobs | PASS | 98 actions, 0 pending, 0 pending outbox jobs after 4.06s |
-| Approval race serialized | PASS | approvals=1, decided=1, conflicts=1, outbox=1, final=succeeded |
-| Outbox and WAL health | PASS | outbox depth 0, oldest pending 0s, max dead tuples 82, WAL growth 21050840 bytes |
+| All events accounted | PASS | 2722 events, 2722 decisions, 0 received, 0 missing |
+| Zero cross tenant content | PASS | 2722 replies scanned, 0 finding(s) |
+| Zero double refunds | PASS | 97 orders checked, 93 ledger records, 0 finding(s) |
+| No stuck actions or outbox jobs | PASS | 97 actions, 0 pending, 0 pending outbox jobs after 0.03s |
+| Approval race serialized | PASS | approvals=1, decided=1, conflicts=1, outbox=1, final=failed |
+| Outbox and WAL health | PASS | outbox depth 0, oldest pending 0s, max dead tuples 359, WAL growth 22340328 bytes |
 | Error rate under threshold | PASS | 0.00% <= 1.00% |
 | Latency p95 under budget | PASS | 4100.0 ms <= 10000 ms |
-| Load mix target | PASS | 18.8% duplicate deliveries, 9.6% late out-of-order (targets 20% and 10%) |
-| Reply tail inside budget | PASS | p99 4300.0 ms <= 12000 ms |
+| Load mix target | PASS | 17.9% duplicate deliveries, 9.3% late out-of-order (targets 20% and 10%) |
+| Reply tail inside budget | PASS | p99 5600.0 ms <= 10000 ms |
 
 ## Load mix and event accounting
 
-- Unique events delivered: 2750
-- Events finalized as processed: 2201
-- Events finalized as duplicate: 549
+- Unique events delivered: 2722
+- Events finalized as processed: 2204
+- Events finalized as duplicate: 518
 - Events still received: 0
-- Events with decision rows: 2750
+- Events with decision rows: 2722
 - Events missing decisions: 0
 - Events with extra decisions: 0
-- Late out-of-order arrivals: 325
-- Duplicate deliveries: 635 (18.8% of requests, target 20.0%)
-- Late out-of-order arrivals: 325 (9.6% of requests, target 10.0%)
-- Action requests created: 98
-- Action outcomes: {'succeeded': 96, 'failed': 1, 'lapsed': 1}
-- Quiescence wait: 4.06 s
+- Duplicate deliveries: 593 (17.9% of requests, target 20.0%)
+- Late out-of-order arrivals: 308 (9.3% of requests, target 10.0%)
+- Action requests created: 97
+- Action outcomes: {'failed': 2, 'succeeded': 93, 'lapsed': 2}
+- Quiescence wait: 0.03 s
 
 ## Provider ledger and cross tenant scan
 
-- Action orders checked against provider ledger: 98
-- Succeeded actions: 96
-- Non-success actions: 2
-- Provider ledger records observed: 96
-- Replies scanned for foreign content: 2750
+- Action orders checked against provider ledger: 97
+- Succeeded actions: 93
+- Non-success actions: 4
+- Provider ledger records observed: 93
+- Replies scanned for foreign content: 2722
 
 ## Database health (ED-34)
 
@@ -84,11 +83,11 @@
 |---|---|
 | Pending plus claimed outbox rows | 0 |
 | Oldest pending outbox age (seconds) | 0 |
-| Dead tuples outbox | 82 |
-| Dead tuples events | 76 |
+| Dead tuples outbox | 104 |
+| Dead tuples events | 359 |
 | Dead tuples kpi_messages | 0 |
-| WAL growth (bytes) | 21050840 |
-| Database growth (bytes) | 7561216 |
+| WAL growth (bytes) | 22340328 |
+| Database growth (bytes) | 7725056 |
 
 ## Failures
 

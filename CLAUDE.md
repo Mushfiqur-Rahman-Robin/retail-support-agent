@@ -2,7 +2,7 @@
 
 An AI support agent for a retail group with three brands: Aurora (fashion), ByteKart (electronics), GreenLeaf (grocery). Customers write in Bangla, English and Banglish. The agent answers from that brand's policy and that customer's orders only, supports lookup, cancel, address change, refund request and handover, and moves money only through the bundled payment provider mock with human gates where the rules demand them.
 
-**Current status: implementation, Day 3 complete up to product owner gates.** The PRD (v1.0, approved 2026-12-24) and the approved doc set are the locked baseline. Day 2 and Day 3 code, reports, tests, workflows and companion documents are committed on dev; the U-19 history rewrite, live VPS deployment and rollback drill, and the OPENROUTER_API_KEY repository secret remain owner gates recorded in docs/TRACEABILITY_MATRIX.md. Do not invent implementation details that contradict docs/SPEC.md or docs/ARCHITECTURE.md.
+**Current status: implementation, Day 3 complete up to product owner gates.** The PRD (v1.0, approved 2026-12-24) and the approved doc set are the locked baseline. Day 2 and Day 3 code, reports, tests, workflows and companion documents are committed on dev. The U-19 history rewrite, live VPS deployment and rollback drill, and the OPENROUTER_API_KEY repository secret remain owner gates recorded in docs/TRACEABILITY_MATRIX.md. Do not invent implementation details that contradict docs/SPEC.md or docs/ARCHITECTURE.md.
 
 ---
 
@@ -15,7 +15,7 @@ An AI support agent for a retail group with three brands: Aurora (fashion), Byte
 | docs/ARCHITECTURE.md | How it fits together: component map, module boundaries, data flow, deployment view, review checklist (Section 9). |
 | docs/SYSTEM_DESIGN.md | ER and sequence diagrams (Mermaid, ED-35). |
 | docs/PLANNING.md | Phase gates, task breakdown, DoD, risks. |
-| docs/ENGINEERING_DECISIONS.md | ED-01 to ED-36 with rationale. New decisions take the next number. |
+| docs/ENGINEERING_DECISIONS.md | ED-01 to ED-50 with rationale. New decisions take the next number. |
 | docs/MUST_DO_CHECKS.md | Session checklist: standing instructions, verification gates, self-maintaining. |
 | docs/AI_TOOLING.md | AI tooling disclosure (U-20), updated as the build proceeds. |
 | .agents/personal-workflow/ | The product owner's standing behavioral demands, binding in every session. |

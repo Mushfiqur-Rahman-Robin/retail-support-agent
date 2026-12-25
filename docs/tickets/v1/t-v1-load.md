@@ -13,9 +13,9 @@ Locust scenarios proving 50 concurrent messages with duplicates, out-of-order ar
 
 - [x] locustfile.py: 50 webhook users, 20 percent duplicates, 10 percent out-of-order seq, approval race task (two approvers, one request). Evidence: load/locustfile.py WebhookUser and ApprovalRaceUser
 - [x] Duration configurable, default 5 minutes. Evidence: LOAD_DURATION_SECONDS default 300 in src/config/settings.py, load.run --duration-seconds override
-- [x] Post run invariant checks: zero double refunds, zero cross tenant content, all events accounted, no stuck pending actions, error rate under threshold. Evidence: load/invariants.py, load/report.py, docs/reports/load-test-report.md all invariants PASS (2750 events, 98 actions, 0 findings, load mix 18.8% duplicates and 9.6% late out-of-order, p99 4300 ms)
-- [x] WAL and outbox health check after the run (ED-34 product owner condition): queue depth bounded, no unbounded growth. Evidence: docs/reports/load-test-report.md outbox depth 0, dead tuples max 82, WAL growth 21050840 bytes, health thresholds in load/invariants.py
-- [x] Report: docs/reports/load-test-report.md with throughput, p50/p95/p99, error rate, invariants, reproduction command. Evidence: docs/reports/load-test-report.md generated 2026-12-25T10:27:32Z, 3385 requests, 11.31 req/s, p50 3700 ms, p95 4100 ms, p99 4300 ms, 0 errors
+- [x] Post run invariant checks: zero double refunds, zero cross tenant content, all events accounted, no stuck pending actions, error rate under threshold. Evidence: load/invariants.py, load/report.py, docs/reports/load-test-report.md all invariants PASS (2722 events, 97 actions, 0 findings, load mix 17.9% duplicates and 9.3% late out-of-order, p99 5600 ms)
+- [x] WAL and outbox health check after the run (ED-34 product owner condition): queue depth bounded, no unbounded growth. Evidence: docs/reports/load-test-report.md outbox depth 0, dead tuples max 359, WAL growth 22340328 bytes, health thresholds in load/invariants.py
+- [x] Report: docs/reports/load-test-report.md with throughput, p50/p95/p99, error rate, invariants, reproduction command. Evidence: docs/reports/load-test-report.md generated 2026-12-25T11:39:12Z, 3315 requests, 11.07 req/s, p50 3700 ms, p95 4100 ms, p99 5600 ms, 0 errors
 
 ## Out of scope
 - CI scheduling of the load test (release task decides, heavy runs stay manual or nightly).

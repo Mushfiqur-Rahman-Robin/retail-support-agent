@@ -106,6 +106,9 @@ Never hand edit schema or destroy volumes to fix migration drift. Stop and ask.
 9. Eligibility windows use the server decision date. Caller supplied sent_at is ordering metadata only and must never move a refund into an eligible window (ED-50).
 10. Recovery must be bounded. Unknown reconciliation ends in a staff-held failed state with a requeue path that reuses the same request row and immutable idempotency key. Every provider call in the recovery path records the same key (ED-50).
 11. Evaluation sequence state is keyed by (tenant, phone), and the load mix must not emit a seq 1 reset or gap hold while claiming the late arrival path. Measure realized duplicate and out-of-order shares in the report instead of asserting the target in prose only (ED-47, ED-50).
+12. Production compose interpolation and shell tests must agree on the default. Quote the env default and prove unset, blank, true and false behavior with a config check and an image smoke, because an empty documented .env.example value once skipped startup ingestion silently (ED-50).
+13. Under set -e, a failed docker compose up --wait exits before rollback unless the start call is wrapped. Test both start failure and health failure, and make the manual restore mode pass UPDATE_PREVIOUS_REVISION=false so a rejected tag never overwrites .previous_revision (ED-50).
+14. When a held attempt hits its bound, keep the stored attempt count at the bound. Provider call attempt numbering stays monotonic across a staff requeue, and seam ledger scans compare call keys against the action request idempotency key and fail on empty call sets (ED-50).
 
 ## 7. Self-maintenance protocol
 

@@ -26,7 +26,7 @@ The three non-money action handlers with the confirmation gate on cancellation, 
 - Cancel of a quarantined order fails closed (EC-A-11).
 
 ## Verification
-- [x] pytest green with EC-A named tests including confirmation paths. Evidence: pytest tests/integration/test_actions.py passed (full suite 469 passed, 1 skipped at final gate)
+- [x] pytest green with EC-A named tests including confirmation paths. Evidence: pytest tests/integration/test_actions.py passed (full suite 475 passed, 1 skipped at final gate)
 - [x] Integration: quote then affirm executes exactly once. Evidence: tests/integration/test_actions.py::TestCancelAction::test_cancellable_order_quotes_then_executes_once_on_affirmative
 
 ## Definition of Done
