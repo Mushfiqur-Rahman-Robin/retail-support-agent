@@ -56,7 +56,7 @@ def _vision_settings(make_settings: Any) -> Settings:
         Settings,
         make_settings(
             VISION_PROVIDER="openai_compatible",
-            VISION_API_KEY="unit-vision-key",
+            VISION_API_KEY="unit-vision-key",  # pragma: allowlist secret
             VISION_MODEL="vision-test-model",
             VISION_BASE_URL="https://vision.example/v1/",
         ),
@@ -68,7 +68,7 @@ def _asr_settings(make_settings: Any) -> Settings:
         Settings,
         make_settings(
             ASR_PROVIDER="openai_compatible",
-            ASR_API_KEY="unit-asr-key",
+            ASR_API_KEY="unit-asr-key",  # pragma: allowlist secret
             ASR_MODEL="asr-test-model",
             ASR_BASE_URL="https://asr.example/v1/",
         ),
