@@ -1,8 +1,15 @@
 {% extends "base.html" %}
 {% block content %}
-<section class="card narrow">
-  <h1>Access unavailable</h1>
-  <p class="error">Error {{ error_code }} (HTTP {{ status_code }}).</p>
-  <p><a href="/login">Staff login</a></p>
+<section class="error-shell">
+  <div class="card error-card">
+    <span class="error-code">{{ status_code }}</span>
+    <p class="eyebrow">{{ error_code }}</p>
+    <h1>Access unavailable</h1>
+    <p class="page-subtitle">{{ detail or "This page needs a valid staff session with sufficient permissions." }}</p>
+    <div class="error-actions">
+      <a class="btn btn-primary" href="/login">Staff sign in</a>
+      <a class="btn btn-secondary" href="/">Open demo</a>
+    </div>
+  </div>
 </section>
 {% endblock %}

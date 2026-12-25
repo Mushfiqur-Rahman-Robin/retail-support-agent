@@ -106,7 +106,7 @@ REPLAY_POLL_SECONDS: float = 0.25
 """How often a replay loser polls for the winner's committed decision."""
 
 REPLAY_WAIT_GRACE_SECONDS: float = 1.0
-"""Processing grace beyond the reorder window before a replay gives up."""
+"""Extra grace beyond the gap window and reply budget before a replay gives up."""
 
 ACTION_OUTCOME_PRIORITY: tuple[str, ...] = (
     "quoted",
@@ -491,7 +491,11 @@ async def _replay_stored_outcome(
     """
     envelope = context.envelope
     replay_deadline = datetime.now(UTC) + timedelta(
-        seconds=settings.reorder_window_seconds + REPLAY_WAIT_GRACE_SECONDS
+        seconds=(
+            settings.reorder_window_seconds
+            + settings.reply_latency_budget_s
+            + REPLAY_WAIT_GRACE_SECONDS
+        )
     )
     while True:
         async with engine.begin() as connection:

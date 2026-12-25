@@ -1,83 +1,151 @@
 {% extends "base.html" %}
 {% block content %}
+<div class="page-header page-header--split">
+  <div>
+    <p class="eyebrow">Refund operations</p>
+    <h1>Pending refund approvals</h1>
+    <p class="page-subtitle">Signed in as {{ principal.username }} ({{ principal.role.value }}){% if principal.tenant_code %} for {{ principal.tenant_code }}{% else %} for the group{% endif %}.</p>
+  </div>
+  <div class="header-actions">
+    <a class="btn btn-secondary" href="/analytics">Open analytics</a>
+  </div>
+</div>
+
+<div class="stat-grid">
+  <article class="stat-card">
+    <span class="stat-label">Pending queue</span>
+    <strong class="stat-value">{{ items|length }}</strong>
+    <span class="stat-hint">Refunds waiting for a decision</span>
+  </article>
+  <article class="stat-card">
+    <span class="stat-label">Pending value</span>
+    <strong class="stat-value">৳{{ "{:,}".format(pending_total_bdt) }}</strong>
+    <span class="stat-hint">Total BDT awaiting approval</span>
+  </article>
+  <article class="stat-card{% if pending_age_warning %} stat-card--warning{% endif %}">
+    <span class="stat-label">Oldest wait</span>
+    <strong class="stat-value">{{ oldest_pending_age_seconds }}s</strong>
+    <span class="stat-hint">Track pending age against the alert threshold</span>
+  </article>
+  <article class="stat-card{% if failed_items %} stat-card--danger{% endif %}">
+    <span class="stat-label">Held failures</span>
+    <strong class="stat-value">{{ failed_items|length }}</strong>
+    <span class="stat-hint">Failed refunds available for requeue</span>
+  </article>
+</div>
+
 <section class="card">
-  <h1>Pending refund approvals</h1>
-  <p class="muted">Signed in as {{ principal.username }} ({{ principal.role.value }}){% if principal.tenant_code %} for {{ principal.tenant_code }}{% endif %}.</p>
+  <div class="card-header">
+    <div>
+      <h2>Approval queue</h2>
+      <p class="muted">Approve above-limit refunds or reject with an optional note. Decisions are audited and one winner is guaranteed under concurrency.</p>
+    </div>
+    <span class="badge badge--neutral">{{ items|length }} pending</span>
+  </div>
+
   {% if items %}
-  <table class="table">
-    <thead>
-      <tr>
-        <th>Order</th>
-        <th>Customer</th>
-        <th>Amount BDT</th>
-        <th>Reason</th>
-        <th>Pending age</th>
-        <th>Action</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for item in items %}
-      <tr data-action-id="{{ item.id }}">
-        <td><strong>{{ item.order_id }}</strong><br><span class="muted">{{ item.item }}</span></td>
-        <td>{{ item.customer_phone_e164 }}</td>
-        <td>{{ item.amount_bdt }}</td>
-        <td>
-          {{ item.reason }}
-          {% if item.vision_verdict %}
-          <br><span class="badge" data-vision-verdict="{{ item.vision_verdict }}">photo: {{ item.vision_verdict }}{% if item.vision_reason %} ({{ item.vision_reason }}){% endif %}</span>
-          {% endif %}
-        </td>
-        <td>{{ item.pending_age_seconds }}s</td>
-        <td class="actions">
-          <input type="text" placeholder="Optional note" class="note" maxlength="500">
-          <button type="button" class="approve" data-id="{{ item.id }}">Approve</button>
-          <button type="button" class="reject" data-id="{{ item.id }}">Reject</button>
-          <a href="/api/v1/refunds/{{ item.id }}/provenance">Provenance</a>
-        </td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Order</th>
+          <th>Customer</th>
+          <th>Amount</th>
+          <th>Reason &amp; evidence</th>
+          <th>Pending age</th>
+          <th class="col-actions">Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in items %}
+        <tr data-action-id="{{ item.id }}">
+          <td data-label="Order">
+            <strong class="order-ref">{{ item.order_id }}</strong>
+            <span class="cell-sub">{{ item.item }}</span>
+            <span class="badge badge--brand">{{ item.tenant_code }}</span>
+          </td>
+          <td data-label="Customer"><span class="mono">{{ item.customer_phone_e164 }}</span></td>
+          <td data-label="Amount"><strong class="amount">৳{{ "{:,}".format(item.amount_bdt) }}</strong><span class="cell-sub">threshold ৳{{ "{:,}".format(item.threshold_bdt) }}</span></td>
+          <td data-label="Reason &amp; evidence">
+            <span>{{ item.reason }}</span>
+            {% if item.vision_verdict %}
+            <span class="badge badge--vision" data-vision-verdict="{{ item.vision_verdict }}">photo: {{ item.vision_verdict }}{% if item.vision_reason %} ({{ item.vision_reason }}){% endif %}</span>
+            {% endif %}
+          </td>
+          <td data-label="Pending age"><span class="age" data-seconds="{{ item.pending_age_seconds }}">{{ item.pending_age_seconds }}s</span></td>
+          <td data-label="Action" class="actions">
+            <input type="text" placeholder="Optional note" class="note input-compact" maxlength="500" aria-label="Decision note for {{ item.order_id }}">
+            <div class="action-row">
+              <button type="button" class="btn btn-sm btn-success approve" data-id="{{ item.id }}">Approve</button>
+              <button type="button" class="btn btn-sm btn-danger-soft reject" data-id="{{ item.id }}">Reject</button>
+              <a class="btn btn-sm btn-ghost" href="/approvals/{{ item.id }}/provenance">Provenance</a>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
   {% else %}
-  <p>No pending refund approvals.</p>
+  <div class="empty-state">
+    <span class="empty-state-icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M9 11.5 11.2 14 15.5 9.5M12 3.5l7 3v5.2c0 4.3-2.8 7.6-7 9.3-4.2-1.7-7-5-7-9.3V6.5l7-3Z" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </span>
+    <strong>No pending refund approvals</strong>
+    <p>The queue is clear. New above-limit refund requests will appear here.</p>
+  </div>
   {% endif %}
-  <p id="decision-status" class="muted" role="status"></p>
+  <p id="decision-status" class="status-message" role="status" aria-live="polite"></p>
 </section>
+
 {% if failed_items %}
 <section class="card">
-  <h2>Failed refunds held for staff</h2>
-  <p class="muted">Requeue starts a new run of the same request with the same idempotency key.</p>
-  <table class="table">
-    <thead>
-      <tr>
-        <th>Order</th>
-        <th>Customer</th>
-        <th>Amount BDT</th>
-        <th>Reason</th>
-        <th>Action</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for item in failed_items %}
-      <tr data-action-id="{{ item.id }}">
-        <td><strong>{{ item.order_id }}</strong><br><span class="muted">{{ item.item }}</span></td>
-        <td>{{ item.customer_phone_e164 }}</td>
-        <td>{{ item.amount_bdt }}</td>
-        <td>
-          {{ item.reason }}
-          {% if item.vision_verdict %}
-          <br><span class="badge" data-vision-verdict="{{ item.vision_verdict }}">photo: {{ item.vision_verdict }}{% if item.vision_reason %} ({{ item.vision_reason }}){% endif %}</span>
-          {% endif %}
-        </td>
-        <td class="actions">
-          <input type="text" placeholder="Optional requeue note" class="note" maxlength="500">
-          <button type="button" class="requeue" data-id="{{ item.id }}">Requeue</button>
-          <a href="/api/v1/refunds/{{ item.id }}/provenance">Provenance</a>
-        </td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
+  <div class="card-header">
+    <div>
+      <h2>Failed refunds held for staff</h2>
+      <p class="muted">Requeue starts a new run of the same request with the same immutable idempotency key.</p>
+    </div>
+    <span class="badge badge--danger">{{ failed_items|length }} held</span>
+  </div>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Order</th>
+          <th>Customer</th>
+          <th>Amount</th>
+          <th>Reason &amp; evidence</th>
+          <th class="col-actions">Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in failed_items %}
+        <tr data-action-id="{{ item.id }}">
+          <td data-label="Order">
+            <strong class="order-ref">{{ item.order_id }}</strong>
+            <span class="cell-sub">{{ item.item }}</span>
+            <span class="badge badge--brand">{{ item.tenant_code }}</span>
+          </td>
+          <td data-label="Customer"><span class="mono">{{ item.customer_phone_e164 }}</span></td>
+          <td data-label="Amount"><strong class="amount">৳{{ "{:,}".format(item.amount_bdt) }}</strong></td>
+          <td data-label="Reason &amp; evidence">
+            <span>{{ item.reason }}</span>
+            {% if item.vision_verdict %}
+            <span class="badge badge--vision" data-vision-verdict="{{ item.vision_verdict }}">photo: {{ item.vision_verdict }}{% if item.vision_reason %} ({{ item.vision_reason }}){% endif %}</span>
+            {% endif %}
+          </td>
+          <td data-label="Action" class="actions">
+            <input type="text" placeholder="Optional requeue note" class="note input-compact" maxlength="500" aria-label="Requeue note for {{ item.order_id }}">
+            <div class="action-row">
+              <button type="button" class="btn btn-sm btn-secondary requeue" data-id="{{ item.id }}">Requeue</button>
+              <a class="btn btn-sm btn-ghost" href="/approvals/{{ item.id }}/provenance">Provenance</a>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
 </section>
 {% endif %}
 {% endblock %}

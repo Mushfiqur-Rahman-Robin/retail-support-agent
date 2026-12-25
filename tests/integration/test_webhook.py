@@ -416,6 +416,7 @@ class TestOrdering:
         application = create_app()
         payload = _event("w-race-e1", 2, "message for the race", phone=_run_phone("19"))
         async with application.router.lifespan_context(application):
+            application.state.llm_client = offline_llm
             transport = httpx.ASGITransport(app=application)
             async with httpx.AsyncClient(
                 transport=transport, base_url="http://test"

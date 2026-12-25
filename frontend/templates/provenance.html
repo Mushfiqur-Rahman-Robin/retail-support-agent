@@ -1,0 +1,160 @@
+{% extends "base.html" %}
+{% block content %}
+{% set action = provenance.action_request %}
+{% set decision = provenance.decision %}
+<div class="page-header page-header--split">
+  <div>
+    <p class="eyebrow">Audit trail</p>
+    <h1>Refund provenance</h1>
+    <p class="page-subtitle">{{ action.order_id }} · {{ action.tenant_code }} · final state <strong>{{ provenance.final_state }}</strong></p>
+  </div>
+  <div class="header-actions">
+    <a class="btn btn-secondary" href="/approvals">Back to approvals</a>
+  </div>
+</div>
+
+<div class="stat-grid">
+  <article class="stat-card">
+    <span class="stat-label">Amount</span>
+    <strong class="stat-value">৳{{ "{:,}".format(action.amount_bdt) }}</strong>
+    <span class="stat-hint">{{ action.type }} · {{ action.status }}</span>
+  </article>
+  <article class="stat-card">
+    <span class="stat-label">Customer</span>
+    <strong class="stat-value mono">{{ action.customer_phone_e164 }}</strong>
+    <span class="stat-hint">Identity scoped to {{ action.tenant_code }}</span>
+  </article>
+  <article class="stat-card">
+    <span class="stat-label">Attempts</span>
+    <strong class="stat-value">{{ action.attempts }}</strong>
+    <span class="stat-hint">Immutable key <span class="mono">{{ action.idempotency_key[:18] }}…</span></span>
+  </article>
+  <article class="stat-card">
+    <span class="stat-label">Policy version</span>
+    <strong class="stat-value">#{{ action.policy_version_id }}</strong>
+    <span class="stat-hint">{{ provenance.policy_version.version if provenance.policy_version else "unresolved" }}</span>
+  </article>
+</div>
+
+<div class="provenance-grid">
+  <section class="card">
+    <div class="card-header"><h2>Refund request</h2></div>
+    <dl class="meta-list">
+      <div><dt>Action id</dt><dd class="mono">{{ action.id }}</dd></div>
+      <div><dt>Order</dt><dd>{{ action.order_id }} · {{ provenance.order.item if provenance.order else "order record unavailable" }}</dd></div>
+      <div><dt>Reason</dt><dd>{{ action.reason }}</dd></div>
+      <div><dt>Status</dt><dd><span class="badge badge--neutral">{{ action.status }}</span></dd></div>
+      <div><dt>Requesting event</dt><dd>{{ provenance.requesting_event.event_id if provenance.requesting_event else "unavailable" }}</dd></div>
+      {% if action.vision_verdict %}
+      <div><dt>Photo check</dt><dd><span class="badge badge--vision">{{ action.vision_verdict }}</span> {{ action.vision_reason or "" }}</dd></div>
+      {% endif %}
+    </dl>
+  </section>
+
+  <section class="card">
+    <div class="card-header"><h2>Decision</h2></div>
+    {% if decision %}
+    <dl class="meta-list">
+      <div><dt>Decision id</dt><dd>dec_{{ decision.id }}</dd></div>
+      <div><dt>Intent</dt><dd>{{ decision.intent }}</dd></div>
+      <div><dt>Language</dt><dd>{{ decision.language }} · confidence {{ decision.language_confidence }}</dd></div>
+      <div><dt>Outcome</dt><dd>{{ decision.outcome }}</dd></div>
+      <div><dt>Guardrails</dt><dd>in: {{ decision.guardrail_in }} · out: {{ decision.guardrail_out }}</dd></div>
+      <div><dt>Reply</dt><dd class="reply-quote">{{ decision.reply }}</dd></div>
+    </dl>
+    {% else %}
+    <p class="muted">No decision record found for this request.</p>
+    {% endif %}
+  </section>
+</div>
+
+<section class="card">
+  <div class="card-header">
+    <div>
+      <h2>Approvals</h2>
+      <p class="muted">Staff decisions recorded with actor, note and request version.</p>
+    </div>
+    <span class="badge badge--neutral">{{ provenance.approvals|length }}</span>
+  </div>
+  {% if provenance.approvals %}
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead><tr><th>Staff</th><th>Decision</th><th>Note</th><th>Version</th><th>When</th></tr></thead>
+      <tbody>
+        {% for approval in provenance.approvals %}
+        <tr>
+          <td>{{ approval.staff_username }}</td>
+          <td><span class="badge {% if approval.decision == 'approved' %}badge--success{% else %}badge--danger{% endif %}">{{ approval.decision }}</span></td>
+          <td>{{ approval.note or "—" }}</td>
+          <td>{{ approval.request_version }}</td>
+          <td class="mono small">{{ approval.created_at }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="muted">No staff approval recorded.</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <div class="card-header">
+    <div>
+      <h2>Provider calls</h2>
+      <p class="muted">Every attempt carries the same immutable idempotency key.</p>
+    </div>
+    <span class="badge badge--neutral">{{ provenance.provider_calls|length }}</span>
+  </div>
+  {% if provenance.provider_calls %}
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead><tr><th>Attempt</th><th>Outcome</th><th>HTTP</th><th>Refund id</th><th>Latency</th><th>Key</th></tr></thead>
+      <tbody>
+        {% for call in provenance.provider_calls %}
+        <tr>
+          <td>{{ call.attempt }}</td>
+          <td><span class="badge badge--neutral">{{ call.outcome }}</span></td>
+          <td>{{ call.http_status if call.http_status is not none else "—" }}</td>
+          <td class="mono small">{{ call.refund_id or "—" }}</td>
+          <td>{{ call.latency_ms }} ms</td>
+          <td class="mono small">{{ call.idempotency_key }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="muted">No provider call yet. The worker advances the request after the gate passes.</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <div class="card-header">
+    <div>
+      <h2>Audit timeline</h2>
+      <p class="muted">Append only transition history for this refund.</p>
+    </div>
+    <span class="badge badge--neutral">{{ provenance.audit_events|length }}</span>
+  </div>
+  {% if provenance.audit_events %}
+  <ol class="timeline">
+    {% for event in provenance.audit_events %}
+    <li class="timeline-item">
+      <span class="timeline-dot" aria-hidden="true"></span>
+      <div class="timeline-body">
+        <div class="timeline-head">
+          <strong>{{ event.action }}</strong>
+          <span class="muted small mono">{{ event.created_at }}</span>
+        </div>
+        <p class="small muted">{{ event.actor_type }} · {{ event.actor_id }}</p>
+        <pre class="code-block">{{ event.payload|tojson(indent=2) }}</pre>
+      </div>
+    </li>
+    {% endfor %}
+  </ol>
+  {% else %}
+  <p class="muted">No audit events recorded.</p>
+  {% endif %}
+</section>
+{% endblock %}

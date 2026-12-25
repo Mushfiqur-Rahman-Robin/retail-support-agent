@@ -340,7 +340,7 @@ class TestAnalyticsSummary:
         assert metrics["cache_hit_rate"] == pytest.approx(0.4)
         assert metrics["fallback_usage_rate"] == pytest.approx(0.2)
         assert metrics["fallback_count"] == 1
-        assert metrics["error_rate"] == pytest.approx(0.4)
+        assert metrics["error_rate"] == pytest.approx(0.2)
         assert [alert["code"] for alert in metrics["alerts"]] == ["error_rate"]
         assert body["total"]["alerts"] == []
 
@@ -377,7 +377,98 @@ class TestAnalyticsSummary:
         assert 'data-alert-code="cost_per_message"' in page.text
         assert 'data-alert-code="pending_approval_age"' in page.text
 
-    def test_error_rate_counts_distinct_failed_messages_not_calls(
+    def test_error_rate_counts_failed_refund_and_held_refund_in_isolation(
+        self, analytics_client: TestClient
+    ) -> None:
+        phone = normalize_bangladeshi_phone(_fresh_phone())
+        event_ids = [
+            _insert_event(
+                f"anl-rate-{uuid.uuid4().hex[:8]}-{i}", ANALYTICS_TENANT, phone
+            )
+            for i in range(4)
+        ]
+        for event_db_id in event_ids:
+            _insert_kpi(event_db_id, ANALYTICS_TENANT, 100, 0.001, outcome="answered")
+        order_tenant, order_phone, order_id = _create_order(
+            tenant=ANALYTICS_TENANT,
+            item="Rate test item",
+            total=1500,
+            status="delivered",
+            payment="card",
+            phone=phone,
+        )
+        assert order_tenant == ANALYTICS_TENANT and order_phone == phone
+        failed_action_id = str(uuid.uuid4())
+        _query(
+            "INSERT INTO action_requests (id, tenant_code, order_tenant_code, "
+            "order_id, customer_phone_e164, type, amount_bdt, reason, status, "
+            "idempotency_key, threshold_bdt, requesting_event_id, policy_version_id) "
+            "VALUES (CAST(:id AS uuid), :tenant, :tenant, :order_id, :phone, "
+            "'refund', 1500, 'damaged', 'failed', :key, 2000, :event, 1)",
+            {
+                "id": failed_action_id,
+                "tenant": ANALYTICS_TENANT,
+                "order_id": order_id,
+                "phone": phone,
+                "key": f"k-{uuid.uuid4().hex}",
+                "event": event_ids[0],
+            },
+        )
+        held_action_id = str(uuid.uuid4())
+        _query(
+            "INSERT INTO action_requests (id, tenant_code, order_tenant_code, "
+            "order_id, customer_phone_e164, type, amount_bdt, reason, status, "
+            "idempotency_key, threshold_bdt, requesting_event_id, policy_version_id) "
+            "VALUES (CAST(:id AS uuid), :tenant, :tenant, :order_id, :phone, "
+            "'refund', 1500, 'damaged', 'succeeded', :key, 2000, :event, 1)",
+            {
+                "id": held_action_id,
+                "tenant": ANALYTICS_TENANT,
+                "order_id": order_id,
+                "phone": phone,
+                "key": f"k-{uuid.uuid4().hex}",
+                "event": event_ids[1],
+            },
+        )
+        _query(
+            "INSERT INTO audit_events (actor_type, actor_id, tenant_code, "
+            "action_request_id, action, payload) VALUES "
+            "('system', 'worker', :tenant, CAST(:id AS uuid), "
+            "'refund_held_for_staff', '{}'::jsonb)",
+            {"tenant": ANALYTICS_TENANT, "id": held_action_id},
+        )
+        decision_rows = _query(
+            "INSERT INTO decisions (event_id, tenant_code, intent, language, "
+            "language_confidence, prompt_versions, steps, guardrail_in, "
+            "guardrail_out, outcome, reply) VALUES "
+            "(:event_id, :tenant, 'order_status', 'en', 0.9, '{}'::jsonb, "
+            "'[]'::jsonb, 'pass', 'pass', 'answered', 'ok') RETURNING id",
+            {"event_id": event_ids[2], "tenant": ANALYTICS_TENANT},
+        )
+        decision_id = int(str(decision_rows[0][0]))
+        for _ in range(5):
+            _query(
+                "INSERT INTO llm_usage (decision_id, call_type, provider, model, "
+                "prompt_version, prompt_tokens, completion_tokens, cached_tokens, "
+                "cost_usd, latency_ms, outcome) VALUES "
+                "(:decision_id, 'intent', 'openrouter', 'model-a', 'v1', 1, 1, 0, "
+                "0, 1, 'failed')",
+                {"decision_id": decision_id},
+            )
+        token = _login(analytics_client, "analyst")
+        response = analytics_client.get(
+            "/api/v1/analytics/summary?window=24h",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert response.status_code == 200, response.text
+        metric = response.json()["brands"][ANALYTICS_TENANT]
+        assert metric["messages"] == 4
+        assert metric["error_rate"] == pytest.approx(0.5)
+        assert metric["failures_by_kind"]["refund_failed"] == 1
+        assert metric["failures_by_kind"]["refund_held"] == 1
+        assert metric["failures_by_kind"]["llm_failed"] == 5
+
+    def test_error_rate_counts_user_visible_errors_not_degraded_model_calls(
         self, analytics_client: TestClient
     ) -> None:
         _seed_analytics_fixture()
@@ -406,8 +497,10 @@ class TestAnalyticsSummary:
         )
         assert response.status_code == 200, response.text
         metric = response.json()["brands"][ANALYTICS_TENANT]
-        assert metric["error_rate"] == pytest.approx(0.4)
+        assert metric["error_rate"] == pytest.approx(0.2)
         assert metric["error_rate"] <= 1.0
+        assert metric["failures_by_kind"]["llm_failed"] == 11
+        assert metric["failures_by_kind"]["llm_timeout"] == 1
 
     def test_summary_requires_auth_and_validates_window(
         self, analytics_client: TestClient
@@ -415,12 +508,13 @@ class TestAnalyticsSummary:
         unauth = analytics_client.get("/api/v1/analytics/summary")
         assert unauth.status_code == 401
         token = _login(analytics_client, "analyst")
-        invalid = analytics_client.get(
-            "/api/v1/analytics/summary?window=bad",
-            headers={"Authorization": f"Bearer {token}"},
-        )
-        assert invalid.status_code == 400
-        assert invalid.json()["error"] == "validation_failed"
+        for bad_window in ("bad", "999999999999999999999d"):
+            invalid = analytics_client.get(
+                f"/api/v1/analytics/summary?window={bad_window}",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            assert invalid.status_code == 400
+            assert invalid.json()["error"] == "validation_failed"
 
     def test_summary_is_tenant_scoped_for_brand_viewer(
         self, analytics_client: TestClient
@@ -607,6 +701,42 @@ class TestProvenanceAndDecisionAudit:
         )
         assert decision_body["audit_events"]
 
+    def test_provenance_page_renders_the_chain_and_is_scoped(
+        self, analytics_client: TestClient
+    ) -> None:
+        assert analytics_client.app is not None
+        application = cast(Any, analytics_client.app)
+        offline = application.state.llm_client
+        action_id, _decision_id, order_id = self._make_succeeded_refund(
+            analytics_client, offline
+        )
+        unauth = analytics_client.get(f"/approvals/{action_id}/provenance")
+        assert unauth.status_code == 401
+        auditor_token = _login(analytics_client, "auditor")
+        headers = {"Authorization": f"Bearer {auditor_token}"}
+        page = analytics_client.get(
+            f"/approvals/{action_id}/provenance", headers=headers
+        )
+        assert page.status_code == 200, page.text
+        assert "Refund provenance" in page.text
+        assert order_id in page.text
+        assert "Audit timeline" in page.text
+        assert "refund_request_created" in page.text
+        scoped_token = _login(analytics_client, "analyst")
+        foreign = analytics_client.get(
+            f"/approvals/{action_id}/provenance",
+            headers={"Authorization": f"Bearer {scoped_token}"},
+        )
+        assert foreign.status_code == 404
+        assert "not_found_in_scope" in foreign.text
+        audits = _query(
+            "SELECT count(*) FROM audit_events WHERE actor_id = 'analyst' "
+            "AND action = 'provenance_attempt_not_found' "
+            "AND payload->>'resource_id' = :resource_id",
+            {"resource_id": action_id},
+        )
+        assert int(str(audits[0][0])) >= 1
+
     def test_foreign_scope_and_malformed_ids_return_404_and_audit(
         self, analytics_client: TestClient
     ) -> None:
@@ -671,6 +801,8 @@ class TestAnalyticsPage:
         assert "Fixed changes" in text_body
         assert "185" in text_body
         tenant_token = _login(analytics_client, "analyst")
+        assert "Brand performance" in text_body
+        assert "Sign out" in text_body
         tenant_page = analytics_client.get(
             "/analytics", headers={"Authorization": f"Bearer {tenant_token}"}
         )
@@ -678,3 +810,32 @@ class TestAnalyticsPage:
         assert "Ingestion report is available to group scope staff." in tenant_page.text
         assert "Fixed changes" not in tenant_page.text
         assert "185" not in tenant_page.text
+        window_page = analytics_client.get(
+            "/analytics?window=7d", headers={"Authorization": f"Bearer {tenant_token}"}
+        )
+        assert window_page.status_code == 200
+        assert "Window 7d" in window_page.text
+        for bad_window in ("bad", "999999999999999999999d"):
+            fallback_page = analytics_client.get(
+                f"/analytics?window={bad_window}",
+                headers={"Authorization": f"Bearer {tenant_token}"},
+            )
+            assert fallback_page.status_code == 200
+            assert "Window 24h" in fallback_page.text
+        spaced_page = analytics_client.get(
+            "/analytics?window=%207d%20",
+            headers={"Authorization": f"Bearer {tenant_token}"},
+        )
+        assert spaced_page.status_code == 200
+        assert "Window 7d" in spaced_page.text
+        demo = analytics_client.get("/")
+        assert demo.status_code == 200
+        assert "Support inbox" in demo.text
+        assert "chat-form" in demo.text
+        login = analytics_client.get("/login")
+        assert login.status_code == 200
+        assert "login-form" in login.text
+        analytics_client.cookies.clear()
+        denied = analytics_client.get("/approvals")
+        assert denied.status_code == 401
+        assert "Access unavailable" in denied.text
