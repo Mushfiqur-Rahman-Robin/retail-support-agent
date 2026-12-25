@@ -24,7 +24,7 @@ A README that takes a fresh clone to a running full stack in under 10 minutes, a
 
 ## Verification
 - [x] Timed fresh-clone run under 10 minutes. Evidence: clone, env from .env.example, uv sync --extra dev, docker compose up -d --build, health, home/login pages, webhook curl, staff login and analytics/approvals pages completed in 57 seconds on 2026-12-25
-- [x] Demo page usable with the seed events. Evidence: fresh clone webhook e01 ORD-2001 returned status processed, language banglish, one action and a reply; home and staff pages returned HTTP 200
+- [x] Demo page usable with the seed events. Evidence: fresh clone webhook e01 ORD-2001 returned status processed, language banglish, one action and a reply. Home and staff pages returned HTTP 200
 
 ## Definition of Done
 - [x] All subticket checkboxes checked with evidence
