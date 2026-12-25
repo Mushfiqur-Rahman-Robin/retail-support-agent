@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from src.config import Settings
 from src.config.enums import LlmProvider
 from src.config.pricing import cost_usd, find_pricing, round_usd_cost
+from src.domain.failure_seam import FailureSeam, current_failure_seam
 from src.domain.ports import (
     AllProvidersDownError,
     ChatMessage,
@@ -214,6 +215,14 @@ class LlmClient:
         output_schema: dict[str, object] | None,
     ) -> CompletionResult:
         """Run primary then fallback, then fail typed (FR-18)."""
+        seam = current_failure_seam()
+        if seam is not None and seam in {
+            FailureSeam.LLM_PRIMARY_DOWN,
+            FailureSeam.LLM_ALL_DOWN,
+        }:
+            raise AllProvidersDownError(
+                f"failure seam {seam.value} active for {prompt.prompt_id}"
+            )
         try:
             return await self._complete_on(
                 self._primary,

@@ -1,1 +1,1 @@
-Order {order_id} ({item}) er {amount_bdt} taka refund request record kora hoyeche ebong staff approval er jonno pending ache. Refund jabe {refund_method}.
+Order {order_id} ({item}) er puro {amount_bdt} taka refund request record kora hoyeche ebong staff approval er jonno pending ache. Refund jabe {refund_method}.

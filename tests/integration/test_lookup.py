@@ -212,13 +212,10 @@ class TestOrderLookup:
         assert "ord-1000" in reply
         assert "shipped" in reply
 
-    def test_model_down_falls_back_to_clarify(
+    def test_model_down_answers_transactional_lookup_from_store_facts(
         self, client: TestClient, offline_llm: OfflineLlmClient
     ) -> None:
-        """EC-F-04: extraction failure fails closed to the clarify template."""
-        from src.domain.language import Language
-        from src.domain.templates import render_template
-
+        """AC-18.2: a model outage still answers order status from facts."""
         _ = offline_llm
         body = _post(
             client,
@@ -230,5 +227,7 @@ class TestOrderLookup:
             ),
         )
         assert body["language"] == "en"
-        assert body["reply"] == render_template("clarify", Language.EN)
+        reply = str(body["reply"]).lower()
+        assert "ord-1000" in reply
+        assert "shipped" in reply
         assert body["actions"] == []
