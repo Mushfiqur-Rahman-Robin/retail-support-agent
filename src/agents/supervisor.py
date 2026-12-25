@@ -23,6 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from src.agents.budget import ReplyBudgetLlmClient
 from src.agents.handlers.address import handle_address_change
 from src.agents.handlers.cancel import handle_cancel
 from src.agents.handlers.common import (
@@ -272,6 +273,9 @@ async def process_delivery(
     with telemetry_session(settings.default_llm_provider.value):
         if llm_client is not None:
             llm_client.reset_budget()
+            llm_client = ReplyBudgetLlmClient(
+                llm_client, float(settings.reply_latency_budget_s)
+            )
         context = PipelineContext(envelope=envelope)
         masked_phone = mask_phone(envelope.phone_e164)
         set_span_attributes(tenant=envelope.tenant_code, phone_masked=masked_phone)

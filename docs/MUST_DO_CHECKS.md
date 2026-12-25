@@ -93,6 +93,16 @@ Never hand edit schema or destroy volumes to fix migration drift. Stop and ask.
 9. Every provider or external adapter converts malformed 200 payloads and accounting errors into its typed failure before the client chain decides on fallback, so no vendor JSON error escapes as an unhandled 500.
 10. Failed external calls still carry their retry counts into telemetry and KPI rows, never a hardcoded zero, and a fresh re-audit after a fix pass is required before calling a day complete.
 
+## 6c. Session lessons (2026-12-25, Day 2 and Day 3 implementation)
+
+1. Integration tests share the compose Postgres and Redis. A dev app container with WORKER_ENABLED=true polls the same outbox and will process rows created by integration tests, causing false failures or races. Stop the dev app container while pytest runs, or point tests at a dedicated stack.
+2. A per call timeout does not bound total reply latency across a fallback chain. The reply budget must wrap the whole model chain with an outer deadline, discard slow results, log the discard and fall back to deterministic templates (FR-18, AC-18.3).
+3. Load test stop is a boundary too: Locust can stop while requests are in flight or refund quotes await confirmation. The harness must wait for in flight events and settle open quotes before asserting no stuck actions.
+4. Out of order load traffic uses the FR-03 late arrival path so the bounded gap hold does not distort the normal path p95 budget. The gap hold itself is covered by integration ordering tests.
+5. SQLAlchemy expanding IN clauses need explicit bindparam(expanding=True) in raw text statements. A live chaos drill caught this in cleanup before the report was called final.
+6. Run every report generating harness live before committing its report and never reuse a report generated before a code change that affects the path.
+7. A database connection pool smaller than the concurrency target queues requests while handlers hold transactions across model calls. Keep DB_POOL_SIZE and DB_MAX_OVERFLOW at or above the load target (ED-49).
+
 ## 7. Self-maintenance protocol
 
 This file updates itself in the same session a new repeated instruction appears, and prunes what no longer applies. The PRD's U-14 (ask before every push), U-19 (publishable repo), U-20 (AI tooling disclosure upkeep) and the key-name-only secret rule are examples of instructions that arrived in session and became standing.

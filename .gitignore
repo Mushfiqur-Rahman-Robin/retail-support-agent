@@ -216,8 +216,10 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
-# Logs (the seed incident log under data/seed/ must stay committed, ED-06)
+# Logs (the seed incident log and the committed chaos drill report stay tracked)
 *.log
+!data/seed/incident/worker.log
+!docs/reports/chaos-drill.log
 !data/seed/**
 
 # Custom

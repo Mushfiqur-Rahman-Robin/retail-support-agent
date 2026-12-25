@@ -11,13 +11,13 @@ The evaluation gate in CI, image publish by SHA, live deployment on the VPS subd
 
 ## Subtickets
 
-- [ ] CI v2: eval job runs the suite against a composed stack with the OPENROUTER_API_KEY secret, blocks the release pipeline on failure, skips visibly without the secret.
-- [ ] deploy.yml: manual workflow with image tag input, SSH deploy, health check, automatic rollback to the previous tag on health failure.
-- [ ] Image publish to GHCR by commit SHA from CI v1 (already building) verified pullable on the host.
-- [ ] deploy/deploy.sh executed on the host: pull, migrate, health check, switch, verify /health revision.
-- [ ] Rollback drill: redeploy the previous tag once, verify health and revision, document in the runbook.
-- [ ] Live URL up with TLS on the subdomain (product owner provides host and DNS, ED-05).
-- [ ] The product owner adds the OPENROUTER_API_KEY repository secret before this task.
+- [x] CI v2: eval job runs the suite against a composed stack with the OPENROUTER_API_KEY secret, blocks the release pipeline on failure, skips visibly without the secret. Evidence: .github/workflows/cicd.yml eval job starts Postgres and Redis services, creates ephemeral eval staff, starts mock payments and app with failure seam, runs python -m src.eval.run, skips with notice and job summary when the secret is absent, build needs eval
+- [x] deploy.yml: manual workflow with image tag input, SSH deploy, health check, automatic rollback to the previous tag on health failure. Evidence: .github/workflows/deploy.yml validates 40 character tag, configures SSH, runs deploy/deploy.sh, verifies local and optional LIVE_URL health revision, runs rollback.sh on failure, YAML parsed with PyYAML
+- [ ] Image publish to GHCR by commit SHA from CI v1 (already building) verified pullable on the host. (owner gate: requires push approval plus VPS host access)
+- [ ] deploy/deploy.sh executed on the host: pull, migrate, health check, switch, verify /health revision. (owner gate: VPS host, DNS subdomain and deploy secrets not provided)
+- [ ] Rollback drill: redeploy the previous tag once, verify health and revision, document in the runbook. (owner gate: needs live deployed host)
+- [ ] Live URL up with TLS on the subdomain (product owner provides host and DNS, ED-05). (owner gate: VPS and DNS owner input)
+- [ ] The product owner adds the OPENROUTER_API_KEY repository secret before this task. (owner gate: repository secret)
 
 ## Out of scope
 - Bonus stretch work.
@@ -27,10 +27,10 @@ The evaluation gate in CI, image publish by SHA, live deployment on the VPS subd
 - Health check failure after switch: automatic rollback.
 
 ## Verification
-- [ ] CI green including the eval gate on the released SHA.
-- [ ] Live /health reports the revision.
-- [ ] Rollback demonstrated and documented.
+- [ ] CI green including the eval gate on the released SHA. (owner gate: push approval and OPENROUTER_API_KEY repository secret)
+- [ ] Live /health reports the revision. (owner gate: live deployment not performed)
+- [ ] Rollback demonstrated and documented. (owner gate: live rollback drill blocked on VPS)
 
 ## Definition of Done
 - [ ] All subticket checkboxes checked with evidence
-- [ ] A failing evaluation demonstrably blocks a release
+- [ ] A failing evaluation demonstrably blocks a release (owner gate: needs CI run on pushed SHA, job wiring added in .github/workflows/cicd.yml)

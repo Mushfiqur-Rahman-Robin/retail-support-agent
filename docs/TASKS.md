@@ -12,7 +12,7 @@ Tick only with evidence (file, commit, or test path). Every task maps to exactly
 
 - [x] **CFG-1** Config module: typed settings for every key in SPEC Section 18, no env reads elsewhere (t-v1-config). Evidence: src/config/settings.py, tests/unit/test_config.py 51 passed, ED-41.
 - [x] **DATA-1** Schema and migrations: all SPEC Section 6 tables with constraints, tenant scoping, audit append only, outbox and autovacuum parameters (t-v1-data-layer). Evidence: src/alembic/versions/0001_initial_schema.py, tests/integration/test_constraints.py, tests/integration/test_migrations.py.
-- [x] **SEED-1** Seed copy, provenance note, ingestion pipeline, cleaning report with verified counts (185 raw rows, 1 exact duplicate, 1 negative total, 1 impossible date, 27 raw missing-status rows) (t-v1-seed-ingestion). Evidence: data/seed, data/seed-provenance note in RUNBOOK Section 11, docs/reports/data-cleaning-report.md, tests/unit/test_ingestion.py 31 passed, ED-40 amendment.
+- [x] **SEED-1** Seed copy, provenance note, ingestion pipeline, cleaning report with verified counts (185 raw rows, 1 exact duplicate, 1 negative total, 1 impossible date, 27 raw missing-status rows) (t-v1-seed-ingestion). Evidence: data/seed, data/seed-provenance note in RUNBOOK Section 12, docs/reports/data-cleaning-report.md, tests/unit/test_ingestion.py 31 passed, ED-40 amendment.
 - [x] **WEB-1** Webhook: validation, dedup with collision rejection, conversation ordering with reorder window and seq reset, identity normalization, contentless pre-screen (t-v1-webhook-intake). Evidence: src/api/main.py, src/agents/supervisor.py, src/infrastructure/intake_repository.py, tests/integration/test_webhook.py 25 passed, tests/unit/test_intake.py 30 passed.
 - [x] **LLM-1** LLM layer: adapters (OpenRouter primary, Gemini fallback), embeddings adapter, prompt store with versions, usage and cost recording, failure seam hooks (t-v1-llm-layer). Evidence: src/llm, src/composition.py, tests/integration/test_llm_layer.py, ED-07 amendment, ED-42.
 - [x] **LOOK-1** Order lookup, all three register templates, ambiguity handling (t-v1-lookup-templates). Evidence: src/agents/handlers/lookup.py, src/domain/templates, tests/integration/test_lookup.py 7 passed.
@@ -20,20 +20,20 @@ Tick only with evidence (file, commit, or test path). Every task maps to exactly
 
 ## Day 2: actions and money
 
-- [ ] **ACT-1** Cancel with confirmation gate, address change, handover, multi-intent and clarify paths (t-v1-actions).
-- [ ] **MNY-1** Refund state machine, provider adapter with idempotency keys, outcome classification, recovery sweep, prune, ledger reconciliation (t-v1-money).
-- [ ] **STF-1** Staff auth (argon2id, signed sessions, roles), approvals API and page with concurrency guard (t-v1-staff-approvals).
-- [ ] **GRD-1** Guardrails: input screens, output checks, classifier fail closed (t-v1-guardrails).
-- [ ] **POL-1** Policy store, resolver with effective dates, publish API, seed versions, cache invalidation hook (t-v1-policy).
-- [ ] **CCH-1** Semantic cache, dedup marker, per phone rate limits, degradation paths (t-v1-cache-limits).
-- [ ] **ANL-1** Audit and KPI wiring, analytics page and summary API, provenance endpoints (t-v1-analytics).
+- [x] **ACT-1** Cancel with confirmation gate, address change, handover, multi-intent and clarify paths (t-v1-actions). Evidence: src/agents/handlers, tests/integration/test_actions.py.
+- [x] **MNY-1** Refund state machine, provider adapter with idempotency keys, outcome classification, recovery sweep, prune, ledger reconciliation (t-v1-money). Evidence: src/workers, src/infrastructure/payments_adapter.py, tests/integration/test_money.py, tests/unit/test_payments_adapter.py, scripts/chaos_drill.py, docs/reports/chaos-drill.log.
+- [x] **STF-1** Staff auth (argon2id, signed sessions, roles), approvals API and page with concurrency guard (t-v1-staff-approvals). Evidence: src/staff, src/api/staff_routes.py, tests/unit/test_staff_auth.py, tests/integration/test_staff_approvals.py, ED-45.
+- [x] **GRD-1** Guardrails: input screens, output checks, classifier fail closed (t-v1-guardrails). Evidence: src/guardrails, tests/unit/test_guardrails.py, tests/integration/test_guardrails.py.
+- [x] **POL-1** Policy store, resolver with effective dates, publish API, seed versions, cache invalidation hook (t-v1-policy). Evidence: src/policies, src/api/policy_routes.py, tests/unit/test_policy.py, tests/integration/test_policy.py.
+- [x] **CCH-1** Semantic cache, dedup marker, per phone rate limits, degradation paths (t-v1-cache-limits). Evidence: src/cache, tests/unit/test_cache_limits.py, tests/integration/test_cache_limits.py.
+- [x] **ANL-1** Audit and KPI wiring, analytics page and summary API, provenance endpoints (t-v1-analytics). Evidence: src/observability/analytics.py, src/api/analytics_routes.py, frontend/templates/analytics.html, tests/integration/test_analytics.py.
 
 ## Day 3: proof and release
 
-- [x] **EVL-1** Evaluation suite: 39 cases over HTTP, failure seam, report generation (t-v1-eval). Evidence: src/eval, docs/reports/eval-report.md (39/39, avg cost USD 0.000038), tests/unit/test_eval.py 16 passed, ED-44.
-- [ ] **LOD-1** Load test: Locust scenarios with duplicates, out-of-order mix, approval race, invariant checks, report (t-v1-load).
+- [x] **EVL-1** Evaluation suite: 39 cases over HTTP, failure seam, report generation (t-v1-eval). Evidence: src/eval, docs/reports/eval-report.md (39/39, avg cost USD 0.000083), tests/unit/test_eval.py 16 passed, ED-44.
+- [x] **LOD-1** Load test: Locust scenarios with duplicates, out-of-order mix, approval race, invariant checks, report (t-v1-load). Evidence: load/, docs/reports/load-test-report.md (50 users, 2893 requests, p95 4500 ms, all invariants PASS), ED-47, ED-49.
 - [ ] **REL-1** Release: CI v2 eval gate, image publish, live deploy, rollback drill (t-v1-release).
-- [ ] **CMP-1** Companion deliverables: SCALING.md, CODE_REVIEW.md, TEAM_PLAN.md, RELEASE_NOTES.md, POSTMORTEM.md (t-v1-companion).
+- [x] **CMP-1** Companion deliverables: SCALING.md, CODE_REVIEW.md, TEAM_PLAN.md, RELEASE_NOTES.md, POSTMORTEM.md (t-v1-companion). Evidence: docs/SCALING.md, docs/CODE_REVIEW.md, docs/TEAM_PLAN.md, docs/RELEASE_NOTES.md, docs/POSTMORTEM.md, docs/VIDEO_SCRIPT.md.
 - [ ] **RDM-1** README verified on a fresh clone under 10 minutes, demo page polish, video script (t-v1-readme-demo).
 
 ## Stretch: bonuses (gated, ED-14)

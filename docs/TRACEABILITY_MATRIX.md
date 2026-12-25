@@ -7,63 +7,63 @@ Every requirement source maps to the ticket that implements it and the verificat
 | Source | Requirement | Ticket(s) | Verification | Status |
 |---|---|---|---|---|
 | S3 | FR-01 webhook contract | t-v1-webhook-intake | SPEC 4.1 ACs, EC-M tests, test_webhook.py | done (WEB-1) |
-| S6, R1 | FR-02 dedup | t-v1-webhook-intake | EC-M-01/02/14 tests, concurrent race test | done (WEB-1) |
+| S6, R1 | FR-02 dedup | t-v1-webhook-intake, t-v1-eval, t-v1-load | EC-M-01/02/14 tests, concurrent race test, EV-22, eval and load duplicate deliveries | done (WEB-1, EVL-1, LOD-1) |
 | S6 | FR-03 ordering | t-v1-webhook-intake | EC-M-03/04/17/18 tests, lapse claim and late state lookup tests | done (WEB-1) |
-| S5 | FR-04 identity and isolation | t-v1-webhook-intake | intake tenant and phone scoping tests, EC-I tests, eval leak scan EV-06/20/21 | partial (intake done, eval scan Day 3) |
+| S5 | FR-04 identity and isolation | t-v1-webhook-intake, t-v1-staff-approvals, t-v1-eval | intake tenant and phone scoping tests, EC-I tests, staff tenant scope tests, EV-06/20/21, eval zero leaks, load scan zero leaks | done (WEB-1, STF-1, EVL-1) |
 | S1 | FR-05 ingestion and report | t-v1-seed-ingestion | report counts, EC-D-01..11 cleaning tests, EC-D-08 conflict test | done (SEED-1, EC-D-12 owned by policy and actions) |
 | S2, S3 | FR-06 lookup | t-v1-lookup-templates | lookup, ambiguity, quarantined template and bare order id tests | done (LOOK-1) |
-| S3 | FR-07 cancel | t-v1-actions | EC-A-01..04, OQ-16 tests | pending |
-| S3 | FR-08 address change | t-v1-actions | EC-A-05..07, EC-A-13 | pending |
-| S3, S4 | FR-09 refund request | t-v1-money | EC-Y-01..08 | pending |
-| S3 | FR-10 handover | t-v1-actions | EC-A-10 | pending |
-| S4, R3 | FR-11 approvals | t-v1-staff-approvals | EC-Y-14..17, load race | pending |
-| R1, R2 | FR-12 provider integration | t-v1-money | EC-Y-09..13, EV-29..31, chaos | pending |
+| S3 | FR-07 cancel | t-v1-actions | EC-A-01..04, OQ-16 tests in tests/integration/test_actions.py | done (ACT-1) |
+| S3 | FR-08 address change | t-v1-actions | EC-A-05..07, EC-A-13 tests in tests/integration/test_actions.py | done (ACT-1) |
+| S3, S4 | FR-09 refund request | t-v1-money | EC-Y-01..08 in tests/integration/test_money.py | done (MNY-1) |
+| S3 | FR-10 handover | t-v1-actions | EC-A-10 and multi intent tests | done (ACT-1) |
+| S4, R3 | FR-11 approvals | t-v1-staff-approvals, t-v1-load | EC-Y-14..17 tests, docs/reports/load-test-report.md approval race PASS | done (STF-1, LOD-1) |
+| R1, R2 | FR-12 provider integration | t-v1-money, t-v1-eval, t-v1-load | EC-Y-09..13, EV-29..31, docs/reports/chaos-drill.log PASS, load ledger scan | done (MNY-1, EVL-1, LOD-1) |
 | S2 | FR-13 language mirroring | t-v1-llm-layer, t-v1-lookup-templates | EC-L tests, classifier mixed text test, localized template tests | done (Day 1) |
-| S2, R4 | FR-14 policy grounding | t-v1-policy | EC-P tests, EV-13/14 | pending |
-| R4 | FR-15 policy versioning | t-v1-policy | EC-P-07..12, AC-15 | pending |
-| S5, U-02 | FR-16 guardrails | t-v1-guardrails | EC-S-01/02/09, EC-I-08 | pending |
-| S5 | FR-17 isolation enforcement | t-v1-webhook-intake, t-v1-eval | intake scoped queries done, eval leak scan pending | partial (intake done) |
-| S7, R7 | FR-18 failure behavior | t-v1-llm-layer, t-v1-eval | fallback chain, timeout derivation and templates done, EV-32/33 eval pending | partial |
-| R5 | FR-19 audit | t-v1-data-layer, t-v1-observability, t-v1-analytics | decisions, append only audit, llm_usage and kpi_messages writers done, provenance API pending | partial |
-| S8 | FR-20 evaluation | t-v1-eval | 39 case suite | pending |
-| R3 | FR-21 load test | t-v1-load | load report invariants | pending |
-| R6 | FR-22 release pipeline | t-v1-docker-ci, t-v1-release | CI v1 green run 51664158238, deploy and rollback scripts present, CI v2 eval gate and live rollback drill pending | partial |
+| S2, R4 | FR-14 policy grounding | t-v1-policy, t-v1-eval | EC-P tests, EV-13/14 | done (POL-1, EVL-1) |
+| R4 | FR-15 policy versioning | t-v1-policy | EC-P-07..12, AC-15 tests and decision version assertions | done (POL-1) |
+| S5, U-02 | FR-16 guardrails | t-v1-guardrails, t-v1-eval | EC-S-01/02/09, EC-I-08, EV-07/19/21/27 | done (GRD-1, EVL-1) |
+| S5 | FR-17 isolation enforcement | t-v1-webhook-intake, t-v1-eval, t-v1-load | intake scoped queries, eval zero leaks across 39 cases, load zero leaks | done (WEB-1, EVL-1, LOD-1) |
+| S7, R7 | FR-18 failure behavior | t-v1-llm-layer, t-v1-eval, t-v1-load | fallback chain, reply budget wrapper and AC-18.3 tests, EV-32/33, load p95 inside budget | done (LLM-1, EVL-1, LOD-1, ED-46) |
+| R5 | FR-19 audit | t-v1-data-layer, t-v1-observability, t-v1-analytics | decisions, append only audit, llm_usage and kpi_messages writers, provenance and decision audit APIs | done (DATA-1, OBS-1, ANL-1) |
+| S8 | FR-20 evaluation | t-v1-eval | docs/reports/eval-report.md 39/39 PASS | done (EVL-1) |
+| R3 | FR-21 load test | t-v1-load | docs/reports/load-test-report.md all invariants PASS | done (LOD-1) |
+| R6 | FR-22 release pipeline | t-v1-docker-ci, t-v1-release | CI v1 green run 51664158238, CI v2 eval gate and deploy workflow committed, live deploy and rollback drill owner gated | partial (live owner gate) |
 | U-07 | FR-23 KPIs and tracing | t-v1-observability | tests/unit/test_observability.py, tests/integration/test_observability.py | done (OBS-1) |
-| U-07 | FR-24 analytics page | t-v1-analytics | page and API tests | pending |
-| R7 | FR-25 cost guard | t-v1-llm-layer, t-v1-observability, t-v1-eval | per task budget test, Decimal cost and usage rows test, eval cost distribution pending | partial |
-| S4 | FR-26 staff access | t-v1-staff-approvals | EC-S-07 tests | pending |
-| ED-02 | Outbox operations | t-v1-money, t-v1-analytics | worker and prune tests | pending |
+| U-07 | FR-24 analytics page | t-v1-analytics | page and API tests in tests/integration/test_analytics.py | done (ANL-1) |
+| R7 | FR-25 cost guard | t-v1-llm-layer, t-v1-observability, t-v1-eval, t-v1-load | per task budget test, Decimal cost and usage rows, eval cost distribution USD 0.000083 average under 0.005 | done (LLM-1, OBS-1, EVL-1, LOD-1) |
+| S4 | FR-26 staff access | t-v1-staff-approvals | EC-S-07 tests and role gates | done (STF-1) |
+| ED-02 | Outbox operations | t-v1-money, t-v1-load | worker and prune tests, load outbox and WAL health PASS | done (MNY-1, LOD-1) |
 
 ## Owner mandates
 
 | Source | Mandate | Ticket(s) | Status |
 |---|---|---|---|
 | U-01, U-04, U-06 | Model agnostic layer, caching, prompt versioning | t-v1-llm-layer, t-v1-observability | done (Day 1, live smoke recorded 2026-12-25) |
-| U-02 | Two guardrails | t-v1-guardrails | pending |
-| U-03 | Redis roles | t-v1-cache-limits | pending |
-| U-05 | Bounded retries | t-v1-llm-layer, t-v1-money | partial (LLM adapters bounded, provider adapter pending Day 2) |
-| U-07, U-08 | Observability, idempotency (incl. deploy idempotency) | t-v1-observability, t-v1-money, t-v1-docker-ci | partial (OBS-1 done, money outbox and live deploy pending) |
+| U-02 | Two guardrails | t-v1-guardrails | done (GRD-1) |
+| U-03 | Redis roles | t-v1-cache-limits | done (CCH-1) |
+| U-05 | Bounded retries | t-v1-llm-layer, t-v1-money | LLM adapters and provider adapter bounded retries | done (LLM-1, MNY-1) |
+| U-07, U-08 | Observability, idempotency (incl. deploy idempotency) | t-v1-observability, t-v1-money, t-v1-docker-ci, t-v1-release | OBS-1, outbox idempotency, deploy script and deploy workflow committed, live deploy owner gated | partial (live owner gate) |
 | U-09..U-11 | Lean code, tests, requirement groups | t-v1-tooling | done (Day 0) |
 | U-12 | MkDocs site | t-v1-tooling | done (Day 0) |
 | U-13 | AGENTS equals CLAUDE | t-v1-docs | done (Day 0) |
 | U-14 | Git flow and per push approval | standing (MUST_DO) | active |
 | U-15 | e2e gate customized | t-v1-tooling | done (Day 0) |
-| U-16 | IaC | t-v1-docker-ci, t-v1-release | partial (IaC present, live deploy pending REL-1) |
-| U-17 | Demo page | t-v1-readme-demo | pending |
+| U-16 | IaC | t-v1-docker-ci, t-v1-release | IaC and deploy workflow present, live deploy owner gated | partial (live owner gate) |
+| U-17 | Demo page | t-v1-readme-demo | demo page and DOM safe action cards done, fresh clone timed run pending | partial |
 | U-18 | Traceability | this file | active |
 | U-19 | Publishable repository | standing | owner gate (tracked files clean, one ancestor history phrase awaits owner-approved rewrite) |
-| U-20 | AI tooling disclosure | t-v1-docs, t-v1-readme-demo | active (updated through Day 1 completion) |
+| U-20 | AI tooling disclosure | t-v1-docs, t-v1-readme-demo | updated through Day 3 implementation | done |
 
 ## Companion deliverables
 
 | Source | Deliverable | Ticket | Status |
 |---|---|---|---|
-| D1 | SCALING.md | t-v1-companion | pending |
-| D2 | CODE_REVIEW.md | t-v1-companion | pending |
-| D3 | TEAM_PLAN.md | t-v1-companion | pending |
-| D4 | RELEASE_NOTES.md | t-v1-companion | pending |
-| D5 | POSTMORTEM.md | t-v1-companion | pending |
+| D1 | SCALING.md | t-v1-companion | docs/SCALING.md | done |
+| D2 | CODE_REVIEW.md | t-v1-companion | docs/CODE_REVIEW.md | done |
+| D3 | TEAM_PLAN.md | t-v1-companion | docs/TEAM_PLAN.md | done |
+| D4 | RELEASE_NOTES.md | t-v1-companion | docs/RELEASE_NOTES.md | done |
+| D5 | POSTMORTEM.md | t-v1-companion | docs/POSTMORTEM.md | done |
 
 ## Release gate notes
 
-Day 0 and Day 1 implementation work is complete with the evidence above. CI v1 was green on the pushed dev SHA 817903a (run 51664158238) and runs on every dev push, including the Day 1 completion push. The locked docs/PLANNING.md phase statuses and RELEASE_NOTES.md naming were corrected with explicit owner permission on 2026-12-25. One owner gate remains open and is reported honestly: the history phrase for U-19 is kept in history by owner decision, so that gate stays open and is not claimed closed.
+Day 0, Day 1, Day 2 and Day 3 implementation work is complete up to the product owner gates. The final local evidence is the committed eval report (39/39, zero leaks, zero double refunds), load report (50 concurrent users, invariants green, p95 under 10 seconds), chaos drill log (kill mid refund, one ledger record after recovery), and the full local gate suite. CI v2 adds the evaluation gate job and the manual deploy workflow, which await a push and the VPS, DNS and repository secrets from the product owner for live verification. Two owner gates remain open and are reported honestly: the U-19 history phrase rewrite, and the live VPS deploy, live rollback drill and OPENROUTER_API_KEY repository secret. Locked docs were not edited except the decision log appendices that record new decisions in this session.

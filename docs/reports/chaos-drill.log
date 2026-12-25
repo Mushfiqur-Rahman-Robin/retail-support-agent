@@ -1,0 +1,54 @@
+CHAOS DRILL LOG - Retail Support Agent
+Generated at: 2026-12-25T08:45:10.301144+00:00
+Started at: 2026-12-25T08:44:07.153732+00:00
+Result: PASS
+Reproduction command: python -m scripts.chaos_drill
+Target service: http://localhost:8000
+Compose file and service: docker-compose.dev.yml / app
+
+Summary:
+- Attempts prepared: 2
+- Drilled order: ORD-671530001
+- Drilled action: 51bf4959-8fad-4551-9dab-afffa4885f4b
+- Crash observation: {"status": "provider_pending", "attempts": 0, "provider_calls": 0, "ledger_records": 1, "outbox_jobs": [["refund_execute", "claimed", 1]]}
+- Recovery duration: 60.77 s
+- Restarted app health: {"status":"ok","revision":"dev","dependencies":{"database":"ok","redis":"ok"}}
+- Final status: succeeded
+- Final ledger records for drilled order: 1
+- Provider calls: [{"attempt": 1, "outcome": "retryable_error", "http_status": 429, "refund_id": null}, {"attempt": 2, "outcome": "retryable_error", "http_status": 500, "refund_id": null}, {"attempt": 3, "outcome": "success", "http_status": 200, "refund_id": "7921a8a0402c4f3db355beb825b844e6"}]
+- Outbox jobs: [('refund_execute', 'done', 2)]
+- Audit transitions: [{"to": "approved", "from": "pending_approval"}, {"to": "provider_pending", "from": "approved"}, {"to": "succeeded", "from": "provider_pending", "attempt": 3, "attempts": 2, "refund_id": "7921a8a0402c4f3db355beb825b844e6", "http_status": 200, "idempotency_key": "refund:aurora:chaos-7153-0001"}]
+- All chaos actions: [{"id": "6774752e-a0cd-4fc3-a862-0511164c3373", "tenant_code": "aurora", "order_id": "ORD-671530000", "amount_bdt": 6800, "status": "succeeded"}, {"id": "51bf4959-8fad-4551-9dab-afffa4885f4b", "tenant_code": "aurora", "order_id": "ORD-671530001", "amount_bdt": 6800, "status": "succeeded"}]
+- Cleanup complete: True
+
+Timeline:
+[2026-12-25T08:44:07.153737+00:00] start chaos drill run_id=7153 target=http://localhost:8000 compose=docker-compose.dev.yml service=app
+[2026-12-25T08:44:07.282508+00:00] initial health ok: {"status":"ok","revision":"dev","dependencies":{"database":"ok","redis":"ok"}}
+[2026-12-25T08:44:07.403563+00:00] staff login ok for chaos approver
+[2026-12-25T08:44:07.511717+00:00] created attempt 1: order=ORD-671530000 action=6774752e-a0cd-4fc3-a862-0511164c3373
+[2026-12-25T08:44:07.532978+00:00] approved action 6774752e-a0cd-4fc3-a862-0511164c3373 order ORD-671530000; watching worker and provider
+[2026-12-25T08:44:07.753973+00:00] action 6774752e-a0cd-4fc3-a862-0511164c3373 reached succeeded before kill (provider_calls=1, ledger=1)
+[2026-12-25T08:44:07.793111+00:00] created attempt 2: order=ORD-671530001 action=51bf4959-8fad-4551-9dab-afffa4885f4b
+[2026-12-25T08:44:07.807733+00:00] approved action 51bf4959-8fad-4551-9dab-afffa4885f4b order ORD-671530001; watching worker and provider
+[2026-12-25T08:44:08.838557+00:00] slow provider call in flight: action=51bf4959-8fad-4551-9dab-afffa4885f4b status=provider_pending provider_calls=0 ledger_records=1
+[2026-12-25T08:44:09.288065+00:00] docker compose kill app exited 0
+[2026-12-25T08:44:10.355696+00:00] state after kill: status=provider_pending attempts=0 provider_calls=0 ledger_records=1
+[2026-12-25T08:44:10.761163+00:00] docker compose start app exited 0
+[2026-12-25T08:44:17.367542+00:00] health ok: {"status":"ok","revision":"dev","dependencies":{"database":"ok","redis":"ok"}}
+
+Checks:
+- [PASS] Killed the app container while a slow provider call was in flight
+- [PASS] Restarted container became healthy with the same revision
+- [PASS] Recovery finished the refund as succeeded
+- [PASS] Provider ledger holds exactly one refund for the drilled order
+- [PASS] All chaos attempts terminal with no double refund
+- Cleanup complete: True
+
+Failures:
+- None
+
+Method:
+- The drill provisions a run scoped synthetic order and pending approval row, then approves it through the real staff approvals API.
+- It watches the action row, provider_calls and the bundled mock provider ledger until the ledger record exists while the action is still provider_pending and no provider result is saved, proving a slow call is in flight.
+- It sends SIGKILL to the compose app service (the worker process lives in the app container), restarts it, and waits for the startup recovery sweep and outbox lease expiry to complete the refund with the same idempotency key.
+- It verifies the provider ledger holds exactly one refund for the order and that all run scoped actions are terminal with no double refunds.

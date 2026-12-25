@@ -2,7 +2,7 @@
 
 An AI support agent for a retail group with three brands: Aurora (fashion), ByteKart (electronics), GreenLeaf (grocery). Customers write in Bangla, English and Banglish. The agent answers from that brand's policy and that customer's orders only, takes safe actions (lookup, cancel, address change, refund request, handover), and moves money only through gated paths that can never double refund.
 
-Status: Day 1 complete. The approved engineering documentation is under [docs/](docs/index.md). Day 1 delivered the typed config, full schema and migrations, seed ingestion and cleaning report, webhook intake with ordering and confirmation gate, LLM adapters with prompt store and usage cost accounting, order lookup and templates, and the observability layer (JSON logs, OTel spans, KPI rows, masking). Day 2 actions and money and Day 3 proof and release follow.
+Status: implementation complete (Days 1 to 3). The approved engineering documentation is under [docs/](docs/index.md). The service covers the typed configuration, full schema and migrations, seed ingestion, webhook intake with ordering and confirmation gate, LLM adapters with cost accounting, order lookup and templates, observability, cancel/address/handover actions, the refund state machine with an idempotency keyed outbox worker, staff authentication and approvals, policy versions, cache and rate limits, analytics and provenance, the 39 case evaluation suite, the 50 concurrent user Locust load test, the crash recovery chaos drill, CI with the evaluation gate and the manual deploy workflow. The product owner gates for live VPS deployment, a history phrase rewrite and optional Logfire attach are tracked in the traceability matrix and runbook.
 
 ## How it stays safe
 
@@ -25,7 +25,11 @@ uv sync --extra dev
 docker compose -f docker-compose.dev.yml up -d
 ```
 
-The compose app service applies migrations, ingests the sample data, and serves the Day 1 API on port 8000: GET /health, GET /version and POST /webhook. The demo chat page and staff pages land with their later tickets. Host ports are remapped to avoid clashes: Postgres 5434, Redis 6381, payments 9000 (ED-37).
+The compose app service applies migrations, ingests the sample data, and serves the API and pages on port 8000: the demo chat page at `/`, staff login at `/login`, approvals at `/approvals`, analytics at `/analytics`, plus `GET /health`, `GET /version`, `POST /webhook` and the staff API. Host ports are remapped to avoid clashes: Postgres 5434, Redis 6381, payments 9000 (ED-37).
+
+To sign in to the staff pages, generate an argon2id hash for a password with the command in RUNBOOK Section 6 and add the identity to `STAFF_USERS_JSON` in `.env`. Restart the stack after changing the staff list.
+
+When running `pytest` while the dev app container is up, stop the app service first (`docker compose -f docker-compose.dev.yml stop app`) because its outbox worker shares the database with the integration tests, then start it again (`docker compose -f docker-compose.dev.yml start app`).
 
 To run commands on the host instead of inside compose, point the environment at the remapped ports first: `POSTGRES_HOST=localhost`, `POSTGRES_PORT=5434`, `REDIS_URL=redis://localhost:6381/0`. Then `alembic upgrade head`, `python -m src.cli.ingest`, and `uvicorn src.api.main:app --reload --port 8000` on a free port.
 
@@ -41,10 +45,13 @@ curl -s -X POST http://localhost:8000/webhook \
 
 ```bash
 pytest                                                   # unit + integration (compose stack up)
+python -m src.eval.run                                   # 39 case HTTP suite with failure seam, writes docs/reports/eval-report.md
+python -m load.run                                       # 50 concurrent Locust users plus approval race, writes docs/reports/load-test-report.md
+python -m scripts.chaos_drill                            # kill mid provider call, restart, verify ledger, writes docs/reports/chaos-drill.log
 ./e2e_implementation_verification.sh                     # local end to end gate
 ```
 
-The 39 case evaluation runner (`python -m src.eval.run`) and Locust load test (`load/locustfile.py`) are Day 3 tickets (t-v1-eval and t-v1-load) and are not present yet.
+The evaluation runner requires the service running with `FAILURE_SEAM_ENABLED=true` and `EVAL_STAFF_USERNAME` and `EVAL_STAFF_PASSWORD` configured for decision cost and audit reads. The load runner uses the load harness settings documented in `.env.example` and the load staff credentials in `STAFF_USERS_JSON`. The chaos drill needs the compose stack and `LOAD_STAFF_USERNAME` and `LOAD_STAFF_PASSWORD`. Reports are committed under `docs/reports/`.
 
 ## Documentation
 
@@ -60,8 +67,14 @@ mkdocs serve    # local docs site
 | [SYSTEM_DESIGN](docs/SYSTEM_DESIGN.md) | ER and sequence diagrams |
 | [PLANNING](docs/PLANNING.md) | Phases and gates |
 | [ENGINEERING_DECISIONS](docs/ENGINEERING_DECISIONS.md) | Decision log with rationale |
-| [RUNBOOK](docs/RUNBOOK.md) | Deploy, rollback, operate |
+| [RUNBOOK](docs/RUNBOOK.md) | Deploy, rollback, operate, evaluation, load, chaos |
 | [AI_TOOLING](docs/AI_TOOLING.md) | AI tooling disclosure |
+| [SCALING](docs/SCALING.md) | Growth to 200 brands and 1 million messages per day |
+| [CODE_REVIEW](docs/CODE_REVIEW.md) | Review of the legacy refund module |
+| [TEAM_PLAN](docs/TEAM_PLAN.md) | Two junior engineers, two week plan |
+| [RELEASE_NOTES](docs/RELEASE_NOTES.md) | Version 1.0 release notes |
+| [POSTMORTEM](docs/POSTMORTEM.md) | The double refund incident postmortem |
+| [VIDEO_SCRIPT](docs/VIDEO_SCRIPT.md) | Demo walkthrough script |
 
 ## Configuration
 
@@ -76,7 +89,9 @@ frontend/      Jinja2 templates and static assets
 tests/         unit and integration tests
 data/seed/     invented sample data (orders, policies, events, payment mock, incident)
 deploy/        nginx, deploy and rollback scripts
-load/          Locust scenarios
+load/          Locust scenarios, fixture runner, invariant checks and report
+scripts/       repository helper scripts including the chaos drill
+docs/reports/  committed cleaning, evaluation, load and chaos reports
 ```
 
 ## License

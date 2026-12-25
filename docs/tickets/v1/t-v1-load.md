@@ -1,6 +1,6 @@
 # t-v1-load: Load test (LOD-1)
 
-Phase: Day 3 (pending)
+Phase: Day 3 (complete)
 
 ## Source
 - PRD: FR-21, R3
@@ -11,11 +11,11 @@ Locust scenarios proving 50 concurrent messages with duplicates, out-of-order ar
 
 ## Subtickets
 
-- [ ] locustfile.py: 50 webhook users, 20 percent duplicates, 10 percent out-of-order seq, approval race task (two approvers, one request).
-- [ ] Duration configurable, default 5 minutes.
-- [ ] Post run invariant checks: zero double refunds, zero cross tenant content, all events accounted, no stuck pending actions, error rate under threshold.
-- [ ] WAL and outbox health check after the run (ED-34 product owner condition): queue depth bounded, no unbounded growth.
-- [ ] Report: docs/reports/load-test-report.md with throughput, p50/p95/p99, error rate, invariants, reproduction command.
+- [x] locustfile.py: 50 webhook users, 20 percent duplicates, 10 percent out-of-order seq, approval race task (two approvers, one request). Evidence: load/locustfile.py WebhookUser and ApprovalRaceUser
+- [x] Duration configurable, default 5 minutes. Evidence: LOAD_DURATION_SECONDS default 300 in src/config/settings.py, load.run --duration-seconds override
+- [x] Post run invariant checks: zero double refunds, zero cross tenant content, all events accounted, no stuck pending actions, error rate under threshold. Evidence: load/invariants.py, load/report.py, docs/reports/load-test-report.md all invariants PASS (2526 events, 85 actions, 0 findings)
+- [x] WAL and outbox health check after the run (ED-34 product owner condition): queue depth bounded, no unbounded growth. Evidence: docs/reports/load-test-report.md outbox depth 0, dead tuples max 179, WAL growth 19595936 bytes, health thresholds in load/invariants.py
+- [x] Report: docs/reports/load-test-report.md with throughput, p50/p95/p99, error rate, invariants, reproduction command. Evidence: docs/reports/load-test-report.md generated 2026-12-25T08:50:48Z, 2893 requests, 9.67 req/s, p50 3800 ms, p95 4500 ms, p99 30000 ms, 0 errors
 
 ## Out of scope
 - CI scheduling of the load test (release task decides, heavy runs stay manual or nightly).
@@ -24,9 +24,9 @@ Locust scenarios proving 50 concurrent messages with duplicates, out-of-order ar
 - Provider random failures during load: covered by the invariants (the mock is the real mock in load runs, the seam stays for eval).
 
 ## Verification
-- [ ] Load run green with all invariants.
-- [ ] Report committed.
+- [x] Load run green with all invariants. Evidence: python -m load.run exit 0, invariants table all PASS
+- [x] Report committed. Evidence: docs/reports/load-test-report.md
 
 ## Definition of Done
-- [ ] All subticket checkboxes checked with evidence
-- [ ] 50 concurrent sustained with invariants green
+- [x] All subticket checkboxes checked with evidence
+- [x] 50 concurrent sustained with invariants green

@@ -39,47 +39,68 @@ async function decideApproval(actionId, decision) {
 
 const chatForm = document.getElementById("chat-form");
 if (chatForm) {
+  const submitButton = chatForm.querySelector('button[type="submit"]');
   chatForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     const result = document.getElementById("chat-result");
     result.classList.add("visible");
+    result.replaceChildren();
     result.textContent = "Sending...";
-    const eventId = `demo-${Date.now()}`;
-    const payload = {
-      event_id: eventId,
-      tenant: document.getElementById("tenant").value,
-      from: document.getElementById("phone").value,
-      seq: 1,
-      sent_at: new Date().toISOString(),
-      text: document.getElementById("message").value,
-    };
-    const response = await fetch("/webhook", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    const body = await response.json().catch(() => ({}));
-    result.innerHTML = "";
-    if (!response.ok) {
-      const pre = document.createElement("pre");
-      pre.textContent = JSON.stringify(body, null, 2);
-      result.appendChild(pre);
-      return;
+    if (submitButton) submitButton.disabled = true;
+    try {
+      const eventId = `demo-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+      const payload = {
+        event_id: eventId,
+        tenant: document.getElementById("tenant").value,
+        from: document.getElementById("phone").value,
+        seq: 1,
+        sent_at: new Date().toISOString(),
+        text: document.getElementById("message").value,
+      };
+      const response = await fetch("/webhook", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const body = await response.json().catch(() => ({}));
+      result.replaceChildren();
+      if (!response.ok) {
+        const pre = document.createElement("pre");
+        pre.textContent = JSON.stringify(body, null, 2);
+        result.appendChild(pre);
+        return;
+      }
+      const meta = document.createElement("p");
+      meta.className = "muted";
+      const languageBadge = document.createElement("span");
+      languageBadge.className = "badge";
+      languageBadge.textContent = String(body.language || "unknown");
+      meta.appendChild(languageBadge);
+      const parts = [`status ${body.status}`];
+      if (body.duplicate) parts.push("duplicate replay");
+      if (body.policy_version) parts.push(`policy ${body.policy_version}`);
+      if (body.decision_id) parts.push(`decision ${body.decision_id}`);
+      meta.appendChild(document.createTextNode(" " + parts.join(" · ")));
+      result.appendChild(meta);
+      const reply = document.createElement("p");
+      reply.textContent = String(body.reply || "");
+      result.appendChild(reply);
+      (body.actions || []).forEach((action) => {
+        const card = document.createElement("div");
+        card.className = "action-card";
+        const labels = [action.type, action.order_id, action.status, action.amount_bdt ? `${action.amount_bdt} BDT` : "", action.reason].filter(Boolean);
+        card.textContent = labels.join(" · ");
+        result.appendChild(card);
+      });
+    } catch (error) {
+      result.replaceChildren();
+      const failure = document.createElement("p");
+      failure.className = "error";
+      failure.textContent = "The service could not be reached. Try again.";
+      result.appendChild(failure);
+    } finally {
+      if (submitButton) submitButton.disabled = false;
     }
-    const meta = document.createElement("p");
-    meta.className = "muted";
-    meta.innerHTML = `<span class="badge">${body.language}</span> status ${body.status}` +
-      (body.policy_version ? ` · policy ${body.policy_version}` : "");
-    result.appendChild(meta);
-    const reply = document.createElement("p");
-    reply.textContent = body.reply;
-    result.appendChild(reply);
-    (body.actions || []).forEach((action) => {
-      const card = document.createElement("div");
-      card.className = "action-card";
-      card.textContent = `${action.type} · ${action.order_id || ""} · ${action.status || ""}${action.amount_bdt ? " · " + action.amount_bdt + " BDT" : ""}`;
-      result.appendChild(card);
-    });
   });
 }
 
