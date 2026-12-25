@@ -22,6 +22,8 @@ from src.infrastructure.payments_adapter import (
     PaymentProviderError,
 )
 from src.workers import (
+    ClaimedJob,
+    fail_or_retry_outbox_job,
     finish_outbox_job,
     process_refund_action,
     run_outbox_once,
@@ -822,6 +824,10 @@ class TestRefundWorker:
         first = _latest_request(order_id)
         assert first["status"] == "provider_unknown"
         assert first["attempts"] == 2
+        assert asyncio.run(run_once()) == "provider_unknown"
+        second = _latest_request(order_id)
+        assert second["status"] == "provider_unknown"
+        assert second["attempts"] == 3
         assert asyncio.run(run_once()) == "failed"
         final = _latest_request(order_id)
         assert final["status"] == "failed"
@@ -877,6 +883,153 @@ class TestRefundWorker:
             {"job_id": job_id},
         )
         assert done == [("done",)]
+
+    def test_worker_unknown_hold_does_not_exceed_attempt_bound(
+        self, client: TestClient, offline_llm: OfflineLlmClient
+    ) -> None:
+        _tenant, _phone, order_id = _prepare_auto_refund(
+            client, offline_llm, total=1500
+        )
+        action = _latest_request(order_id)
+        _query(
+            "UPDATE action_requests SET status = 'provider_unknown', attempts = 3, "
+            "next_retry_at = NULL WHERE id = CAST(:aid AS uuid)",
+            {"aid": action["id"]},
+        )
+        gateway = FakeGateway(ledger_error=True)
+
+        async def run_once() -> str:
+            engine = await _engine()
+            try:
+                return await process_refund_action(
+                    engine,
+                    get_settings(),
+                    gateway,
+                    str(action["id"]),
+                    worker_id="test-worker",
+                )
+            finally:
+                await engine.dispose()
+
+        assert asyncio.run(run_once()) == "failed"
+        final = _latest_request(order_id)
+        assert final["status"] == "failed"
+        assert final["attempts"] == 3
+        assert gateway.refund_calls == []
+
+    def test_requeue_worker_reuses_key_with_monotonic_provider_attempts(
+        self,
+        client: TestClient,
+        offline_llm: OfflineLlmClient,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        import src.workers.refund_executor as executor_module
+        from src.config.enums import StaffRole
+        from src.staff.approvals import requeue_refund
+        from src.staff.auth import StaffPrincipal
+
+        monkeypatch.setattr(executor_module, "RETRY_BACKOFF_BASE_SECONDS", 0.001)
+        _tenant, _phone, order_id = _prepare_auto_refund(
+            client, offline_llm, total=1500
+        )
+        action = _latest_request(order_id)
+        first_gateway = FakeGateway(
+            [
+                PaymentCallResult(
+                    outcome="retryable_error", http_status=429, latency_ms=1
+                )
+                for _ in range(3)
+            ]
+        )
+        _run_worker(first_gateway)
+        assert _latest_request(order_id)["status"] == "failed"
+        principal = StaffPrincipal(
+            username="amina",
+            role=StaffRole.APPROVER,
+            tenant_code="aurora",
+            jti="requeue-worker-test",
+            expires_at=9999999999,
+        )
+
+        async def requeue() -> object:
+            engine = await _engine()
+            try:
+                return await requeue_refund(
+                    engine, principal, str(action["id"]), note="provider recovered"
+                )
+            finally:
+                await engine.dispose()
+
+        result = asyncio.run(requeue())
+        assert getattr(result, "status", None) == "provider_pending"
+        assert getattr(result, "attempts", None) == 0
+        requeued = _latest_request(order_id)
+        assert requeued["idempotency_key"] == action["idempotency_key"]
+
+        second_gateway = FakeGateway()
+        _run_worker(second_gateway)
+        assert _latest_request(order_id)["status"] == "succeeded"
+        assert second_gateway.refund_calls
+        assert second_gateway.refund_calls[0][3] == action["idempotency_key"]
+        calls = _provider_calls(str(action["id"]))
+        assert [call["attempt"] for call in calls] == [1, 2, 3, 4]
+        assert [call["outcome"] for call in calls] == [
+            "retryable_error",
+            "retryable_error",
+            "retryable_error",
+            "success",
+        ]
+        assert {call["idempotency_key"] for call in calls} == {
+            action["idempotency_key"]
+        }
+
+    def test_outbox_retry_requires_current_claim_owner(
+        self, client: TestClient, offline_llm: OfflineLlmClient
+    ) -> None:
+        _tenant, _phone, order_id = _prepare_auto_refund(
+            client, offline_llm, total=1500
+        )
+        action = _latest_request(order_id)
+        outbox = _outbox_for(str(action["id"]))
+        assert outbox
+        job_id = int(outbox[0]["id"])
+        _query(
+            "UPDATE outbox SET status = 'claimed', claimed_by = 'worker-b', "
+            "claim_expires_at = now() + interval '1 minute' WHERE id = :job_id",
+            {"job_id": job_id},
+        )
+        before = _query(
+            "SELECT status::text, claimed_by, run_after::text FROM outbox "
+            "WHERE id = :job_id",
+            {"job_id": job_id},
+        )
+        job = ClaimedJob(
+            id=job_id,
+            topic="refund_execute",
+            payload={"action_request_id": str(action["id"])},
+            attempts=1,
+        )
+
+        async def retry(worker: str) -> None:
+            engine = await _engine()
+            try:
+                await fail_or_retry_outbox_job(engine, job, worker)
+            finally:
+                await engine.dispose()
+
+        asyncio.run(retry("worker-a"))
+        after = _query(
+            "SELECT status::text, claimed_by, run_after::text FROM outbox "
+            "WHERE id = :job_id",
+            {"job_id": job_id},
+        )
+        assert after == before
+        asyncio.run(retry("worker-b"))
+        owned = _query(
+            "SELECT status::text, claimed_by FROM outbox WHERE id = :job_id",
+            {"job_id": job_id},
+        )
+        assert owned == [("pending", None)]
 
     def test_worker_500_once_then_success_with_same_key(
         self,

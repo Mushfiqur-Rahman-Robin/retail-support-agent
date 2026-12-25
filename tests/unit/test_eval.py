@@ -441,6 +441,7 @@ class _FakeEvaluator:
         outcome = "success" if self.final_state == "succeeded" else "retryable_error"
         return {
             "final_state": self.final_state,
+            "action_request": {"idempotency_key": "idem-key"},
             "provider_calls": [{"outcome": outcome, "idempotency_key": "idem-key"}],
         }
 
@@ -562,6 +563,82 @@ def test_run_evaluation_flags_leak_ledger_cost_and_case_failures(
     assert "double refund scan: ORD-9001 has 2 provider ledger records" in content
     assert "cost metrics unavailable" in content
     assert "EV-01 | one | FAIL | - | 0.000000" in content
+
+
+@pytest.mark.parametrize(
+    ("calls", "action_key", "expected"),
+    [
+        ([], "idem-key", "has no provider calls"),
+        (
+            [{"outcome": "success", "idempotency_key": "other-key"}],
+            "idem-key",
+            "changed idempotency key",
+        ),
+        (
+            [{"outcome": "success", "idempotency_key": "idem-key"}],
+            None,
+            "changed idempotency key",
+        ),
+    ],
+)
+def test_run_evaluation_requires_seam_calls_with_action_key(
+    make_settings: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    calls: list[dict[str, Any]],
+    action_key: str | None,
+    expected: str,
+) -> None:
+    from src.eval import fixtures as fixtures_module
+
+    settings = _settings(make_settings)
+    report_path = tmp_path / "eval-report.md"
+
+    class _SeamEvaluator(_FakeEvaluator):
+        async def provenance(self, action_id: str) -> dict[str, Any]:
+            _ = action_id
+            return {
+                "final_state": "succeeded",
+                "action_request": {"idempotency_key": action_key},
+                "provider_calls": calls,
+            }
+
+    def factory(
+        settings: Settings, fixtures: EvalFixtures, client: Any
+    ) -> _SeamEvaluator:
+        fake = _SeamEvaluator(settings, fixtures, client)
+        fake.state["seam_action_ids"] = {"action-seam"}
+        return fake
+
+    async def create(settings: Settings) -> EvalFixtures:
+        return _fixtures()
+
+    async def cleanup(settings: Settings, fixtures: EvalFixtures) -> None:
+        return None
+
+    async def passing_case(evaluator: Any) -> CaseResult:
+        _ = evaluator
+        return CaseResult("EV-01", "one", True, language="en")
+
+    async def fake_ownership(settings: Settings) -> dict[str, set[tuple[str, str]]]:
+        _ = settings
+        return {"ORD-9001": {("aurora", "+8801799999999")}}
+
+    monkeypatch.setattr(harness, "_load_order_ownership", fake_ownership)
+    monkeypatch.setattr(harness, "Evaluator", factory)
+    monkeypatch.setattr(harness, "REPORT_PATH", report_path)
+    monkeypatch.setattr(harness, "CASES", (("EV-01", "one", passing_case),))
+    monkeypatch.setattr(fixtures_module, "create_eval_fixtures", create)
+    monkeypatch.setattr(fixtures_module, "cleanup_eval_fixtures", cleanup)
+
+    def fake_client(**kwargs: object) -> _FakeClientContext:
+        _ = kwargs
+        return _FakeClientContext()
+
+    monkeypatch.setattr(httpx, "AsyncClient", fake_client)
+    exit_code, content = asyncio.run(run_evaluation(settings))
+    assert exit_code == 1
+    assert expected in content
 
 
 def test_run_evaluation_cost_gate_failure(

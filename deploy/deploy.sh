@@ -40,6 +40,7 @@ start_app() {
     IMAGE_TAG="${tag}" ${COMPOSE} up -d --no-deps --wait app
 }
 
+UPDATE_PREVIOUS_REVISION="${UPDATE_PREVIOUS_REVISION:-true}"
 PREVIOUS="$(previous_tag | tr -d '\r\n')"
 log "deploying ${IMAGE_TAG} (previous: ${PREVIOUS:-none})"
 
@@ -55,12 +56,7 @@ ${COMPOSE} run --rm --no-deps app alembic upgrade head
 log "starting payments mock"
 ${COMPOSE} up -d --wait mock-payments
 
-log "starting app at ${IMAGE_TAG}"
-start_app "${IMAGE_TAG}"
-
-log "health check"
-if ! wait_health "${IMAGE_TAG}"; then
-    log "health check failed or revision mismatch"
+rollback_previous() {
     if [[ -n "${PREVIOUS}" && "${PREVIOUS}" != "${IMAGE_TAG}" ]]; then
         log "rolling back to ${PREVIOUS}"
         start_app "${PREVIOUS}" || true
@@ -70,11 +66,24 @@ if ! wait_health "${IMAGE_TAG}"; then
             log "rollback health check failed for ${PREVIOUS}; operator action required"
         fi
     fi
+}
+
+log "starting app at ${IMAGE_TAG}"
+if ! start_app "${IMAGE_TAG}"; then
+    log "app start failed"
+    rollback_previous
+    exit 1
+fi
+
+log "health check"
+if ! wait_health "${IMAGE_TAG}"; then
+    log "health check failed or revision mismatch"
+    rollback_previous
     exit 1
 fi
 
 log "recording the previous revision for one command rollback"
-if [[ -n "${PREVIOUS}" ]]; then
+if [[ "${UPDATE_PREVIOUS_REVISION}" != "false" && -n "${PREVIOUS}" ]]; then
     printf '%s' "${PREVIOUS}" > "${DEPLOY_PATH}/.previous_revision"
 fi
 

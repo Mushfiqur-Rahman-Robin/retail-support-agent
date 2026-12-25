@@ -50,8 +50,15 @@ return {allowed, retry_after}
 class RedisEvalClient(Protocol):
     """The typed subset of the Redis client the limiter uses."""
 
-    async def eval(self, script: str, numkeys: int, *keys_and_args: object) -> object:
+    async def eval(
+        self,
+        script: str,
+        numkeys: int,
+        *keys_and_args: object,
+    ) -> object:
         """Evaluate a Lua script atomically."""
+        _ = (script, numkeys, keys_and_args)
+        raise NotImplementedError
 
 
 @dataclass(frozen=True)

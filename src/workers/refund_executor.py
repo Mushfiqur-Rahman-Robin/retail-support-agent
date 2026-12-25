@@ -632,7 +632,6 @@ async def _schedule_unknown_retry(
     worker_id: str,
 ) -> str:
     """Retry unknown reconciliation up to the attempt bound, then hold."""
-    next_attempts = request.attempts + 1
     async with engine.begin() as connection:
         repository = ActionRepository(connection)
         locked = await repository.get_action_request_for_update(request.id)
@@ -641,11 +640,12 @@ async def _schedule_unknown_retry(
             "provider_unknown",
         }:
             return "provider_unknown"
-        if next_attempts >= MAX_REFUND_ATTEMPTS:
+        if locked.attempts >= MAX_REFUND_ATTEMPTS:
+            final_attempts = locked.attempts
             await repository.update_provider_state(
                 locked.id,
                 status="failed",
-                attempts=next_attempts,
+                attempts=final_attempts,
                 next_retry_at=None,
             )
             await _audit_transition(
@@ -655,7 +655,7 @@ async def _schedule_unknown_retry(
                 actor_id=worker_id,
                 extra={
                     "reason": "unknown_reconciliation_exhausted_held_for_staff",
-                    "attempt": next_attempts,
+                    "attempt": final_attempts,
                     "idempotency_key": locked.idempotency_key,
                 },
             )
@@ -667,7 +667,7 @@ async def _schedule_unknown_retry(
                 action_request_id=locked.id,
                 payload={
                     "reason": "unknown_reconciliation_exhausted",
-                    "attempts": next_attempts,
+                    "attempts": final_attempts,
                     "idempotency_key": locked.idempotency_key,
                 },
             )
@@ -677,6 +677,7 @@ async def _schedule_unknown_retry(
                 reason="unknown_reconciliation_exhausted",
             )
             return "failed"
+        next_attempts = locked.attempts + 1
         next_retry_at = datetime.now(UTC) + timedelta(
             seconds=UNKNOWN_RETRY_BACKOFF_SECONDS
         )

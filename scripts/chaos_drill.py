@@ -523,8 +523,8 @@ async def _locate_slow_call(
     """Approve one attempt and return the crash evidence when a call is slow."""
     await _approve_action(base_http, token, attempt.action_id)
     log.add(
-        f"approved action {attempt.action_id} order {attempt.order_id}; "
-        "watching worker and provider"
+        f"approved action {attempt.action_id} order {attempt.order_id}. "
+        "Watching worker and provider"
     )
     ledger_seen_at: float | None = None
     deadline = time.monotonic() + 10.0
@@ -560,7 +560,7 @@ async def _locate_slow_call(
         await asyncio.sleep(POLL_INTERVAL_SECONDS)
     log.add(
         f"action {attempt.action_id} did not expose an in-flight slow call "
-        "within 10s; trying another fixture"
+        "within 10s. Trying another fixture"
     )
     return None
 
@@ -680,7 +680,7 @@ def _parse_args(settings: Settings) -> argparse.Namespace:
 
 
 async def run_drill(args: argparse.Namespace, settings: Settings) -> int:
-    """Run the chaos drill and write the report; return 0 on pass."""
+    """Run the chaos drill and write the report, returning 0 on pass."""
     log = DrillLog()
     run_id = f"{int(time.time() * 1000) % 1000000:06d}"
     order_like = f"ORD-6{run_id}%"
@@ -931,7 +931,9 @@ async def run_drill(args: argparse.Namespace, settings: Settings) -> int:
         if final_ledger_count == 1
         else f"- [FAIL] Provider ledger has {final_ledger_count} records",
         "- [PASS] Every provider call reused the immutable idempotency key"
-        if action_key and all(call["idempotency_key"] == action_key for call in calls)
+        if action_key
+        and calls
+        and all(call["idempotency_key"] == action_key for call in calls)
         else "- [FAIL] Provider idempotency key reuse was not proven",
         "- [PASS] All chaos attempts terminal with no double refund"
         if not any(

@@ -76,8 +76,8 @@ MIX_TARGET_OUT_OF_ORDER_RATE: float = 0.10
 MIX_TOLERANCE: float = 0.04
 """Absolute tolerance for realized random traffic mix in a five minute run."""
 
-LATENCY_TAIL_GRACE_MS: int = 2000
-"""Allowed p99 grace above the reply budget before flagging a gap hold tail."""
+LATENCY_TAIL_GRACE_MS: int = 0
+"""No p99 grace above the reply budget; a gap hold tail is a failure."""
 
 
 @dataclass(frozen=True)

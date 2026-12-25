@@ -51,17 +51,30 @@ UUID_PATTERN: re.Pattern[str] = re.compile(
 class RedisCacheClient(Protocol):
     """The typed subset of the Redis client the semantic cache uses."""
 
-    async def zrange(self, name: str, start: int, end: int) -> list[bytes | str]:
+    async def zrange(
+        self,
+        name: str,
+        start: int,
+        end: int,
+    ) -> list[bytes | str]:
         """Return sorted set members by rank range."""
-        ...
+        _ = (name, start, end)
+        raise NotImplementedError
 
     async def get(self, name: str) -> bytes | str | None:
         """Read one string key."""
         ...
 
-    async def set(self, name: str, value: str, *, ex: int) -> object:
+    async def set(
+        self,
+        name: str,
+        value: str,
+        *,
+        ex: int,
+    ) -> object:
         """Write one string key with a TTL."""
-        ...
+        _ = (name, value, ex)
+        raise NotImplementedError
 
     async def zadd(self, name: str, mapping: dict[str, float]) -> object:
         """Add scored members to a sorted set."""
@@ -79,9 +92,13 @@ class RedisCacheClient(Protocol):
         """Remove members from a sorted set."""
         ...
 
-    async def delete(self, *names: str) -> int:
+    async def delete(
+        self,
+        *names: str,
+    ) -> int:
         """Delete string keys."""
-        ...
+        _ = names
+        raise NotImplementedError
 
     def scan_iter(self, match: str) -> AsyncIterator[bytes | str]:
         """Iterate keys matching a glob pattern."""

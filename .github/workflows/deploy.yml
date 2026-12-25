@@ -99,5 +99,5 @@ jobs:
           else
             echo "Automatic rollback did not restore the previous tag; explicit redeploy"
             ssh -i ~/.ssh/id_ed25519 -o BatchMode=yes "$VPS_USER@$VPS_HOST" \
-              "cd '$path' && IMAGE_TAG='$PREVIOUS_TAG' DEPLOY_PATH='$path' bash deploy/deploy.sh"
+              "cd '$path' && IMAGE_TAG='$PREVIOUS_TAG' DEPLOY_PATH='$path' UPDATE_PREVIOUS_REVISION='false' bash deploy/deploy.sh"
           fi

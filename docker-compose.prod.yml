@@ -102,11 +102,12 @@ services:
     # seeds orders, policies and the cleaning report inside the running
     # container. Re-ingestion is idempotent and preserves mutations (ED-40).
     command: >
-      sh -c "if [ "$$SEED_INGEST_ON_START" != "false" ]; then python -m src.cli.ingest; fi &&
-             exec uvicorn src.api.main:app --host 0.0.0.0 --port 8000"
+      sh -c 'if [ "$${SEED_INGEST_ON_START:-true}" != "false" ]; then python -m src.cli.ingest; fi &&
+             exec uvicorn src.api.main:app --host 0.0.0.0 --port 8000'
     environment:
       ENVIRONMENT: production
       DEBUG: "false"
+      SEED_INGEST_ON_START: "${SEED_INGEST_ON_START:-true}"
       POSTGRES_HOST: postgres
       POSTGRES_PORT: "5432"
       REDIS_URL: redis://redis:6379/0
