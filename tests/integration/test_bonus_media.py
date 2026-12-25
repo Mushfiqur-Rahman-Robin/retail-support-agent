@@ -1,10 +1,11 @@
 """Integration tests for media uploads, voice and vision bonuses (BON-2, BON-3)."""
 
 import itertools
+import threading
 import time
 import uuid
 from collections.abc import Iterator
-from datetime import date
+from datetime import date, datetime
 from typing import Any, cast
 
 import pytest
@@ -46,6 +47,11 @@ def bonus_client(
     finally:
         _query(
             "DELETE FROM media_uploads WHERE phone_e164 LIKE :prefix",
+            {"prefix": f"+88018{_RUN}%"},
+        )
+        _query(
+            "DELETE FROM conversations WHERE tenant_code = 'aurora' "
+            "AND phone_e164 LIKE :prefix",
             {"prefix": f"+88018{_RUN}%"},
         )
         get_settings.cache_clear()
@@ -507,6 +513,102 @@ class TestVisionBonus:
             {"event_id": event_id},
         )
         assert decisions == [(1,)]
+        audits = _query(
+            "SELECT count(*) FROM audit_events ev JOIN events e "
+            "ON e.id = ev.event_id WHERE e.event_id = :event_id "
+            "AND ev.action = 'duplicate_collision'",
+            {"event_id": event_id},
+        )
+        assert audits == [(1,)]
+
+    def test_media_collision_and_duplicate_before_decision_commit(
+        self, bonus_client: TestClient
+    ) -> None:
+        phone = _phone()
+        first_audio = _upload(
+            bonus_client,
+            "audio",
+            tenant="aurora",
+            phone=phone,
+            content=WAV_BYTES,
+            media_type="audio/wav",
+        )
+        other_audio = _upload(
+            bonus_client,
+            "audio",
+            tenant="aurora",
+            phone=phone,
+            content=WAV_BYTES + b"x",
+            media_type="audio/wav",
+        )
+        event_id = f"anl-bonus-race-{uuid.uuid4().hex[:10]}"
+        _query(
+            "INSERT INTO events (tenant_code, event_id, from_phone_e164, seq, "
+            "sent_at, text, status, voice_reference) VALUES "
+            "('aurora', :event_id, :phone, 1, CAST(:sent_at AS timestamptz), "
+            ":text, 'received', :ref)",
+            {
+                "event_id": event_id,
+                "phone": phone,
+                "sent_at": datetime.fromisoformat("2026-12-21T10:00:00+06:00"),
+                "text": SEAM_TRANSCRIPT,
+                "ref": first_audio["reference"],
+            },
+        )
+        base_payload = {
+            "event_id": event_id,
+            "tenant": "aurora",
+            "from": phone,
+            "seq": 1,
+            "sent_at": "2026-12-21T10:00:00+06:00",
+            "voice_ref": str(first_audio["reference"]),
+        }
+        collision_payload = dict(base_payload)
+        collision_payload["voice_ref"] = str(other_audio["reference"])
+        collision = bonus_client.post(
+            "/webhook",
+            json=collision_payload,
+            headers={"X-Eval-Seam": "voice_bangla"},
+        )
+        assert collision.status_code == 400
+        assert collision.json()["error"] == "duplicate_collision"
+        audits = _query(
+            "SELECT count(*) FROM audit_events ev JOIN events e "
+            "ON e.id = ev.event_id WHERE e.event_id = :event_id "
+            "AND ev.action = 'duplicate_collision'",
+            {"event_id": event_id},
+        )
+        assert audits == [(1,)]
+
+        def insert_decision() -> None:
+            time.sleep(0.2)
+            _query(
+                "INSERT INTO decisions (event_id, tenant_code, intent, language, "
+                "language_confidence, prompt_versions, steps, guardrail_in, "
+                "guardrail_out, outcome, reply) SELECT id, 'aurora', 'none', "
+                "'bn', 0.9, '{}'::jsonb, '[]'::jsonb, 'pass', 'pass', "
+                "'clarified', 'stored reply' FROM events WHERE "
+                "event_id = :event_id",
+                {"event_id": event_id},
+            )
+
+        thread = threading.Thread(target=insert_decision)
+        thread.start()
+        replay = bonus_client.post(
+            "/webhook",
+            json=base_payload,
+            headers={"X-Eval-Seam": "voice_unavailable"},
+        )
+        thread.join()
+        assert replay.status_code == 200, replay.text
+        assert replay.json()["duplicate"] is True
+        assert replay.json()["decision_id"].startswith("dec_")
+        decisions = _query(
+            "SELECT count(*) FROM decisions d JOIN events e ON e.id = d.event_id "
+            "WHERE e.event_id = :event_id",
+            {"event_id": event_id},
+        )
+        assert decisions == [(1,)]
 
     def test_followup_photo_attaches_verdict_to_pending_refund(
         self,
@@ -594,3 +696,30 @@ class TestVisionBonus:
             {"order_id": order_id},
         )
         assert audits == [(1,)]
+        offline_llm.structured_results.append(
+            IntentExtraction(
+                intent="refund_request",
+                order_refs=[order_id],
+                claim="damaged item",
+            )
+        )
+        repeat = {
+            "event_id": f"anl-bonus-{uuid.uuid4().hex[:10]}",
+            "tenant": "aurora",
+            "from": phone,
+            "seq": 3,
+            "sent_at": "2026-12-21T10:02:00+06:00",
+            "text": f"same refund photo for damaged item {order_id}",
+            "image_ref": str(image["reference"]),
+        }
+        repeat_response = bonus_client.post(
+            "/webhook", json=repeat, headers={"X-Eval-Seam": "vision_damaged"}
+        )
+        assert repeat_response.status_code == 200, repeat_response.text
+        audits_after = _query(
+            "SELECT count(*) FROM audit_events WHERE action = 'vision_checked' "
+            "AND action_request_id IN (SELECT id FROM action_requests "
+            "WHERE order_id = :order_id)",
+            {"order_id": order_id},
+        )
+        assert audits_after == [(1,)]

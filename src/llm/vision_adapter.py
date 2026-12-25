@@ -40,7 +40,7 @@ class _VisionOutput(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     verdict: Literal["damaged", "not_damaged", "uncertain"]
-    reason: str = Field(min_length=1, max_length=500)
+    reason: str = Field(min_length=1)
 
 
 class OpenAiCompatibleVisionAdapter:

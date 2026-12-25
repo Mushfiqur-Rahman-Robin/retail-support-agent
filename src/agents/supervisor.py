@@ -378,6 +378,12 @@ async def _insert_event_with_dedup(
                 envelope.seq,
                 envelope.sent_at,
                 envelope.text_content,
+                voice_reference=(
+                    None if envelope.voice is None else envelope.voice.reference
+                ),
+                image_reference=(
+                    None if envelope.image is None else envelope.image.reference
+                ),
             )
             stored = await repository.get_event(envelope.tenant_code, envelope.event_id)
     except IntegrityError as error:
@@ -433,19 +439,24 @@ async def _raise_on_collision(
 
 async def get_stored_event_media_state(
     engine: AsyncEngine, tenant_code: str, event_id: str
-) -> tuple[StoredEvent | None, bool, str | None, str | None]:
-    """Return a stored event and its decision media references when present."""
+) -> tuple[StoredEvent | None, str | None, str | None]:
+    """Return a stored event and its media references, even before decision."""
     async with engine.begin() as connection:
         repository = IntakeRepository(connection)
         stored = await repository.get_event(tenant_code, event_id)
         if stored is None:
-            return None, False, None, None
-        (
-            decision_exists,
-            voice_ref,
-            image_ref,
-        ) = await repository.get_event_media_references(tenant_code, event_id)
-        return stored, decision_exists, voice_ref, image_ref
+            return None, None, None
+        voice_ref = stored.voice_reference
+        image_ref = stored.image_reference
+        if voice_ref is None and image_ref is None:
+            (
+                _decision_exists,
+                decision_voice,
+                decision_image,
+            ) = await repository.get_event_media_references(tenant_code, event_id)
+            voice_ref = decision_voice
+            image_ref = decision_image
+        return stored, voice_ref, image_ref
 
 
 async def record_media_collision(

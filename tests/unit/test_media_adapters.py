@@ -157,7 +157,7 @@ class TestVisionAdapter:
         self, make_settings: Any
     ) -> None:
         settings = _vision_settings(make_settings)
-        long_reason = "scratches " * 40
+        long_reason = "scratches " * 100
 
         def handler(_request: httpx.Request) -> httpx.Response:
             return httpx.Response(

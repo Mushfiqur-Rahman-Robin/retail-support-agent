@@ -17,9 +17,9 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 INSERT_EVENT_SQL = text(
     """
     INSERT INTO events (tenant_code, event_id, from_phone_e164, seq, sent_at,
-                        text, status)
+                        text, status, voice_reference, image_reference)
     VALUES (:tenant_code, :event_id, :from_phone_e164, :seq, :sent_at, :text,
-            'received')
+            'received', :voice_reference, :image_reference)
     RETURNING id
     """
 )
@@ -27,7 +27,7 @@ INSERT_EVENT_SQL = text(
 SELECT_EVENT_SQL = text(
     """
     SELECT id, tenant_code, event_id, from_phone_e164, seq, sent_at, text,
-           status
+           status, voice_reference, image_reference
     FROM events
     WHERE tenant_code = :tenant_code AND event_id = :event_id
     """
@@ -186,11 +186,13 @@ class StoredEvent:
         "event_id",
         "from_phone_e164",
         "id",
+        "image_reference",
         "sent_at",
         "seq",
         "status",
         "tenant_code",
         "text_content",
+        "voice_reference",
     )
 
     def __init__(self, row: Row[Any]) -> None:
@@ -203,6 +205,12 @@ class StoredEvent:
         self.sent_at = row.sent_at
         self.text_content = str(row.text)
         self.status = str(row.status)
+        self.voice_reference = (
+            None if row.voice_reference is None else str(row.voice_reference)
+        )
+        self.image_reference = (
+            None if row.image_reference is None else str(row.image_reference)
+        )
 
 
 class StoredDecision:
@@ -281,6 +289,8 @@ class IntakeRepository:
         seq: int,
         sent_at: datetime,
         text_content: str,
+        voice_reference: str | None = None,
+        image_reference: str | None = None,
     ) -> int:
         """Insert one event row, returning its id.
 
@@ -296,6 +306,8 @@ class IntakeRepository:
                 "seq": seq,
                 "sent_at": sent_at,
                 "text": text_content,
+                "voice_reference": voice_reference,
+                "image_reference": image_reference,
             },
         )
         return int(rows.scalar_one())
