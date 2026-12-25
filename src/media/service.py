@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from src.config import Settings
 from src.domain.failure_seam import FailureSeam, current_failure_seam
 from src.domain.media import (
+    VISION_REASON_MAX_CHARS,
     AsrTranscript,
     MediaContent,
     MediaKind,
@@ -40,7 +41,6 @@ from src.media.validation import (
 VOICE_SEAM_TRANSCRIPT: str = "আমার অর্ডারটি কোথায়?"
 """Deterministic Bangla transcript for the voice failure seam (ED-53)."""
 
-VISION_REASON_LIMIT: int = 200
 VISIBLE_REFERENCE_PATTERN: re.Pattern[str] = re.compile(
     r"(?:\+?880|0)1[3-9]\d{8}|\bORD-\d+\b", re.IGNORECASE
 )
@@ -160,7 +160,7 @@ def sanitize_vision_assessment(assessment: VisionAssessment) -> VisionAssessment
     cleaned = re.sub(r"\s+", " ", CONTROL_CHARACTERS.sub("", assessment.reason)).strip()
     if not cleaned:
         cleaned = "unspecified"
-    cleaned = cleaned[:VISION_REASON_LIMIT]
+    cleaned = cleaned[:VISION_REASON_MAX_CHARS]
     if _reason_looks_instruction_like(cleaned):
         return assessment.model_copy(
             update={

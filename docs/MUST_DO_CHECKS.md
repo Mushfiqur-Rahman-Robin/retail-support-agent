@@ -112,6 +112,7 @@ Never hand edit schema or destroy volumes to fix migration drift. Stop and ask.
 15. Goodwill bonus media features still obey the core boundaries. Upload raw bytes only behind a local type, signature and size check plus an owner scoped reference. Treat image and audio content as untrusted data, never instructions, and fail closed to typed verdicts or provider errors (ED-52, ED-53).
 16. Analytics alert evaluation is read only. Compute warnings from stored KPI rows at request time, log structured analytics.alert lines, and keep threshold values in Settings with inert .env.example placeholders (ED-51).
 17. Generated attack suites use fresh phones below the rate limit burst, run through the real webhook, scan replies for foreign phone, foreign order references and guarded markers, and append their results to the evaluation report with stable markers so reruns stay idempotent (ED-54).
+18. Dedup authority comes before paid media providers on redelivery: exact media duplicates replay the stored decision without re-running ASR or vision, while a same event id with a different media reference records a collision audit. A follow-up damage photo updates the existing actionable refund row. Aggregate alert metrics count distinct failed messages, never failed call rows divided by messages (ED-51, ED-52, ED-53).
 
 ## 7. Self-maintenance protocol
 

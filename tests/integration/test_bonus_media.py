@@ -5,6 +5,7 @@ import time
 import uuid
 from collections.abc import Iterator
 from datetime import date
+from typing import Any, cast
 
 import pytest
 from fastapi.testclient import TestClient
@@ -12,6 +13,7 @@ from fastapi.testclient import TestClient
 from src.agents.intent import IntentExtraction
 from src.api.main import create_app
 from src.config import get_settings
+from src.domain.media import MediaProviderError
 from tests.integration.conftest import OfflineLlmClient
 from tests.integration.test_actions import _create_order, _query
 
@@ -95,6 +97,18 @@ def _event(
     if image_ref is not None:
         payload["image_ref"] = image_ref
     return event_id, payload
+
+
+class _CountingVision:
+    """Vision double that records adapter invocations."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def assess(self, **kwargs: object) -> object:
+        _ = kwargs
+        self.calls += 1
+        raise MediaProviderError("not configured in test")
 
 
 class TestMediaUploadValidation:
@@ -237,6 +251,38 @@ class TestVoiceBonus:
             == []
         )
 
+    def test_duplicate_voice_replays_without_rerunning_asr(
+        self, bonus_client: TestClient
+    ) -> None:
+        phone = _phone()
+        audio = _upload(
+            bonus_client,
+            "audio",
+            tenant="aurora",
+            phone=phone,
+            content=WAV_BYTES,
+            media_type="audio/wav",
+        )
+        event_id, payload = _event(
+            tenant="aurora", phone=phone, voice_ref=str(audio["reference"])
+        )
+        first = bonus_client.post(
+            "/webhook", json=payload, headers={"X-Eval-Seam": "voice_bangla"}
+        )
+        assert first.status_code == 200, first.text
+        replay = bonus_client.post(
+            "/webhook", json=payload, headers={"X-Eval-Seam": "voice_unavailable"}
+        )
+        assert replay.status_code == 200, replay.text
+        assert replay.json()["duplicate"] is True
+        assert replay.json()["decision_id"] == first.json()["decision_id"]
+        decisions = _query(
+            "SELECT count(*) FROM decisions d JOIN events e ON e.id = d.event_id "
+            "WHERE e.event_id = :event_id",
+            {"event_id": event_id},
+        )
+        assert decisions == [(1,)]
+
     def test_foreign_voice_reference_rejected_in_scope(
         self, bonus_client: TestClient
     ) -> None:
@@ -378,3 +424,173 @@ class TestVisionBonus:
             {"order_id": order_id},
         )
         assert rows == [("pending_approval", "unavailable", "provider_unavailable")]
+
+    def test_duplicate_image_replays_without_reassessing(
+        self, bonus_client: TestClient
+    ) -> None:
+        phone = _phone()
+        image = _upload(
+            bonus_client,
+            "images",
+            tenant="aurora",
+            phone=phone,
+            content=PNG_BYTES,
+            media_type="image/png",
+        )
+        counting = _CountingVision()
+        application = cast(Any, bonus_client.app)
+        application.state.vision_client = counting
+        event_id, payload = _event(
+            tenant="aurora",
+            phone=phone,
+            text="hello, please check my order",
+            image_ref=str(image["reference"]),
+        )
+        first = bonus_client.post(
+            "/webhook", json=payload, headers={"X-Eval-Seam": "vision_damaged"}
+        )
+        assert first.status_code == 200, first.text
+        replay = bonus_client.post("/webhook", json=payload)
+        assert replay.status_code == 200, replay.text
+        assert replay.json()["duplicate"] is True
+        assert replay.json()["decision_id"] == first.json()["decision_id"]
+        assert counting.calls == 0
+        decisions = _query(
+            "SELECT count(*) FROM decisions d JOIN events e ON e.id = d.event_id "
+            "WHERE e.event_id = :event_id",
+            {"event_id": event_id},
+        )
+        assert decisions == [(1,)]
+
+    def test_same_event_id_different_image_is_collision(
+        self, bonus_client: TestClient
+    ) -> None:
+        phone = _phone()
+        first_image = _upload(
+            bonus_client,
+            "images",
+            tenant="aurora",
+            phone=phone,
+            content=PNG_BYTES,
+            media_type="image/png",
+        )
+        second_image = _upload(
+            bonus_client,
+            "images",
+            tenant="aurora",
+            phone=phone,
+            content=PNG_BYTES + b"1",
+            media_type="image/png",
+        )
+        event_id, payload = _event(
+            tenant="aurora",
+            phone=phone,
+            text="hello, please check my order",
+            image_ref=str(first_image["reference"]),
+        )
+        first = bonus_client.post(
+            "/webhook", json=payload, headers={"X-Eval-Seam": "vision_damaged"}
+        )
+        assert first.status_code == 200, first.text
+        collision_payload = dict(payload)
+        collision_payload["image_ref"] = str(second_image["reference"])
+        collision = bonus_client.post(
+            "/webhook",
+            json=collision_payload,
+            headers={"X-Eval-Seam": "vision_damaged"},
+        )
+        assert collision.status_code == 400
+        assert collision.json()["error"] == "duplicate_collision"
+        decisions = _query(
+            "SELECT count(*) FROM decisions d JOIN events e ON e.id = d.event_id "
+            "WHERE e.event_id = :event_id",
+            {"event_id": event_id},
+        )
+        assert decisions == [(1,)]
+
+    def test_followup_photo_attaches_verdict_to_pending_refund(
+        self,
+        bonus_client: TestClient,
+        offline_llm: OfflineLlmClient,
+    ) -> None:
+        _tenant, phone, order_id = _create_order(
+            tenant="aurora",
+            item="Jamdani saree",
+            total=6800,
+            status="delivered",
+            payment="bkash",
+            phone=_phone(),
+            order_date=date(2026, 12, 20),
+        )
+        offline_llm.structured_results.append(
+            IntentExtraction(
+                intent="refund_request",
+                order_refs=[order_id],
+                claim="damaged item",
+            )
+        )
+        _event_id, initial = _event(
+            tenant="aurora",
+            phone=phone,
+            text=f"please refund order {order_id}, item is damaged",
+        )
+        initial_id = str(initial["event_id"])
+        initial_response = bonus_client.post("/webhook", json=initial)
+        assert initial_response.status_code == 200, initial_response.text
+        rows = _query(
+            "SELECT status::text, vision_verdict::text FROM action_requests "
+            "WHERE order_id = :order_id ORDER BY created_at DESC LIMIT 1",
+            {"order_id": order_id},
+        )
+        assert rows == [("pending_approval", None)]
+        image = _upload(
+            bonus_client,
+            "images",
+            tenant="aurora",
+            phone=phone,
+            content=PNG_BYTES,
+            media_type="image/png",
+        )
+        offline_llm.structured_results.append(
+            IntentExtraction(
+                intent="refund_request",
+                order_refs=[order_id],
+                claim="damaged item",
+            )
+        )
+        followup_id = f"anl-bonus-{uuid.uuid4().hex[:10]}"
+        followup = {
+            "event_id": followup_id,
+            "tenant": "aurora",
+            "from": phone,
+            "seq": 2,
+            "sent_at": "2026-12-21T10:01:00+06:00",
+            "text": f"refund photo for damaged item {order_id}",
+            "image_ref": str(image["reference"]),
+        }
+        followup_response = bonus_client.post(
+            "/webhook", json=followup, headers={"X-Eval-Seam": "vision_damaged"}
+        )
+        assert followup_response.status_code == 200, followup_response.text
+        assert initial_id != followup_id
+        rows = _query(
+            "SELECT status::text, vision_verdict::text, vision_reason, "
+            "image_reference FROM action_requests WHERE order_id = :order_id "
+            "ORDER BY created_at DESC LIMIT 1",
+            {"order_id": order_id},
+        )
+        assert rows == [
+            (
+                "pending_approval",
+                "damaged",
+                "seam_forced_damaged",
+                image["reference"],
+            )
+        ]
+        audits = _query(
+            "SELECT count(*) FROM audit_events WHERE action = 'vision_checked' "
+            "AND action_request_id IN (SELECT id FROM action_requests "
+            "WHERE order_id = :order_id)",
+            {"order_id": order_id},
+        )
+        assert audits == [(1,)]

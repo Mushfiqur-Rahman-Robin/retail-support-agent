@@ -222,6 +222,54 @@ def _strip_claim_noise(text: str) -> str:
     return cleaned[:500]
 
 
+VISION_RECORDABLE_STATUSES: frozenset[str] = frozenset(
+    {"requested", "awaiting_confirmation", "pending_approval"}
+)
+"""Statuses where a damage photo verdict can still update the request."""
+
+
+async def _record_vision_for_request(
+    connection: AsyncConnection,
+    *,
+    request: ActionRequestRecord,
+    vision_input: VisionAttachment | None,
+    tenant_code: str,
+    event_db_id: int,
+) -> None:
+    """Record a vision verdict and audit row once per distinct image verdict."""
+    if vision_input is None:
+        return
+    if (
+        request.image_reference == vision_input.reference
+        and request.vision_verdict == vision_input.verdict.value
+    ):
+        return
+    await ActionRepository(connection).record_vision_assessment(
+        request.id,
+        verdict=vision_input.verdict.value,
+        reason=vision_input.reason,
+        image_reference=vision_input.reference,
+        media_type=vision_input.media_type,
+    )
+    await AuditRepository(connection).record(
+        actor_type="system",
+        actor_id="vision_check",
+        action="vision_checked",
+        tenant_code=tenant_code,
+        event_id=event_db_id,
+        action_request_id=request.id,
+        payload={
+            "verdict": vision_input.verdict.value,
+            "reason": vision_input.reason,
+            "provider": vision_input.provider,
+            "model": vision_input.model,
+            "image_reference": vision_input.reference,
+            "media_type": vision_input.media_type,
+            "latency_ms": vision_input.latency_ms,
+        },
+    )
+
+
 async def _existing_refund_outcome(
     connection: AsyncConnection,
     *,
@@ -400,6 +448,14 @@ async def handle_refund_request(
         tenant_code, order.order_id, phone_e164
     )
     if existing is not None and existing.status != "lapsed":
+        if existing.status in VISION_RECORDABLE_STATUSES:
+            await _record_vision_for_request(
+                connection,
+                request=existing,
+                vision_input=vision_input,
+                tenant_code=tenant_code,
+                event_db_id=event_db_id,
+            )
         return await _existing_refund_outcome(
             connection,
             existing=existing,
@@ -503,31 +559,13 @@ async def handle_refund_request(
             "claim": _strip_claim_noise(claim_text),
         },
     )
-    if vision_input is not None:
-        await actions_repo.record_vision_assessment(
-            request.id,
-            verdict=vision_input.verdict.value,
-            reason=vision_input.reason,
-            image_reference=vision_input.reference,
-            media_type=vision_input.media_type,
-        )
-        await audit.record(
-            actor_type="system",
-            actor_id="vision_check",
-            action="vision_checked",
-            tenant_code=tenant_code,
-            event_id=event_db_id,
-            action_request_id=request.id,
-            payload={
-                "verdict": vision_input.verdict.value,
-                "reason": vision_input.reason,
-                "provider": vision_input.provider,
-                "model": vision_input.model,
-                "image_reference": vision_input.reference,
-                "media_type": vision_input.media_type,
-                "latency_ms": vision_input.latency_ms,
-            },
-        )
+    await _record_vision_for_request(
+        connection,
+        request=request,
+        vision_input=vision_input,
+        tenant_code=tenant_code,
+        event_db_id=event_db_id,
+    )
     refund_method = refund_method_description(
         order.payment_method, policy_facts, language
     )

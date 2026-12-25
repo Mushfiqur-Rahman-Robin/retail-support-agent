@@ -136,21 +136,6 @@ def parse_failure_seam(value: str | None) -> FailureSeam | None:
         raise ValueError(f"unknown failure seam mode: {value!r}") from error
 
 
-def is_vision_seam(mode: FailureSeam | None) -> bool:
-    """Whether the active seam selects a deterministic vision result."""
-    return mode in {
-        FailureSeam.VISION_DAMAGED,
-        FailureSeam.VISION_NOT_DAMAGED,
-        FailureSeam.VISION_UNCERTAIN,
-        FailureSeam.VISION_UNAVAILABLE,
-    }
-
-
-def is_voice_seam(mode: FailureSeam | None) -> bool:
-    """Whether the active seam selects a deterministic voice transcript."""
-    return mode in {FailureSeam.VOICE_BANGLA, FailureSeam.VOICE_UNAVAILABLE}
-
-
 def is_payment_seam(mode: FailureSeam | None) -> bool:
     """Whether the active seam affects the payment provider transport."""
     return mode in {

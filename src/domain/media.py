@@ -13,6 +13,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from src.domain.errors import DomainError
 
+VISION_REASON_MAX_CHARS: int = 200
+"""The maximum stored and returned vision reason length."""
+
 
 class MediaKind(StrEnum):
     """The bounded upload kinds accepted by the media endpoint."""
@@ -71,7 +74,7 @@ class VisionAssessment(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     verdict: VisionVerdict
-    reason: str = Field(min_length=1, max_length=200)
+    reason: str = Field(min_length=1, max_length=VISION_REASON_MAX_CHARS)
     provider: str = Field(min_length=1)
     model: str = Field(min_length=1)
     latency_ms: int = Field(ge=0)
@@ -98,7 +101,7 @@ class VisionAttachment(BaseModel):
     reference: str = Field(min_length=1)
     media_type: str = Field(min_length=1)
     verdict: VisionVerdict
-    reason: str = Field(min_length=1, max_length=200)
+    reason: str = Field(min_length=1, max_length=VISION_REASON_MAX_CHARS)
     provider: str = Field(min_length=1)
     model: str = Field(min_length=1)
     latency_ms: int = Field(ge=0)

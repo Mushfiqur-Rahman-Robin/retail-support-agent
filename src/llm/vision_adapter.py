@@ -16,7 +16,12 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from src.config import Settings
-from src.domain.media import MediaProviderError, VisionAssessment, VisionVerdict
+from src.domain.media import (
+    VISION_REASON_MAX_CHARS,
+    MediaProviderError,
+    VisionAssessment,
+    VisionVerdict,
+)
 from src.llm.prompts import load_prompt
 
 MAX_PROVIDER_RETRIES: int = 2
@@ -133,9 +138,10 @@ class OpenAiCompatibleVisionAdapter:
                 raise MediaProviderError(
                     "vision provider returned invalid output"
                 ) from error
+            reason = parsed.reason.strip()[:VISION_REASON_MAX_CHARS] or "unspecified"
             return VisionAssessment(
                 verdict=VisionVerdict(parsed.verdict),
-                reason=parsed.reason,
+                reason=reason,
                 provider=self.provider,
                 model=self.model,
                 latency_ms=int((time.monotonic() - started) * 1000),

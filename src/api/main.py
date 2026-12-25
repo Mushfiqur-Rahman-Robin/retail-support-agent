@@ -34,7 +34,9 @@ from src.agents.supervisor import (
     PipelineOutcome,
     UnknownTenantError,
     WebhookEnvelope,
+    get_stored_event_media_state,
     process_delivery,
+    record_media_collision,
 )
 from src.api.analytics_routes import build_analytics_routes
 from src.api.errors import (
@@ -369,8 +371,37 @@ def _normalize_envelope(event: WebhookEventIn) -> WebhookEnvelope:
 async def _resolve_media(
     request: Request, settings: Settings, envelope: WebhookEnvelope
 ) -> WebhookEnvelope:
-    """Transcribe voice and assess an uploaded image before the pipeline."""
+    """Replay exact media redeliveries and resolve new media before pipeline."""
     engine: AsyncEngine = request.app.state.engine
+    (
+        stored,
+        decision_exists,
+        stored_voice,
+        stored_image,
+    ) = await get_stored_event_media_state(
+        engine, envelope.tenant_code, envelope.event_id
+    )
+    if stored is not None and decision_exists:
+        same_media = (
+            envelope.voice_ref == stored_voice and envelope.image_ref == stored_image
+        )
+        same_text = (
+            envelope.voice_ref is not None
+            or envelope.text_content == stored.text_content
+        )
+        same_envelope = (
+            stored.from_phone_e164 == envelope.phone_e164
+            and stored.seq == envelope.seq
+            and stored.sent_at == envelope.sent_at
+        )
+        if not (same_media and same_text and same_envelope):
+            await record_media_collision(engine, stored, envelope)
+        return replace(
+            envelope,
+            text_content=stored.text_content,
+            voice_ref=None,
+            image_ref=None,
+        )
     if envelope.voice_ref is not None:
         upload = await load_media_content(
             engine,
