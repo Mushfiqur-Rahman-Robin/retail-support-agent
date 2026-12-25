@@ -62,6 +62,7 @@ from src.domain.language import (
     detect_language,
     has_alphabetic_content,
 )
+from src.domain.media import VisionAttachment, VoiceAttachment
 from src.domain.ports import (
     AllProvidersDownError,
     ChatMessage,
@@ -127,6 +128,10 @@ class WebhookEnvelope:
     seq: int
     sent_at: datetime
     text_content: str
+    voice_ref: str | None = None
+    image_ref: str | None = None
+    voice: VoiceAttachment | None = None
+    image: VisionAttachment | None = None
 
 
 @dataclass(frozen=True)
@@ -152,6 +157,33 @@ class PipelineContext:
     )
     detection: LanguageDetection | None = None
     started_at: float = field(default_factory=time.monotonic)
+
+
+def _record_media_steps(context: PipelineContext, envelope: WebhookEnvelope) -> None:
+    """Record voice and vision inputs in the decision steps (ED-52, ED-53)."""
+    if envelope.voice is not None:
+        context.steps.append(
+            {
+                "station": "voice",
+                "reference": envelope.voice.reference,
+                "media_type": envelope.voice.media_type,
+                "provider": envelope.voice.provider,
+                "model": envelope.voice.model,
+                "characters": envelope.voice.characters,
+            }
+        )
+    if envelope.image is not None:
+        context.steps.append(
+            {
+                "station": "vision",
+                "reference": envelope.image.reference,
+                "media_type": envelope.image.media_type,
+                "verdict": envelope.image.verdict.value,
+                "reason": envelope.image.reason,
+                "provider": envelope.image.provider,
+                "model": envelope.image.model,
+            }
+        )
 
 
 def remaining_reply_budget(context: PipelineContext, settings: Settings) -> float:
@@ -639,6 +671,7 @@ async def _process_late_arrival(
             observe_stage("order"),
         ):
             repository = IntakeRepository(connection)
+            _record_media_steps(context, envelope)
             last_seq = await repository.claim_conversation(
                 envelope.tenant_code, envelope.phone_e164
             )
@@ -1006,6 +1039,7 @@ async def _route_single_intent(
                     report_date=decision_date,
                     decision_date=decision_date,
                     settings=settings,
+                    vision_input=envelope.image,
                 )
     return HandlerOutcome(
         reply=render_template("clarify", language),
@@ -1395,6 +1429,7 @@ async def _run_stations_and_commit(
 ) -> PipelineOutcome:
     """Run the content stations and commit decision and seq together."""
     envelope = context.envelope
+    _record_media_steps(context, envelope)
     decision_date = datetime.now(UTC).date()
     policy_facts = await resolve_policy(connection, envelope.tenant_code, decision_date)
     with observe_stage("guardrail_in"), observe_span(SpanName.GUARDRAIL_INPUT):

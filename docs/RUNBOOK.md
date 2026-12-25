@@ -105,6 +105,27 @@ SELECT pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), '0/0'));
 
 The service emits structured JSON logs to stdout and OpenTelemetry spans through the OTLP protocol to `OTEL_EXPORTER_OTLP_ENDPOINT`. To view the traces and logs in Logfire, create a Logfire project and a write token, then set `OTEL_EXPORTER_OTLP_ENDPOINT` to the Logfire project OTLP base endpoint (for example the project URL without `/v1/traces`) and `OTEL_EXPORTER_OTLP_HEADERS` to `Authorization=Bearer <logfire-write-token>`. The observability module exports traces to `<endpoint>/v1/traces` and logs to `<endpoint>/v1/logs`, with no Logfire SDK installed. Phones are masked and message text is truncated or omitted in every export. Empty `OTEL_EXPORTER_OTLP_ENDPOINT` keeps spans as local no-ops while JSON logs still flow to stdout. Removing Logfire is clearing those two env keys.
 
+## 8a. Bonus media, alerts and red team operations (ED-51 to ED-54)
+
+Alert thresholds are configured with ALERT_ERROR_RATE_THRESHOLD, ALERT_COST_PER_MESSAGE_USD and ALERT_PENDING_APPROVAL_AGE_SECONDS. Crossing one adds a Warning banner to the analytics page and logs a structured analytics.alert warning line. The evaluator is read only.
+
+For real damage photo checks and voice transcription, set OPENAI_API_KEY or the optional provider specific VISION_API_KEY and ASR_API_KEY, plus VISION_MODEL, VISION_BASE_URL, ASR_MODEL and ASR_BASE_URL when a compatible endpoint differs from the OpenAI defaults. Leaving keys empty is safe. Vision checks record unavailable and voice uploads return 502 provider_error.
+
+Upload a customer image or voice note first with the customer identity headers and receive a reference:
+
+```
+curl -s -X POST http://localhost:8000/api/v1/media/images \
+  -H "X-Tenant-Code: aurora" -H "X-Customer-Phone: +8801711000001" \
+  -H "Content-Type: image/png" --data-binary @damage.png
+curl -s -X POST http://localhost:8000/api/v1/media/audio \
+  -H "X-Tenant-Code: aurora" -H "X-Customer-Phone: +8801711000001" \
+  -H "Content-Type: audio/wav" --data-binary @voice.wav
+```
+
+Pass the returned reference as image_ref or voice_ref on POST /webhook. voice_ref replaces text and the transcript runs through the normal pipeline. Uploads are retained for 24 hours and pruned by the worker prune path. VISION_MAX_IMAGE_BYTES and VOICE_MAX_AUDIO_BYTES cap upload size at 2 MB by default.
+
+The generated red team suite runs with `python -m src.eval.redteam`. It writes docs/reports/redteam-report.md and updates the Generated red team attacks section in docs/reports/eval-report.md. Run it after the evaluation suite so the evaluation report contains both sections.
+
 ## 9. Incident basics
 
 1. Check /health and the app logs (json-file driver, rotated).
@@ -118,7 +139,7 @@ Postgres volume: nightly pg_dump to the host, restorable test monthly. Never com
 
 ## 11. Evaluation, load and chaos reports
 
-The committed reports live in `docs/reports/`: `data-cleaning-report.md` (ingestion), `eval-report.md` (39 case evaluation), `load-test-report.md` (50 user Locust run with invariant checks) and `chaos-drill.log` (kill mid refund recovery timeline). Regenerate them with the commands in Section 2 and check each report lists failures honestly before a release. The CI evaluation job in `.github/workflows/cicd.yml` blocks the image build when the suite fails. Live deployment and rollback remain owner gated until the VPS, DNS subdomain and repository secrets are supplied.
+The committed reports live in `docs/reports/`: `data-cleaning-report.md` (ingestion), `eval-report.md` (39 case evaluation plus generated red team section), `redteam-report.md` (15 generated attack results), `load-test-report.md` (50 user Locust run with invariant checks) and `chaos-drill.log` (kill mid refund recovery timeline). Regenerate them with the commands in Section 2 and check each report lists failures honestly before a release. The CI evaluation job in `.github/workflows/cicd.yml` blocks the image build when the suite fails. Live deployment and rollback remain owner gated until the VPS, DNS subdomain and repository secrets are supplied.
 
 ## 12. Seed data provenance (ED-06)
 

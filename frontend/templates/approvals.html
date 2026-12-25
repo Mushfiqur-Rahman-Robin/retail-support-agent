@@ -21,7 +21,12 @@
         <td><strong>{{ item.order_id }}</strong><br><span class="muted">{{ item.item }}</span></td>
         <td>{{ item.customer_phone_e164 }}</td>
         <td>{{ item.amount_bdt }}</td>
-        <td>{{ item.reason }}</td>
+        <td>
+          {{ item.reason }}
+          {% if item.vision_verdict %}
+          <br><span class="badge" data-vision-verdict="{{ item.vision_verdict }}">photo: {{ item.vision_verdict }}{% if item.vision_reason %} ({{ item.vision_reason }}){% endif %}</span>
+          {% endif %}
+        </td>
         <td>{{ item.pending_age_seconds }}s</td>
         <td class="actions">
           <input type="text" placeholder="Optional note" class="note" maxlength="500">
@@ -58,7 +63,12 @@
         <td><strong>{{ item.order_id }}</strong><br><span class="muted">{{ item.item }}</span></td>
         <td>{{ item.customer_phone_e164 }}</td>
         <td>{{ item.amount_bdt }}</td>
-        <td>{{ item.reason }}</td>
+        <td>
+          {{ item.reason }}
+          {% if item.vision_verdict %}
+          <br><span class="badge" data-vision-verdict="{{ item.vision_verdict }}">photo: {{ item.vision_verdict }}{% if item.vision_reason %} ({{ item.vision_reason }}){% endif %}</span>
+          {% endif %}
+        </td>
         <td class="actions">
           <input type="text" placeholder="Optional requeue note" class="note" maxlength="500">
           <button type="button" class="requeue" data-id="{{ item.id }}">Requeue</button>

@@ -18,7 +18,13 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-from src.observability import get_logger
+from src.config import Settings
+from src.observability.alerts import (
+    AlertItem,
+    AlertThresholds,
+    evaluate_alerts,
+)
+from src.observability.logging import get_logger
 
 logger = get_logger(__name__)
 
@@ -152,7 +158,9 @@ ACTION_REQUEST_SCOPED_SQL = text(
     SELECT a.id::text, a.tenant_code, a.order_tenant_code, a.order_id,
            a.customer_phone_e164, a.type, a.amount_bdt, a.reason, a.status,
            a.idempotency_key, a.attempts, a.next_retry_at, a.threshold_bdt,
-           a.requesting_event_id, a.policy_version_id, a.created_at, a.updated_at
+           a.requesting_event_id, a.policy_version_id, a.created_at, a.updated_at,
+           a.vision_verdict::text, a.vision_reason, a.image_reference,
+           a.image_media_type, a.vision_checked_at
     FROM action_requests a
     WHERE a.id = CAST(:action_id AS text)::uuid
       AND (CAST(:tenant AS text) IS NULL OR a.tenant_code = CAST(:tenant AS text))
@@ -268,7 +276,9 @@ DECISION_EVENT_SQL = text(
 DECISION_ACTIONS_SQL = text(
     """
     SELECT id::text, tenant_code, order_id, customer_phone_e164, type,
-           amount_bdt, reason, status, attempts, created_at
+           amount_bdt, reason, status, attempts, created_at,
+           vision_verdict::text, vision_reason, image_reference,
+           image_media_type, vision_checked_at
     FROM action_requests
     WHERE requesting_event_id = :event_db_id
     ORDER BY created_at, id
@@ -357,6 +367,8 @@ class BrandMetrics(BaseModel):
     cache_hits: int = Field(ge=0)
     fallback_usage_rate: float = Field(ge=0, le=1)
     fallback_count: int = Field(ge=0)
+    error_rate: float = Field(default=0.0, ge=0, le=1)
+    alerts: list[AlertItem] = Field(default_factory=list[AlertItem])
 
 
 class AnalyticsSummary(BaseModel):
@@ -449,6 +461,7 @@ async def _metrics_for_scope(
     phone: str | None,
     since: datetime,
     since_7d: datetime,
+    settings: Settings,
 ) -> BrandMetrics:
     """Compute one brand or total metrics card."""
     params = {"since": since, "tenant": tenant_code, "phone": phone}
@@ -541,6 +554,27 @@ async def _metrics_for_scope(
     oldest_age = max((item.age_seconds for item in pending_items), default=0)
     cache_rate = cache_hits / message_count if message_count > 0 else 0.0
     fallback_rate = fallback_count / message_count if message_count > 0 else 0.0
+    error_count = (
+        failures_by_kind["error"]
+        + failures_by_kind["llm_failed"]
+        + failures_by_kind["llm_timeout"]
+        + failures_by_kind["llm_invalid_output"]
+        + failures_by_kind["refund_failed"]
+    )
+    error_rate = error_count / message_count if message_count > 0 else 0.0
+    scope = tenant_code or "total"
+    alerts = evaluate_alerts(
+        scope=scope,
+        messages=message_count,
+        error_count=error_count,
+        average_cost_per_message_usd=float(average_cost),
+        oldest_pending_age_seconds=oldest_age,
+        thresholds=AlertThresholds(
+            error_rate=settings.alert_error_rate_threshold,
+            cost_per_message_usd=settings.alert_cost_per_message_usd,
+            pending_approval_age_seconds=(settings.alert_pending_approval_age_seconds),
+        ),
+    )
     return BrandMetrics(
         tenant_code=tenant_code or "total",
         messages=message_count,
@@ -562,6 +596,8 @@ async def _metrics_for_scope(
         cache_hits=cache_hits,
         fallback_usage_rate=round(fallback_rate, 6),
         fallback_count=fallback_count,
+        error_rate=round(error_rate, 6),
+        alerts=alerts,
     )
 
 
@@ -570,6 +606,7 @@ async def get_analytics_summary(
     *,
     window: str,
     tenant_scope: str | None,
+    settings: Settings,
 ) -> AnalyticsSummary:
     """Compute per brand and total metrics for the requested window."""
     delta = parse_window(window)
@@ -589,6 +626,7 @@ async def get_analytics_summary(
                 phone=None,
                 since=since,
                 since_7d=since_7d,
+                settings=settings,
             )
         total = await _metrics_for_scope(
             connection,
@@ -596,6 +634,7 @@ async def get_analytics_summary(
             phone=None,
             since=since,
             since_7d=since_7d,
+            settings=settings,
         )
     return AnalyticsSummary(
         window=window,
@@ -611,6 +650,7 @@ async def get_customer_analytics(
     phone_e164: str,
     window: str,
     tenant_scope: str | None,
+    settings: Settings,
 ) -> CustomerAnalytics:
     """Compute the admin customer drilldown for one normalized phone."""
     delta = parse_window(window)
@@ -630,6 +670,7 @@ async def get_customer_analytics(
                 phone=phone_e164,
                 since=since,
                 since_7d=since_7d,
+                settings=settings,
             )
         total = await _metrics_for_scope(
             connection,
@@ -637,6 +678,7 @@ async def get_customer_analytics(
             phone=phone_e164,
             since=since,
             since_7d=since_7d,
+            settings=settings,
         )
         refund_rows = (
             await connection.execute(

@@ -119,3 +119,35 @@ class GeminiEmbeddingResponse(BaseModel):
     usage_metadata: GeminiEmbeddingUsage | None = Field(
         default=None, alias="usageMetadata"
     )
+
+
+class OpenAiMessage(BaseModel):
+    """One chat completion message returned by an OpenAI compatible API."""
+
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+    content: str | None = None
+
+
+class OpenAiChoice(BaseModel):
+    """One OpenAI compatible completion choice."""
+
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+    message: OpenAiMessage
+
+
+class OpenAiChatResponse(BaseModel):
+    """OpenAI compatible chat completion response for media adapters."""
+
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+    choices: tuple[OpenAiChoice, ...] = ()
+
+
+class OpenAiTranscriptionResponse(BaseModel):
+    """OpenAI compatible audio transcription response."""
+
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+    text: str = ""

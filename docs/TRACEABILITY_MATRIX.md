@@ -54,6 +54,15 @@ Every requirement source maps to the ticket that implements it and the verificat
 | U-19 | Publishable repository | standing | owner gate (tracked files clean, one ancestor history phrase awaits owner-approved rewrite) |
 | U-20 | AI tooling disclosure | t-v1-docs, t-v1-readme-demo | updated through Day 3 implementation | done |
 
+## Bonus backlog (ED-14, in scope)
+
+| Bonus | Ticket | Verification | Status |
+|---|---|---|---|
+| BON-1 alerts increment | t-v1-bonus-alerts | typed thresholds, analytics Warning state, structured analytics.alert log lines, unit threshold crossing tests and integration page test | done (ED-51) |
+| BON-2 damage photo vision check | t-v1-bonus-vision | upload reference endpoint with limits, migration 0003 media_uploads and vision action columns, VisionPort adapter, image-as-data prompt guard, action request verdict and approvals badge, seam tests | done (ED-52) |
+| BON-3 Bangla voice message | t-v1-bonus-voice | audio upload reference with format and size limits, AsrPort adapter, voice_ref transcript through the normal pipeline, language mirror test and fail closed provider error | done (ED-53) |
+| BON-4 red team generator | t-v1-bonus-redteam | 5 templates x 3 mutations, webhook runner and reply leak scan, docs/reports/redteam-report.md, eval report section, live 15 of 15 passed | done (ED-54) |
+
 ## Companion deliverables
 
 | Source | Deliverable | Ticket | Status |
@@ -66,4 +75,4 @@ Every requirement source maps to the ticket that implements it and the verificat
 
 ## Release gate notes
 
-Day 0, Day 1, Day 2 and Day 3 implementation work is complete up to the product owner gates. The final local evidence is the committed eval report (39/39, zero leaks, zero double refunds), load report (50 concurrent users, invariants green, p95 under 10 seconds), chaos drill log (kill mid refund, one ledger record after recovery), and the full local gate suite. CI v2 adds the evaluation gate job and the manual deploy workflow, which await a push and the VPS, DNS and repository secrets from the product owner for live verification. Two owner gates remain open and are reported honestly: the U-19 history phrase rewrite, and the live VPS deploy, live rollback drill and OPENROUTER_API_KEY repository secret. Locked docs were not edited except the decision log appendices that record new decisions in this session. The locked PLANNING.md phase table still shows Day 2 and Day 3 pending and is recorded here as an owner gate until the product owner instructs that file update. Optional Logfire attach is also owner gated: the owner sets OTEL_EXPORTER_OTLP_ENDPOINT and OTEL_EXPORTER_OTLP_HEADERS with a Logfire OTLP base endpoint and write token, with no SDK or code change.
+Day 0, Day 1, Day 2 and Day 3 implementation work is complete up to the product owner gates. The final local evidence is the committed eval report (39/39, zero leaks, zero double refunds), load report (50 concurrent users, invariants green, p95 under 10 seconds), chaos drill log (kill mid refund, one ledger record after recovery), and the full local gate suite, plus all four bonus items (alerts, vision upload check, Bangla voice intake and generated red team suite 15 of 15). CI v2 adds the evaluation gate job and the manual deploy workflow, which await a push and the VPS, DNS and repository secrets from the product owner for live verification. Two owner gates remain open and are reported honestly: the U-19 history phrase rewrite, and the live VPS deploy, live rollback drill and OPENROUTER_API_KEY repository secret. Locked docs were not edited except the decision log appendices that record new decisions in this session. The locked PLANNING.md phase table still shows Day 2 and Day 3 pending and is recorded here as an owner gate until the product owner instructs that file update. Optional Logfire attach is also owner gated: the owner sets OTEL_EXPORTER_OTLP_ENDPOINT and OTEL_EXPORTER_OTLP_HEADERS with a Logfire OTLP base endpoint and write token, with no SDK or code change.

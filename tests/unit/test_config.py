@@ -72,6 +72,19 @@ class TestDefaults:
         assert settings.outbox_lease_s == 60
         assert settings.outbox_prune_interval_s == 600
         assert settings.outbox_retention_hours == 24
+        assert settings.vision_provider.value == "openai_compatible"
+        assert settings.vision_api_key.get_secret_value() == ""
+        assert settings.vision_model == "gpt-4o-mini"
+        assert settings.vision_base_url == ""
+        assert settings.vision_max_image_bytes == 2_000_000
+        assert settings.asr_provider.value == "openai_compatible"
+        assert settings.asr_api_key.get_secret_value() == ""
+        assert settings.asr_model == "whisper-1"
+        assert settings.asr_base_url == ""
+        assert settings.voice_max_audio_bytes == 2_000_000
+        assert settings.alert_error_rate_threshold == 0.05
+        assert settings.alert_cost_per_message_usd == 0.005
+        assert settings.alert_pending_approval_age_seconds == 3600
         assert settings.otel_exporter_otlp_endpoint == ""
         assert settings.otel_exporter_otlp_headers.get_secret_value() == ""
         assert settings.eval_base_url == "http://localhost:8000"

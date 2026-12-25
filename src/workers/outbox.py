@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.config import Settings
 from src.domain.failure_seam import failure_seam_session
+from src.infrastructure.media_repository import MediaRepository
 from src.observability import get_logger
 from src.workers.refund_executor import PaymentGateway, process_refund_action
 
@@ -215,6 +216,7 @@ async def run_outbox_prune(engine: AsyncEngine, settings: Settings) -> int:
     cutoff = datetime.now(UTC) - timedelta(hours=settings.outbox_retention_hours)
     async with engine.begin() as connection:
         rows = await connection.execute(PRUNE_OUTBOX_SQL, {"cutoff": cutoff})
+        await MediaRepository(connection).delete_expired()
         return int(rows.rowcount or 0)
 
 

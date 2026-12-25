@@ -14,15 +14,23 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.config import Settings
 from src.config.enums import LlmProvider
-from src.domain.ports import CompletionPort, EmbeddingPort, LlmPort
+from src.domain.ports import (
+    AsrPort,
+    CompletionPort,
+    EmbeddingPort,
+    LlmPort,
+    VisionPort,
+)
 from src.infrastructure.database import build_engine
 from src.infrastructure.payments_adapter import PaymentsClient
 from src.infrastructure.redis_client import build_redis_client
 from src.infrastructure.usage_repository import UsageRepository
+from src.llm.asr_adapter import OpenAiCompatibleAsrAdapter
 from src.llm.client import LlmClient
 from src.llm.embeddings_adapter import GeminiEmbeddingsAdapter
 from src.llm.gemini_adapter import GeminiAdapter
 from src.llm.openrouter_adapter import OpenRouterAdapter
+from src.llm.vision_adapter import OpenAiCompatibleVisionAdapter
 
 
 @dataclass
@@ -36,6 +44,8 @@ class ApplicationRuntime:
     llm_client: LlmPort
     embeddings_adapter: EmbeddingPort
     payments_client: PaymentsClient
+    vision_client: VisionPort
+    asr_client: AsrPort
 
 
 def build_provider_pair(
@@ -69,6 +79,8 @@ def build_runtime(settings: Settings) -> ApplicationRuntime:
     )
     embeddings_adapter = GeminiEmbeddingsAdapter(settings, provider_client)
     payments_client = PaymentsClient(settings, provider_client)
+    vision_client = OpenAiCompatibleVisionAdapter(settings, provider_client)
+    asr_client = OpenAiCompatibleAsrAdapter(settings, provider_client)
     return ApplicationRuntime(
         settings=settings,
         engine=engine,
@@ -77,6 +89,8 @@ def build_runtime(settings: Settings) -> ApplicationRuntime:
         llm_client=llm_client,
         embeddings_adapter=embeddings_adapter,
         payments_client=payments_client,
+        vision_client=vision_client,
+        asr_client=asr_client,
     )
 
 

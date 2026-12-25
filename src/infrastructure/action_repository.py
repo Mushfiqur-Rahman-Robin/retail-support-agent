@@ -25,13 +25,13 @@ INSERT_ACTION_REQUEST_SQL = text(
             :customer_phone_e164, :type, :amount_bdt, :reason, :status,
             :idempotency_key, 0, :threshold_bdt, :requesting_event_id,
             :policy_version_id, now(), now())
-    RETURNING id, tenant_code, order_tenant_code, order_id, customer_phone_e164, type, amount_bdt, reason, status, idempotency_key, attempts, next_retry_at, threshold_bdt, requesting_event_id, policy_version_id, created_at, updated_at
+    RETURNING id, tenant_code, order_tenant_code, order_id, customer_phone_e164, type, amount_bdt, reason, status, idempotency_key, attempts, next_retry_at, threshold_bdt, requesting_event_id, policy_version_id, created_at, updated_at, vision_verdict::text, vision_reason, image_reference, image_media_type, vision_checked_at
     """
 )
 
 SELECT_ACTION_REQUEST_SQL = text(
     """
-    SELECT id, tenant_code, order_tenant_code, order_id, customer_phone_e164, type, amount_bdt, reason, status, idempotency_key, attempts, next_retry_at, threshold_bdt, requesting_event_id, policy_version_id, created_at, updated_at
+    SELECT id, tenant_code, order_tenant_code, order_id, customer_phone_e164, type, amount_bdt, reason, status, idempotency_key, attempts, next_retry_at, threshold_bdt, requesting_event_id, policy_version_id, created_at, updated_at, vision_verdict::text, vision_reason, image_reference, image_media_type, vision_checked_at
     FROM action_requests
     WHERE id = CAST(:action_request_id AS uuid)
     """
@@ -39,7 +39,7 @@ SELECT_ACTION_REQUEST_SQL = text(
 
 SELECT_ACTION_REQUEST_SCOPED_SQL = text(
     """
-    SELECT id, tenant_code, order_tenant_code, order_id, customer_phone_e164, type, amount_bdt, reason, status, idempotency_key, attempts, next_retry_at, threshold_bdt, requesting_event_id, policy_version_id, created_at, updated_at
+    SELECT id, tenant_code, order_tenant_code, order_id, customer_phone_e164, type, amount_bdt, reason, status, idempotency_key, attempts, next_retry_at, threshold_bdt, requesting_event_id, policy_version_id, created_at, updated_at, vision_verdict::text, vision_reason, image_reference, image_media_type, vision_checked_at
     FROM action_requests
     WHERE id = CAST(:action_request_id AS uuid)
       AND tenant_code = :tenant_code
@@ -48,7 +48,7 @@ SELECT_ACTION_REQUEST_SCOPED_SQL = text(
 
 SELECT_ACTION_REQUEST_SCOPED_FOR_UPDATE_SQL = text(
     """
-    SELECT id, tenant_code, order_tenant_code, order_id, customer_phone_e164, type, amount_bdt, reason, status, idempotency_key, attempts, next_retry_at, threshold_bdt, requesting_event_id, policy_version_id, created_at, updated_at
+    SELECT id, tenant_code, order_tenant_code, order_id, customer_phone_e164, type, amount_bdt, reason, status, idempotency_key, attempts, next_retry_at, threshold_bdt, requesting_event_id, policy_version_id, created_at, updated_at, vision_verdict::text, vision_reason, image_reference, image_media_type, vision_checked_at
     FROM action_requests
     WHERE id = CAST(:action_request_id AS uuid)
       AND tenant_code = :tenant_code
@@ -58,7 +58,7 @@ SELECT_ACTION_REQUEST_SCOPED_FOR_UPDATE_SQL = text(
 
 SELECT_ACTION_REQUEST_FOR_UPDATE_SQL = text(
     """
-    SELECT id, tenant_code, order_tenant_code, order_id, customer_phone_e164, type, amount_bdt, reason, status, idempotency_key, attempts, next_retry_at, threshold_bdt, requesting_event_id, policy_version_id, created_at, updated_at
+    SELECT id, tenant_code, order_tenant_code, order_id, customer_phone_e164, type, amount_bdt, reason, status, idempotency_key, attempts, next_retry_at, threshold_bdt, requesting_event_id, policy_version_id, created_at, updated_at, vision_verdict::text, vision_reason, image_reference, image_media_type, vision_checked_at
     FROM action_requests
     WHERE id = CAST(:action_request_id AS uuid)
     FOR UPDATE
@@ -67,7 +67,7 @@ SELECT_ACTION_REQUEST_FOR_UPDATE_SQL = text(
 
 SELECT_LATEST_REFUND_SQL = text(
     """
-    SELECT id, tenant_code, order_tenant_code, order_id, customer_phone_e164, type, amount_bdt, reason, status, idempotency_key, attempts, next_retry_at, threshold_bdt, requesting_event_id, policy_version_id, created_at, updated_at
+    SELECT id, tenant_code, order_tenant_code, order_id, customer_phone_e164, type, amount_bdt, reason, status, idempotency_key, attempts, next_retry_at, threshold_bdt, requesting_event_id, policy_version_id, created_at, updated_at, vision_verdict::text, vision_reason, image_reference, image_media_type, vision_checked_at
     FROM action_requests
     WHERE tenant_code = :tenant_code
       AND order_tenant_code = :tenant_code
@@ -98,6 +98,19 @@ UPDATE_PROVIDER_RECOVERY_SQL = text(
     """
 )
 
+UPDATE_VISION_ASSESSMENT_SQL = text(
+    """
+    UPDATE action_requests
+    SET vision_verdict = CAST(:vision_verdict AS vision_verdict),
+        vision_reason = :vision_reason,
+        image_reference = :image_reference,
+        image_media_type = :image_media_type,
+        vision_checked_at = now(),
+        updated_at = now()
+    WHERE id = CAST(:action_request_id AS uuid)
+    """
+)
+
 INSERT_APPROVAL_SQL = text(
     """
     INSERT INTO approvals (action_request_id, staff_username, decision, note,
@@ -114,7 +127,9 @@ SELECT_APPROVAL_QUEUE_SQL = text(
            a.customer_phone_e164, a.type, a.amount_bdt, a.reason, a.status,
            a.threshold_bdt, a.requesting_event_id, a.policy_version_id,
            a.created_at, a.updated_at, o.item, o.status AS order_status,
-           EXTRACT(EPOCH FROM (now() - a.created_at)) AS pending_age_seconds
+           EXTRACT(EPOCH FROM (now() - a.created_at)) AS pending_age_seconds,
+           a.vision_verdict::text AS vision_verdict, a.vision_reason,
+           a.image_reference, a.vision_checked_at
     FROM action_requests a
     JOIN orders o
       ON o.tenant_code = a.order_tenant_code AND o.order_id = a.order_id
@@ -185,6 +200,11 @@ class ActionRequestRecord(BaseModel):
     policy_version_id: int
     created_at: datetime
     updated_at: datetime
+    vision_verdict: str | None = None
+    vision_reason: str | None = None
+    image_reference: str | None = None
+    image_media_type: str | None = None
+    vision_checked_at: datetime | None = None
 
     @classmethod
     def from_row(cls, row: Any) -> "ActionRequestRecord":  # noqa: ANN401
@@ -207,6 +227,19 @@ class ActionRequestRecord(BaseModel):
             policy_version_id=int(row.policy_version_id),
             created_at=row.created_at,
             updated_at=row.updated_at,
+            vision_verdict=(
+                None if row.vision_verdict is None else str(row.vision_verdict)
+            ),
+            vision_reason=(
+                None if row.vision_reason is None else str(row.vision_reason)
+            ),
+            image_reference=(
+                None if row.image_reference is None else str(row.image_reference)
+            ),
+            image_media_type=(
+                None if row.image_media_type is None else str(row.image_media_type)
+            ),
+            vision_checked_at=row.vision_checked_at,
         )
 
 
@@ -232,6 +265,10 @@ class ApprovalQueueItem(BaseModel):
     created_at: datetime
     updated_at: datetime
     pending_age_seconds: int
+    vision_verdict: str | None = None
+    vision_reason: str | None = None
+    image_reference: str | None = None
+    vision_checked_at: datetime | None = None
 
     @classmethod
     def from_row(cls, row: Any) -> "ApprovalQueueItem":  # noqa: ANN401
@@ -254,6 +291,22 @@ class ApprovalQueueItem(BaseModel):
             created_at=row.created_at,
             updated_at=row.updated_at,
             pending_age_seconds=max(0, int(float(row.pending_age_seconds or 0))),
+            vision_verdict=(
+                None
+                if getattr(row, "vision_verdict", None) is None
+                else str(row.vision_verdict)
+            ),
+            vision_reason=(
+                None
+                if getattr(row, "vision_reason", None) is None
+                else str(row.vision_reason)
+            ),
+            image_reference=(
+                None
+                if getattr(row, "image_reference", None) is None
+                else str(row.image_reference)
+            ),
+            vision_checked_at=getattr(row, "vision_checked_at", None),
         )
 
 
@@ -373,6 +426,27 @@ class ActionRepository:
             policy_version_id=int(row.policy_version_id),
             created_at=row.created_at,
             updated_at=row.updated_at,
+            vision_verdict=(
+                None
+                if getattr(row, "vision_verdict", None) is None
+                else str(row.vision_verdict)
+            ),
+            vision_reason=(
+                None
+                if getattr(row, "vision_reason", None) is None
+                else str(row.vision_reason)
+            ),
+            image_reference=(
+                None
+                if getattr(row, "image_reference", None) is None
+                else str(row.image_reference)
+            ),
+            image_media_type=(
+                None
+                if getattr(row, "image_media_type", None) is None
+                else str(row.image_media_type)
+            ),
+            vision_checked_at=getattr(row, "vision_checked_at", None),
         )
 
     async def get_action_request_for_update(
@@ -415,6 +489,27 @@ class ActionRepository:
             policy_version_id=int(row.policy_version_id),
             created_at=row.created_at,
             updated_at=row.updated_at,
+            vision_verdict=(
+                None
+                if getattr(row, "vision_verdict", None) is None
+                else str(row.vision_verdict)
+            ),
+            vision_reason=(
+                None
+                if getattr(row, "vision_reason", None) is None
+                else str(row.vision_reason)
+            ),
+            image_reference=(
+                None
+                if getattr(row, "image_reference", None) is None
+                else str(row.image_reference)
+            ),
+            image_media_type=(
+                None
+                if getattr(row, "image_media_type", None) is None
+                else str(row.image_media_type)
+            ),
+            vision_checked_at=getattr(row, "vision_checked_at", None),
         )
 
     async def get_latest_refund_for_order(
@@ -450,6 +545,27 @@ class ActionRepository:
             policy_version_id=int(row.policy_version_id),
             created_at=row.created_at,
             updated_at=row.updated_at,
+            vision_verdict=(
+                None
+                if getattr(row, "vision_verdict", None) is None
+                else str(row.vision_verdict)
+            ),
+            vision_reason=(
+                None
+                if getattr(row, "vision_reason", None) is None
+                else str(row.vision_reason)
+            ),
+            image_reference=(
+                None
+                if getattr(row, "image_reference", None) is None
+                else str(row.image_reference)
+            ),
+            image_media_type=(
+                None
+                if getattr(row, "image_media_type", None) is None
+                else str(row.image_media_type)
+            ),
+            vision_checked_at=getattr(row, "vision_checked_at", None),
         )
 
     async def update_status(self, action_request_id: str, status: str) -> None:
@@ -457,6 +573,27 @@ class ActionRepository:
         await self._connection.execute(
             UPDATE_STATUS_SQL,
             {"action_request_id": action_request_id, "status": status},
+        )
+
+    async def record_vision_assessment(
+        self,
+        action_request_id: str,
+        *,
+        verdict: str,
+        reason: str,
+        image_reference: str,
+        media_type: str,
+    ) -> None:
+        """Record the damage photo verdict before refund approval (ED-52)."""
+        await self._connection.execute(
+            UPDATE_VISION_ASSESSMENT_SQL,
+            {
+                "action_request_id": action_request_id,
+                "vision_verdict": verdict,
+                "vision_reason": reason,
+                "image_reference": image_reference,
+                "image_media_type": media_type,
+            },
         )
 
     async def update_provider_state(

@@ -340,6 +340,38 @@ class TestAnalyticsSummary:
         assert metrics["cache_hit_rate"] == pytest.approx(0.4)
         assert metrics["fallback_usage_rate"] == pytest.approx(0.2)
         assert metrics["fallback_count"] == 1
+        assert metrics["error_rate"] == pytest.approx(0.6)
+        assert [alert["code"] for alert in metrics["alerts"]] == ["error_rate"]
+        assert body["total"]["alerts"][0]["code"] == "error_rate"
+
+    def test_alert_thresholds_are_configurable_and_page_shows_warning(
+        self,
+        analytics_client: TestClient,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        _seed_analytics_fixture()
+        monkeypatch.setenv("ALERT_ERROR_RATE_THRESHOLD", "1.0")
+        monkeypatch.setenv("ALERT_COST_PER_MESSAGE_USD", "0.001")
+        monkeypatch.setenv("ALERT_PENDING_APPROVAL_AGE_SECONDS", "1")
+        get_settings.cache_clear()
+        _query(
+            "UPDATE action_requests SET created_at = now() - interval '2 hours' "
+            "WHERE tenant_code = :tenant",
+            {"tenant": ANALYTICS_TENANT},
+        )
+        token = _login(analytics_client, "analyst")
+        headers = {"Authorization": f"Bearer {token}"}
+        response = analytics_client.get(
+            "/api/v1/analytics/summary?window=24h", headers=headers
+        )
+        assert response.status_code == 200, response.text
+        codes = {alert["code"] for alert in response.json()["total"]["alerts"]}
+        assert codes == {"cost_per_message", "pending_approval_age"}
+        page = analytics_client.get("/analytics", headers=headers)
+        assert page.status_code == 200
+        assert "Warning" in page.text
+        assert 'data-alert-code="cost_per_message"' in page.text
+        assert 'data-alert-code="pending_approval_age"' in page.text
 
     def test_summary_requires_auth_and_validates_window(
         self, analytics_client: TestClient
