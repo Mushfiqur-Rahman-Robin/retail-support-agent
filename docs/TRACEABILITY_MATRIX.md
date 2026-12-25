@@ -49,7 +49,7 @@ Every requirement source maps to the ticket that implements it and the verificat
 | U-14 | Git flow and per push approval | standing (MUST_DO) | active |
 | U-15 | e2e gate customized | t-v1-tooling | done (Day 0) |
 | U-16 | IaC | t-v1-docker-ci, t-v1-release | IaC and deploy workflow present, live deploy owner gated | partial (live owner gate) |
-| U-17 | Demo page | t-v1-readme-demo | demo page and DOM safe action cards done, fresh clone timed run pending | partial |
+| U-17 | Demo page | t-v1-readme-demo | demo page, DOM safe action cards, 57 second fresh clone quickstart, fresh clone pytest/eval/load/mkdocs all green | done |
 | U-18 | Traceability | this file | active |
 | U-19 | Publishable repository | standing | owner gate (tracked files clean, one ancestor history phrase awaits owner-approved rewrite) |
 | U-20 | AI tooling disclosure | t-v1-docs, t-v1-readme-demo | updated through Day 3 implementation | done |
