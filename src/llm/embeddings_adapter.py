@@ -12,9 +12,16 @@ import httpx
 
 from src.config import Settings
 from src.config.enums import LlmProvider
-from src.domain.ports import EmbeddingResult, ProviderError, ProviderTimeoutError
+from src.config.pricing import cost_usd, find_pricing, round_usd_cost
+from src.domain.ports import (
+    EmbeddingResult,
+    LlmUsageRecord,
+    ProviderError,
+    ProviderTimeoutError,
+)
 from src.llm.gemini_adapter import GEMINI_BASE_URL
 from src.llm.provider_schemas import GeminiEmbeddingResponse
+from src.observability.telemetry import get_current_telemetry
 
 DEFAULT_GEMINI_EMBEDDING_MODEL: str = "gemini-embedding-001"
 """The priced embedding model pinned in the pricing table (ED-07)."""
@@ -37,7 +44,10 @@ class GeminiEmbeddingsAdapter:
     def __init__(self, settings: Settings, client: httpx.AsyncClient) -> None:
         """Wire the typed settings and the injected HTTP client (the seam)."""
         configured_provider = settings.embedding_provider
-        if configured_provider not in {None, LlmProvider.GEMINI}:
+        if (
+            configured_provider is not None
+            and configured_provider is not LlmProvider.GEMINI
+        ):
             raise ValueError(
                 "EMBEDDING_PROVIDER "
                 f"{configured_provider.value!r} has no embeddings adapter in v1: "
@@ -109,11 +119,52 @@ class GeminiEmbeddingsAdapter:
                 if body.usage_metadata is not None
                 else 0
             )
-            return EmbeddingResult(
+            latency_ms = int((time.monotonic() - started) * 1000)
+            result = EmbeddingResult(
                 vectors=vectors,
                 prompt_tokens=prompt_tokens,
                 provider=self.provider,
                 model=self.model,
-                latency_ms=int((time.monotonic() - started) * 1000),
+                latency_ms=latency_ms,
             )
+            self._record_embedding_usage(result, attempt)
+            return result
         raise ProviderError(f"embeddings returned {last_status} after retries")
+
+    def _record_embedding_usage(
+        self, result: EmbeddingResult, retry_count: int
+    ) -> None:
+        """Buffer one embedding call's usage when telemetry is active."""
+        telemetry = get_current_telemetry()
+        if telemetry is None:
+            return
+        pricing = find_pricing(LlmProvider.GEMINI, result.model)
+        if pricing is None:
+            raise ProviderError(
+                f"no pricing row for {result.provider}/{result.model}: "
+                "costs cannot be recorded"
+            )
+        cost = round_usd_cost(
+            cost_usd(
+                pricing,
+                result.prompt_tokens,
+                cached_tokens=0,
+                completion_tokens=0,
+            )
+        )
+        telemetry.record_usage(
+            LlmUsageRecord(
+                prompt_id="embedding",
+                prompt_version="v1",
+                provider=result.provider,
+                model=result.model,
+                prompt_tokens=result.prompt_tokens,
+                completion_tokens=0,
+                cached_tokens=0,
+                cost_usd=cost,
+                latency_ms=result.latency_ms,
+                ttft_ms=None,
+                retry_count=retry_count,
+                outcome="succeeded",
+            )
+        )

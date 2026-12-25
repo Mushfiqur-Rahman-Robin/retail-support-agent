@@ -1,6 +1,6 @@
 # t-v1-docker-ci: Docker, IaC and CI v1 (DOCK-1)
 
-Phase: Day 0 (current phase)
+Phase: Day 0 (complete)
 
 ## Source
 - PRD: FR-22, U-16, R6, ED-05, ED-29
@@ -14,7 +14,7 @@ Infrastructure as code: a pinned multi stage Dockerfile, dev and prod compose st
 ### Subticket 1 - Dockerfile and compose
 - [x] Multi stage Dockerfile: uv install stage, slim runtime stage, non-root user, no build tools in the final image.
 - [x] docker-compose.dev.yml: postgres 16 pinned, redis pinned, mock-payments service running data/seed/mock_payments.py, app service with migrations then uvicorn.
-- [x] docker-compose.prod.yml: named project, internal network, 127.0.0.1 app port only, no published database or redis ports, log rotation, memory limits, IMAGE_TAG required with :? guards, healthchecks.
+- [x] docker-compose.prod.yml: named project, internal network, 127.0.0.1 app port only, no published database or redis ports, log rotation, memory limits, IMAGE_TAG required with :? guards, healthchecks, and APP_REVISION injected from IMAGE_TAG for the deploy health revision match.
 - [x] .dockerignore keeps the image lean (tests, docs, caches, .agents, .secrets.baseline excluded, with src, frontend, data/seed, pyproject included).
 - [x] The empty root docker-compose.yml removed in favor of the two required files (U-11).
 Evidence: Dockerfile, both compose files, .dockerignore.
@@ -42,7 +42,7 @@ Evidence: .github/workflows/cicd.yml.
 ## Verification
 - [x] docker build attempted at the Day 0 state: fails on the missing alembic.ini exactly as documented (Day 1 inputs land with t-v1-data-layer and t-v1-seed-ingestion). Full green build is verified in the t-v1-data-layer gate.
 - [x] docker compose config validates both files (prod validated with placeholder envs, proving the :?required guards).
-- [ ] CI v1 green on the pushed SHA (owner gate: the next push needs product owner approval per U-14, and the run happens on that push).
+- [x] CI v1 green on the pushed SHA. Evidence: GitHub Actions run 51664158238 on dev HEAD 817903a, all six jobs success (lint, types, security, tests with coverage gate, docs strict, image build and GHCR push).
 
 ## Definition of Done
 - [x] All subticket checkboxes checked with evidence

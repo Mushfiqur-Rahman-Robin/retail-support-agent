@@ -188,6 +188,29 @@ class Settings(BaseSettings):
 
     # --- Observability (ED-36) ----------------------------------------------
     otel_exporter_otlp_endpoint: str = ""
+    otel_exporter_otlp_headers: SecretStr = SecretStr("")
+
+    @model_validator(mode="after")
+    def validate_otel_headers_shape(self) -> "Settings":
+        """Reject malformed OTLP header lists at startup (SPEC 15.5)."""
+        raw = self.otel_exporter_otlp_headers.get_secret_value().strip()
+        if not raw:
+            return self
+        for entry in raw.split(","):
+            stripped = entry.strip()
+            if not stripped:
+                continue
+            if "=" not in stripped:
+                raise ValueError(
+                    "OTEL_EXPORTER_OTLP_HEADERS must use comma separated "
+                    "key=value entries"
+                )
+            name, _value = stripped.split("=", 1)
+            if not name.strip():
+                raise ValueError(
+                    "OTEL_EXPORTER_OTLP_HEADERS entries need a non empty header name"
+                )
+        return self
 
     @field_validator(
         "confirmation_affirmatives",

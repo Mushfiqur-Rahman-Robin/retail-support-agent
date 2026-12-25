@@ -15,7 +15,6 @@ import io
 from datetime import UTC, date, datetime
 from pathlib import Path
 
-import structlog
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from src.config import get_settings
@@ -25,6 +24,7 @@ from src.infrastructure.ingestion_repository import (
     SEED_POLICY_SOURCES,
     IngestionRepository,
 )
+from src.observability import configure_logging, get_logger
 
 SEED_DIRECTORY: Path = Path("data/seed")
 """Repository relative seed location (ED-06, ED-17): a frozen input, never edited."""
@@ -32,7 +32,7 @@ SEED_DIRECTORY: Path = Path("data/seed")
 SEED_ORDERS_FILENAME: str = "orders.csv"
 SEED_REPORT_PATH: Path = Path("docs/reports/data-cleaning-report.md")
 
-logger = structlog.get_logger()
+logger = get_logger(__name__)
 
 PolicyVersionSeed = tuple[str, int, date, str, str]
 """(tenant_code, version, effective_from, content, seed relative path)."""
@@ -102,7 +102,8 @@ async def run_ingestion() -> IngestionReport:
 
 
 def main() -> int:
-    """CLI entry point: run one ingestion pass."""
+    """CLI entry point: configure JSON logging and run one ingestion pass."""
+    configure_logging(get_settings())
     asyncio.run(run_ingestion())
     return 0
 

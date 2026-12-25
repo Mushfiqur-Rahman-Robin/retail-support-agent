@@ -13,6 +13,7 @@ import json
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime
+from uuid import uuid4
 
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -35,6 +36,20 @@ from src.composition import ApplicationRuntime, build_runtime, close_runtime
 from src.config import Settings, get_settings
 from src.domain.errors import InvalidPhoneError
 from src.domain.phone import normalize_bangladeshi_phone
+from src.observability import (
+    SpanName,
+    bind_request_context,
+    clear_log_context,
+    configure_logging,
+    configure_tracing,
+    get_logger,
+    mask_phone,
+    observe_span,
+    set_span_attributes,
+    shutdown_observability,
+)
+
+logger = get_logger(__name__)
 
 HEALTHY: str = "ok"
 DEGRADED: str = "degraded"
@@ -54,6 +69,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     (ARCHITECTURE Section 4, ED-43). Everything closes on shutdown.
     """
     settings = get_settings()
+    configure_logging(settings)
+    configure_tracing(settings)
     runtime: ApplicationRuntime = build_runtime(settings)
     app.state.settings = settings
     app.state.runtime = runtime
@@ -65,6 +82,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         yield
     finally:
         await close_runtime(runtime)
+        shutdown_observability()
 
 
 async def unhandled_error_handler(request: Request, error: Exception) -> JSONResponse:
@@ -83,15 +101,21 @@ def create_app() -> FastAPI:
     application.include_router(_build_routes())
 
     @application.middleware("http")
-    async def add_security_headers(
+    async def request_middleware(
         request: Request,
         call_next: Callable[[Request], Awaitable[Response]],
     ) -> Response:
-        """Set the baseline security headers on every response (SPEC 14)."""
-        response = await call_next(request)
+        """Bind request id context and set the baseline security headers."""
+        request_id = uuid4().hex
+        bind_request_context(request_id=request_id)
+        try:
+            response = await call_next(request)
+        finally:
+            clear_log_context()
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["X-Request-ID"] = request_id
         return response
 
     return application
@@ -259,28 +283,60 @@ async def webhook(request: Request) -> JSONResponse:
     optional shared token header is X-Webhook-Token (EC-M-16). Money never
     waits on this response (AC-01.4): the refund pipeline is worker owned.
     """
-    _require_shared_token(request, get_settings())
-    event = await _parse_webhook_body(request)
-    envelope = _normalize_envelope(event)
-    check_rate_limit(envelope.phone_e164, get_settings())
-    engine: AsyncEngine = request.app.state.engine
-    settings: Settings = get_settings()
-    llm_client = request.app.state.llm_client
-    try:
-        outcome = await process_delivery(engine, settings, envelope, llm_client)
-    except UnknownTenantError:
-        raise ApiError(
-            "unknown_tenant", [f"tenant {envelope.tenant_code} is not known"]
-        ) from None
-    except CollisionError:
-        raise ApiError(
-            "duplicate_collision",
-            [f"event {envelope.event_id} was already delivered with different content"],
-        ) from None
-    except MissingOutcomeError:
-        raise ApiError(
-            "internal_error",
-            [f"stored event {envelope.event_id} has no committed outcome to replay"],
-        ) from None
-    response = _response_for(envelope, outcome)
-    return JSONResponse(status_code=200, content=response.model_dump(mode="json"))
+    with observe_span(SpanName.WEBHOOK_RECEIVE):
+        _require_shared_token(request, get_settings())
+        event = await _parse_webhook_body(request)
+        envelope = _normalize_envelope(event)
+        bind_request_context(
+            tenant=envelope.tenant_code,
+            phone_masked=mask_phone(envelope.phone_e164),
+        )
+        set_span_attributes(
+            tenant=envelope.tenant_code,
+            phone_masked=mask_phone(envelope.phone_e164),
+        )
+        check_rate_limit(envelope.phone_e164, get_settings())
+        engine: AsyncEngine = request.app.state.engine
+        settings: Settings = get_settings()
+        llm_client = request.app.state.llm_client
+        try:
+            outcome = await process_delivery(engine, settings, envelope, llm_client)
+        except UnknownTenantError:
+            raise ApiError(
+                "unknown_tenant", [f"tenant {envelope.tenant_code} is not known"]
+            ) from None
+        except CollisionError:
+            raise ApiError(
+                "duplicate_collision",
+                [
+                    f"event {envelope.event_id} was already delivered with "
+                    "different content"
+                ],
+            ) from None
+        except MissingOutcomeError:
+            raise ApiError(
+                "internal_error",
+                [
+                    f"stored event {envelope.event_id} has no committed outcome to replay"
+                ],
+            ) from None
+        response = _response_for(envelope, outcome)
+        set_span_attributes(
+            event_id=envelope.event_id,
+            status=outcome.status,
+            duplicate=outcome.duplicate,
+            language=outcome.language,
+        )
+        with observe_span(SpanName.REPLY_SEND):
+            logger.info(
+                "webhook.processed",
+                event_id=envelope.event_id,
+                status=outcome.status,
+                duplicate=outcome.duplicate,
+                language=outcome.language,
+                decision_id=outcome.decision_id,
+                action_count=len(response.actions),
+            )
+            return JSONResponse(
+                status_code=200, content=response.model_dump(mode="json")
+            )

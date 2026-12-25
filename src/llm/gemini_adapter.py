@@ -110,13 +110,12 @@ class GeminiAdapter:
                 )
             if response.status_code != 200:
                 raise ProviderError(f"gemini returned {response.status_code}")
-            body = GeminiGenerateContentResponse.model_validate(response.json())
-            text = "".join(
-                part.text
-                for part in (
-                    body.candidates[0].content.parts if body.candidates else []
-                )
+            body: GeminiGenerateContentResponse = (
+                GeminiGenerateContentResponse.model_validate(response.json())
             )
+            text = ""
+            if body.candidates:
+                text = "".join(part.text for part in body.candidates[0].content.parts)
             return CompletionResult(
                 text=text,
                 prompt_tokens=body.usage_metadata.prompt_token_count,

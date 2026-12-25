@@ -4,19 +4,19 @@ Tick only with evidence (file, commit, or test path). Every task maps to exactly
 
 ## Day 0: documentation and scaffold
 
-- [ ] **DOCS-1** Doc set complete, grilled, approved (t-v1-docs). Covers SPEC, ARCHITECTURE, SYSTEM_DESIGN, PLANNING, ENGINEERING_DECISIONS, MUST_DO_CHECKS, this file, the ticket tree, AGENTS.md, CLAUDE.md, README, mkdocs, TRACEABILITY_MATRIX, RUNBOOK, CHANGELOG, AI_TOOLING upkeep.
-- [ ] **TOOL-1** Tooling green: pyproject with lean deps, requirement groups generated, pre-commit adapted, secrets baseline generated, e2e gate customized, mkdocs configured (t-v1-tooling).
-- [ ] **DOCK-1** Docker and IaC: Dockerfile, docker-compose.dev.yml, docker-compose.prod.yml, .dockerignore, nginx site, deploy and rollback scripts, CI v1 (lint, types, security, tests, docs, image build) (t-v1-docker-ci).
+- [ ] **DOCS-1** Doc set complete, grilled, approved (t-v1-docs). Blocked on owner gate: U-19 history rewrite approval needed for one ancestor phrase (tracked files clean, gate passes). Covers SPEC, ARCHITECTURE, SYSTEM_DESIGN, PLANNING, ENGINEERING_DECISIONS, MUST_DO_CHECKS, this file, the ticket tree, AGENTS.md, CLAUDE.md, README, mkdocs, TRACEABILITY_MATRIX, RUNBOOK, CHANGELOG, AI_TOOLING upkeep.
+- [x] **TOOL-1** Tooling green: pyproject with lean deps, requirement groups generated, pre-commit adapted, secrets baseline generated, e2e gate customized, mkdocs configured (t-v1-tooling). Evidence: pyproject.toml, requirements.txt, requirements.dev.txt, .secrets.baseline, e2e_implementation_verification.sh, mkdocs.yml.
+- [x] **DOCK-1** Docker and IaC: Dockerfile, docker-compose.dev.yml, docker-compose.prod.yml, .dockerignore, nginx site, deploy and rollback scripts, CI v1 (lint, types, security, tests, docs, image build) (t-v1-docker-ci). Evidence: CI run 51664158238 green on dev 817903a.
 
 ## Day 1: foundations and data
 
-- [ ] **CFG-1** Config module: typed settings for every key in SPEC Section 18, no env reads elsewhere (t-v1-config).
-- [ ] **DATA-1** Schema and migrations: all SPEC Section 6 tables with constraints, tenant scoping, audit append only, outbox and autovacuum parameters (t-v1-data-layer).
-- [ ] **SEED-1** Seed copy, provenance note, ingestion pipeline, cleaning report with verified counts (185 raw rows, 1 exact duplicate, 1 negative total, 1 impossible date, 27 raw missing-status rows) (t-v1-seed-ingestion).
-- [ ] **WEB-1** Webhook: validation, dedup with collision rejection, conversation ordering with reorder window and seq reset, identity normalization, contentless pre-screen (t-v1-webhook-intake).
-- [ ] **LLM-1** LLM layer: adapters (OpenRouter primary, Gemini fallback), embeddings adapter, prompt store with versions, usage and cost recording, failure seam hooks (t-v1-llm-layer).
-- [ ] **LOOK-1** Order lookup, all three register templates, ambiguity handling (t-v1-lookup-templates).
-- [ ] **OBS-1** Observability: structlog JSON, OTel spans, KPI rows, masking rules (t-v1-observability).
+- [x] **CFG-1** Config module: typed settings for every key in SPEC Section 18, no env reads elsewhere (t-v1-config). Evidence: src/config/settings.py, tests/unit/test_config.py 49 passed, ED-41.
+- [x] **DATA-1** Schema and migrations: all SPEC Section 6 tables with constraints, tenant scoping, audit append only, outbox and autovacuum parameters (t-v1-data-layer). Evidence: src/alembic/versions/0001_initial_schema.py, tests/integration/test_constraints.py, tests/integration/test_migrations.py.
+- [x] **SEED-1** Seed copy, provenance note, ingestion pipeline, cleaning report with verified counts (185 raw rows, 1 exact duplicate, 1 negative total, 1 impossible date, 27 raw missing-status rows) (t-v1-seed-ingestion). Evidence: data/seed, data/seed-provenance note in RUNBOOK Section 11, docs/reports/data-cleaning-report.md, tests/unit/test_ingestion.py 30 passed, ED-40 amendment.
+- [x] **WEB-1** Webhook: validation, dedup with collision rejection, conversation ordering with reorder window and seq reset, identity normalization, contentless pre-screen (t-v1-webhook-intake). Evidence: src/api/main.py, src/agents/supervisor.py, src/infrastructure/intake_repository.py, tests/integration/test_webhook.py 25 passed.
+- [x] **LLM-1** LLM layer: adapters (OpenRouter primary, Gemini fallback), embeddings adapter, prompt store with versions, usage and cost recording, failure seam hooks (t-v1-llm-layer). Evidence: src/llm, src/composition.py, tests/integration/test_llm_layer.py, ED-07 amendment, ED-42.
+- [x] **LOOK-1** Order lookup, all three register templates, ambiguity handling (t-v1-lookup-templates). Evidence: src/agents/handlers/lookup.py, src/domain/templates, tests/integration/test_lookup.py 7 passed.
+- [x] **OBS-1** Observability: structlog JSON, OTel spans, KPI rows, masking rules (t-v1-observability). Evidence: src/observability, ED-43, tests/unit/test_observability.py 15 passed, tests/integration/test_observability.py 6 passed.
 
 ## Day 2: actions and money
 
@@ -33,7 +33,7 @@ Tick only with evidence (file, commit, or test path). Every task maps to exactly
 - [ ] **EVL-1** Evaluation suite: 39 cases over HTTP, failure seam, report generation (t-v1-eval).
 - [ ] **LOD-1** Load test: Locust scenarios with duplicates, out-of-order mix, approval race, invariant checks, report (t-v1-load).
 - [ ] **REL-1** Release: CI v2 eval gate, image publish, live deploy, rollback drill (t-v1-release).
-- [ ] **CMP-1** Companion deliverables: SCALING.md, CODE_REVIEW.md, TEAM_PLAN.md, CLIENT_UPDATE.md, POSTMORTEM.md (t-v1-companion).
+- [ ] **CMP-1** Companion deliverables: SCALING.md, CODE_REVIEW.md, TEAM_PLAN.md, RELEASE_NOTES.md, POSTMORTEM.md (t-v1-companion).
 - [ ] **RDM-1** README verified on a fresh clone under 10 minutes, demo page polish, video script (t-v1-readme-demo).
 
 ## Stretch: bonuses (gated, ED-14)
