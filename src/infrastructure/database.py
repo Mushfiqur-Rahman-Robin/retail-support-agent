@@ -46,6 +46,8 @@ def build_engine(settings: Settings) -> AsyncEngine:
     return create_async_engine(
         build_database_url(settings),
         pool_pre_ping=True,
+        pool_size=settings.db_pool_size,
+        max_overflow=settings.db_max_overflow,
         connect_args={
             "server_settings": {
                 "idle_in_transaction_session_timeout": IDLE_IN_TRANSACTION_TIMEOUT_MS

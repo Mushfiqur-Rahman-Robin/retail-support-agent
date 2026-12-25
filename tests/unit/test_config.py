@@ -44,6 +44,8 @@ class TestDefaults:
         assert settings.embedding_provider is None
         assert settings.embedding_model == ""
         assert settings.redis_url == ""
+        assert settings.db_pool_size == 20
+        assert settings.db_max_overflow == 30
         assert settings.payments_base_url == "http://mock-payments:9000"
         assert settings.payments_timeout_connect_s == 2
         assert settings.payments_timeout_read_s == 8
@@ -72,6 +74,18 @@ class TestDefaults:
         assert settings.outbox_retention_hours == 24
         assert settings.otel_exporter_otlp_endpoint == ""
         assert settings.otel_exporter_otlp_headers.get_secret_value() == ""
+        assert settings.eval_base_url == "http://localhost:8000"
+        assert settings.eval_staff_username == ""
+        assert settings.eval_staff_password.get_secret_value() == ""
+        assert settings.load_base_url == "http://localhost:8000"
+        assert settings.load_users == 50
+        assert settings.load_spawn_rate == 5.0
+        assert settings.load_duration_seconds == 300
+        assert settings.load_max_error_rate == 0.01
+        assert settings.load_staff_username == ""
+        assert settings.load_staff_password.get_secret_value() == ""
+        assert settings.load_second_approver_username == ""
+        assert settings.load_second_approver_password.get_secret_value() == ""
 
     def test_environment_values_parse_from_env(self, make_settings: object) -> None:
         del make_settings
@@ -323,6 +337,8 @@ class TestProductionHardening:
     def test_empty_redis_url_is_allowed_in_dev(self) -> None:
         settings = Settings(_env_file=None)
         assert settings.redis_url == ""
+        assert settings.db_pool_size == 20
+        assert settings.db_max_overflow == 30
 
 
 # ---------------------------------------------------------------------------

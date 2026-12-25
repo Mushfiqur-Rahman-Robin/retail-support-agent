@@ -151,6 +151,8 @@ class Settings(BaseSettings):
     postgres_port: int = Field(ge=1, le=65535)
     postgres_db: str
     redis_url: str = ""
+    db_pool_size: int = Field(default=20, ge=1)
+    db_max_overflow: int = Field(default=30, ge=0)
 
     # --- Payment provider mock (SPEC 12.2) ----------------------------------
     payments_base_url: str = "http://mock-payments:9000"
@@ -209,6 +211,14 @@ class Settings(BaseSettings):
     eval_staff_username: str = ""
     eval_staff_password: SecretStr = SecretStr("")
     load_base_url: str = "http://localhost:8000"
+    load_users: int = Field(default=50, ge=1)
+    load_spawn_rate: float = Field(default=5.0, gt=0)
+    load_duration_seconds: int = Field(default=300, ge=1)
+    load_max_error_rate: float = Field(default=0.01, ge=0, le=1)
+    load_staff_username: str = ""
+    load_staff_password: SecretStr = SecretStr("")
+    load_second_approver_username: str = ""
+    load_second_approver_password: SecretStr = SecretStr("")
 
     @model_validator(mode="after")
     def validate_otel_headers_shape(self) -> "Settings":
