@@ -11,8 +11,8 @@ A README that takes a fresh clone to a running full stack in under 10 minutes, a
 
 ## Subtickets
 
-- [x] README verified on a fresh clone: clone, .env from example, keys, compose up, migrate, ingest, open pages, webhook curl example, tests, eval, load, mkdocs serve. Evidence: fresh clone at commit 4a82357 in /tmp/rsa-fresh-clone. Quickstart time 57 seconds. pytest 453 passed, 1 skipped. python -m src.eval.run 39/39 exit 0. python -m load.run exit 0 with 2976 requests, p95 4200 ms and all invariants PASS. mkdocs build --strict exit 0
-- [x] Demo page: chat box posting to /webhook, reply rendering, action cards, confirmation quotes, language visible. Evidence: frontend/templates/index.html, frontend/static/app.js DOM safe rendering with language badge, status, duplicate, policy version, decision id and action cards, tests/integration/test_analytics.py page smoke and live curl check pending fresh clone run
+- [x] README verified on a fresh clone: clone, .env from example, keys, compose up, migrate, ingest, open pages, webhook curl example, tests, eval, load, mkdocs serve. Evidence: fresh clone at commit d46c75d. Quickstart time 45 seconds. pytest 469 passed, 1 skipped. python -m src.eval.run 39/39 exit 0. python -m load.run exit 0 with 3316 requests, p95 4300 ms, p99 5500 ms, 18.4% duplicate deliveries, 9.3% late out-of-order and all invariants PASS. mkdocs build --strict exit 0
+- [x] Demo page: chat box posting to /webhook, reply rendering, action cards, confirmation quotes, language visible. Evidence: frontend/templates/index.html, frontend/static/app.js DOM safe rendering with language badge, status, duplicate, policy version, decision id and action cards, tests/integration/test_analytics.py page smoke and fresh clone live curl check (home, login, staff login, analytics and approvals pages returned HTTP 200)
 - [x] Video script outline: system walkthrough plus one failure case (crash recovery or injection refusal). Evidence: docs/VIDEO_SCRIPT.md covers lookup, isolation, safety, staff approval, analytics, chaos drill failure case and close
 - [x] AI_TOOLING.md updated with the implementation phase rows (U-20). Evidence: docs/AI_TOOLING.md includes Day 2 and Day 3 rows, reply budget correction, load and chaos live findings
 
@@ -23,9 +23,9 @@ A README that takes a fresh clone to a running full stack in under 10 minutes, a
 - README must not assume pre-existing knowledge, every command copyable.
 
 ## Verification
-- [x] Timed fresh-clone run under 10 minutes. Evidence: clone, env from .env.example, uv sync --extra dev, docker compose up -d --build, health, home/login pages, webhook curl, staff login and analytics/approvals pages completed in 57 seconds on 2026-12-25
+- [x] Timed fresh-clone run under 10 minutes. Evidence: clone, env from .env.example, uv sync --extra dev, docker compose up -d --build, health, home/login pages, webhook curl, staff login and analytics/approvals pages completed in 45 seconds on 2026-12-25
 - [x] Demo page usable with the seed events. Evidence: fresh clone webhook e01 ORD-2001 returned status processed, language banglish, one action and a reply. Home and staff pages returned HTTP 200
 
 ## Definition of Done
 - [x] All subticket checkboxes checked with evidence
-- [x] The timed run recorded in the PR. Evidence: 57 second quickstart timing and full fresh-clone verification command results recorded in this ticket and the final handover report
+- [x] The timed run recorded in the PR. Evidence: 45 second quickstart timing and full fresh-clone verification command results recorded in this ticket and the final handover report
