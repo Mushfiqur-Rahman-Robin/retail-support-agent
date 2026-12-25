@@ -402,6 +402,11 @@ class Settings(BaseSettings):
         return float(self.llm_call_timeout_s)
 
     @property
+    def effective_embedding_model(self) -> str:
+        """The configured embedding model or the pinned built-in default."""
+        return self.embedding_model or "gemini-embedding-001"
+
+    @property
     def staff_users_by_username(self) -> dict[str, StaffUserSpec]:
         """The parsed staff identities keyed by username for login lookup."""
         return {user.username: user for user in self._staff_users}
