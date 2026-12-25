@@ -284,6 +284,15 @@ DECISION_HANDOVERS_SQL = text(
     """
 )
 
+DECISION_KPI_SQL = text(
+    """
+    SELECT total_latency_ms, stages, actions, provider_calls, retries,
+           fallback_used, cache_hit, outcome, cost_usd, created_at
+    FROM kpi_messages
+    WHERE event_id = :event_db_id
+    """
+)
+
 FIXED_TABLE_ROW_PATTERN: re.Pattern[str] = re.compile(
     r"^\|\s*(\d+)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|$",
     re.MULTILINE,
@@ -939,6 +948,12 @@ async def get_decision_audit(
                 )
             ).fetchall()
         ]
+        kpi_row = (
+            await connection.execute(
+                DECISION_KPI_SQL,
+                {"event_db_id": int(decision_row.event_id)},
+            )
+        ).first()
         audit_events = [
             _row_mapping(row)
             for row in (
@@ -959,6 +974,7 @@ async def get_decision_audit(
         "llm_usage": llm_usage,
         "action_requests": actions,
         "handovers": handovers,
+        "kpi_message": None if kpi_row is None else _row_mapping(kpi_row),
         "audit_events": audit_events,
     }
 

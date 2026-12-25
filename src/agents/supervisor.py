@@ -1586,6 +1586,19 @@ async def _run_stations_and_commit(
                     conversation_facts=conversation_facts,
                     fallback_refs=fallback_refs,
                 )
+            if (
+                extraction.intent == "none"
+                and not extraction.additional_intents
+                and has_alphabetic_content(envelope.text_content)
+            ):
+                deterministic = deterministic_extract_intent(
+                    envelope.text_content, fallback_refs
+                )
+                if deterministic.intent != "none":
+                    extraction = deterministic
+                    context.steps.append(
+                        {"station": "intent", "result": "deterministic_fallback"}
+                    )
             context.steps.append(
                 {
                     "station": "intent",

@@ -94,6 +94,17 @@ async def extract_intent(
         TokenBudgetExceededError,
     ):
         return None
+    parsed.order_refs = [
+        ref.strip().upper()
+        for ref in parsed.order_refs
+        if ORDER_REFERENCE_PATTERN.fullmatch(ref.strip())
+    ]
+    for extra in parsed.additional_intents:
+        extra.order_refs = [
+            ref.strip().upper()
+            for ref in extra.order_refs
+            if ORDER_REFERENCE_PATTERN.fullmatch(ref.strip())
+        ]
     return parsed
 
 

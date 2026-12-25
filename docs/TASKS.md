@@ -30,7 +30,7 @@ Tick only with evidence (file, commit, or test path). Every task maps to exactly
 
 ## Day 3: proof and release
 
-- [ ] **EVL-1** Evaluation suite: 39 cases over HTTP, failure seam, report generation (t-v1-eval).
+- [x] **EVL-1** Evaluation suite: 39 cases over HTTP, failure seam, report generation (t-v1-eval). Evidence: src/eval, docs/reports/eval-report.md (39/39, avg cost USD 0.000038), tests/unit/test_eval.py 16 passed, ED-44.
 - [ ] **LOD-1** Load test: Locust scenarios with duplicates, out-of-order mix, approval race, invariant checks, report (t-v1-load).
 - [ ] **REL-1** Release: CI v2 eval gate, image publish, live deploy, rollback drill (t-v1-release).
 - [ ] **CMP-1** Companion deliverables: SCALING.md, CODE_REVIEW.md, TEAM_PLAN.md, RELEASE_NOTES.md, POSTMORTEM.md (t-v1-companion).
