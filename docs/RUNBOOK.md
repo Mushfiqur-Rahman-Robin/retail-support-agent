@@ -10,12 +10,11 @@ cd retail-support-agent
 cp .env.example .env          # fill DEFAULT_LLM_PROVIDER, OPENROUTER_API_KEY, OPENROUTER_MODEL, GEMINI_API_KEY, GEMINI_MODEL, POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB, POSTGRES_HOST, POSTGRES_PORT, REDIS_URL, STAFF_SESSION_SECRET
 uv sync --extra dev            # or: uv pip install -r requirements.txt -r requirements.dev.txt
 docker compose -f docker-compose.dev.yml up -d
-alembic upgrade head
-python -m src.cli.ingest       # loads the seed data, writes the cleaning report
-uvicorn src.api.main:app --reload --port 8000
 ```
 
-Check: GET http://localhost:8000/health returns ok with the revision.
+The compose `app` service applies migrations, ingests the sample data behind `SEED_INGEST_ON_START` and serves the API and pages on port 8000. Check: GET http://localhost:8000/health returns ok with the revision. Open http://localhost:8000 for the demo chat page.
+
+For host side commands, point the environment at the remapped ports first: `POSTGRES_HOST=localhost`, `POSTGRES_PORT=5434`, `REDIS_URL=redis://localhost:6381/0`. Then `alembic upgrade head`, `python -m src.cli.ingest`, and `uvicorn src.api.main:app --port 8000` work against the same stack.
 
 Webhook smoke test (one seed line):
 
@@ -28,17 +27,25 @@ curl -s -X POST http://localhost:8000/webhook \
 ## 2. Tests and programs
 
 ```
-pytest                         # unit + integration (compose stack up first)
+pytest                         # unit + integration (compose stack up first, stop the dev app worker while tests share its database)
 pytest --cov=src --cov-fail-under=80
 ./e2e_implementation_verification.sh                    # local gate
-# Day 3 planned commands, not present yet:
-# python -m src.eval.run       # 39 case evaluation (t-v1-eval)
-# locust -f load/locustfile.py --users 50 --run-time 5m   # load test (t-v1-load)
+python -m src.eval.run         # 39 case evaluation with failure seam, writes docs/reports/eval-report.md
+python -m load.run             # 50 concurrent Locust users and approval race, writes docs/reports/load-test-report.md
+python -m scripts.chaos_drill  # kill the app container mid slow provider call, restart, verify recovery, writes docs/reports/chaos-drill.log
 ```
+
+Evaluation prerequisites: the app running with `FAILURE_SEAM_ENABLED=true`, `WORKER_ENABLED=true`, `EVAL_BASE_URL`, `EVAL_STAFF_USERNAME`, `EVAL_STAFF_PASSWORD`, `PAYMENTS_BASE_URL`, and host side datastore settings. The runner provisions and removes its own fixture orders.
+
+Load prerequisites: `LOAD_BASE_URL`, `LOAD_USERS` (default 50), `LOAD_SPAWN_RATE` (default 5), `LOAD_DURATION_SECONDS` (default 300), `LOAD_MAX_ERROR_RATE` (default 0.01), `LOAD_STAFF_USERNAME`, `LOAD_STAFF_PASSWORD`, `LOAD_SECOND_APPROVER_USERNAME` and `LOAD_SECOND_APPROVER_PASSWORD`, with those two approver usernames present in `STAFF_USERS_JSON`. The runner provisions and removes its own synthetic orders and prints the exact reproduction command in the report.
+
+Chaos prerequisites: the compose dev stack, `PAYMENTS_BASE_URL`, `LOAD_BASE_URL`, and the load approver credentials. The script kills and restarts the `app` service container and writes the timeline and invariants to the drill log.
 
 ## 3. Deployment (VPS, ED-05)
 
-Prerequisites: the product owner provisions the VPS, the DNS subdomain, and the GitHub secrets (OPENROUTER_API_KEY for the eval job, an SSH deploy key for deploy.yml). CI publishes images to GHCR by commit SHA.
+Prerequisites: the product owner provisions the VPS, the DNS subdomain and the GitHub secrets (`OPENROUTER_API_KEY` for the CI evaluation gate, plus `VPS_HOST`, `VPS_USER`, `VPS_SSH_KEY` and optional `VPS_KNOWN_HOSTS` for `.github/workflows/deploy.yml`). Optional repository variables are `DEPLOY_PATH` (default `/opt/retail-support-agent`) and `LIVE_URL` for the public health check. CI publishes images to GHCR by commit SHA. Without `OPENROUTER_API_KEY` the evaluation gate skips visibly with a job notice and a job summary line, rather than faking a pass.
+
+Manual deployment from GitHub Actions: open the `Deploy` workflow, run it with `image_tag` set to the 40 character commit SHA, and watch the deploy, health verification and automatic rollback step. Directly on the server:
 
 ```
 # on the server, first time
@@ -46,7 +53,7 @@ Prerequisites: the product owner provisions the VPS, the DNS subdomain, and the 
 IMAGE_TAG=<sha> ./deploy/deploy.sh     # pull, migrate, health check, switch
 ```
 
-deploy.sh behavior: pull the image by tag, run migrations, start the new app container on the internal network, health check /health (must report the same SHA), then switch nginx upstream. Health failure after switch triggers automatic rollback to the previous tag.
+deploy.sh behavior: pull the image by tag, run migrations, start the new app container on the internal network, health check `/health` (must report the same SHA), then switch nginx upstream. Health failure after switch triggers automatic rollback to the previous tag. `.github/workflows/deploy.yml` repeats the health check from the workflow and runs `rollback.sh` on failure.
 
 ## 4. Rollback
 
@@ -85,7 +92,7 @@ Put the identity into STAFF_USERS_JSON in the server environment (username, role
 
 ```
 -- queue depth and age (alert if depth > 100 or oldest > 5 minutes)
-SELECT count(*), max(created_at) FROM outbox WHERE status = 'pending';
+SELECT count(*), max(created_at) FROM outbox WHERE status IN ('pending', 'claimed');
 -- dead tuples on churn tables (alert if > 10000)
 SELECT relname, n_dead_tup FROM pg_stat_user_tables WHERE relname IN ('outbox','events','kpi_messages');
 -- WAL size trend (alert on sustained growth)
@@ -96,7 +103,7 @@ SELECT pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), '0/0'));
 
 ## 8. Logfire attach (ED-36, ED-43)
 
-Set OTEL_EXPORTER_OTLP_ENDPOINT to the OTLP base endpoint and, when the collector needs authentication, set OTEL_EXPORTER_OTLP_HEADERS to comma separated key=value entries such as Authorization=Bearer <logfire-write-token>. The observability module exports traces to <endpoint>/v1/traces and logs to <endpoint>/v1/logs, with no Logfire SDK installed. Phones are masked and message text is truncated or omitted in every export. Empty OTEL_EXPORTER_OTLP_ENDPOINT keeps spans as local no-ops while JSON logs still flow to stdout. Removing Logfire is clearing those two env keys.
+The service emits structured JSON logs to stdout and OpenTelemetry spans through the OTLP protocol to `OTEL_EXPORTER_OTLP_ENDPOINT`. To view the traces and logs in Logfire, create a Logfire project and a write token, then set `OTEL_EXPORTER_OTLP_ENDPOINT` to the Logfire project OTLP base endpoint (for example the project URL without `/v1/traces`) and `OTEL_EXPORTER_OTLP_HEADERS` to `Authorization=Bearer <logfire-write-token>`. The observability module exports traces to `<endpoint>/v1/traces` and logs to `<endpoint>/v1/logs`, with no Logfire SDK installed. Phones are masked and message text is truncated or omitted in every export. Empty `OTEL_EXPORTER_OTLP_ENDPOINT` keeps spans as local no-ops while JSON logs still flow to stdout. Removing Logfire is clearing those two env keys.
 
 ## 9. Incident basics
 
@@ -109,6 +116,10 @@ Set OTEL_EXPORTER_OTLP_ENDPOINT to the OTLP base endpoint and, when the collecto
 
 Postgres volume: nightly pg_dump to the host, restorable test monthly. Never commit dumps. Seed data is versioned in the repository.
 
-## 11. Seed data provenance (ED-06)
+## 11. Evaluation, load and chaos reports
+
+The committed reports live in `docs/reports/`: `data-cleaning-report.md` (ingestion), `eval-report.md` (39 case evaluation), `load-test-report.md` (50 user Locust run with invariant checks) and `chaos-drill.log` (kill mid refund recovery timeline). Regenerate them with the commands in Section 2 and check each report lists failures honestly before a release. The CI evaluation job in `.github/workflows/cicd.yml` blocks the image build when the suite fails. Live deployment and rollback remain owner gated until the VPS, DNS subdomain and repository secrets are supplied.
+
+## 12. Seed data provenance (ED-06)
 
 The files under `data/seed/` are the fixed sample dataset this service ships with: orders.csv, events.jsonl, the three brand policies, mock_payments.py, the payments refund reference, and the incident log. They are treated as frozen inputs: never edited, never regenerated in place, and byte identical to the source material they were copied from (verified by a byte comparison at copy time, recorded in the t-v1-seed-ingestion ticket). The seed is loaded by `python -m src.cli.ingest` (and at startup when SEED_INGEST_ON_START is true), and re-loading it changes nothing: the ingestion upsert never overwrites system mutations such as a customer address change (ED-40). The cleaning report at docs/reports/data-cleaning-report.md is regenerated identically by every run over the same file.

@@ -11,7 +11,7 @@ A byte identical copy of the invented sample data under data/seed/ with provenan
 
 ## Subtickets
 
-- [x] data/seed/ populated byte identical from the source pack (orders.csv, policies, events.jsonl, mock_payments.py, pr/refund.py, incident), provenance note in the docs. (data/seed/ committed after a byte by byte cmp verification of all nine files, provenance note in docs/RUNBOOK.md Section 11)
+- [x] data/seed/ populated byte identical from the source pack (orders.csv, policies, events.jsonl, mock_payments.py, pr/refund.py, incident), provenance note in the docs. (data/seed/ committed after a byte by byte cmp verification of all nine files, provenance note in docs/RUNBOOK.md Section 12)
 - [x] Ingestion CLI (python -m src.cli.ingest) as the startup task behind SEED_INGEST_ON_START: the compose app service runs it at startup behind the flag (anything other than the literal false enables it), and the api lifespan hook must not run ingestion itself (recorded in t-v1-webhook-intake, ED-40). (docker-compose.dev.yml command, src/cli/ingest.py with run_ingestion())
 - [x] Cleaning rules per SPEC 4.5: phone normalization, date parsing (day first for slashes), rejects (negative total, impossible date, bad qty), quarantine (missing status, unknown values, non integral implied price), dedupe of exact rows. (src/domain/ingestion.py with every rule and ED-40 for the choices SPEC leaves open, tests/unit/test_ingestion.py with a named test per rule)
 - [x] Ingestion run recorded (counts, sha256 of the file), report generated at docs/reports/data-cleaning-report.md by one command. (ingestion_runs row per run, deterministic markdown render, verified byte identical across two runs)

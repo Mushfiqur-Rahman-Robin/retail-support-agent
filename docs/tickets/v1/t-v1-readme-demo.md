@@ -12,9 +12,9 @@ A README that takes a fresh clone to a running full stack in under 10 minutes, a
 ## Subtickets
 
 - [ ] README verified on a fresh clone: clone, .env from example, keys, compose up, migrate, ingest, open pages, webhook curl example, tests, eval, load, mkdocs serve.
-- [ ] Demo page: chat box posting to /webhook, reply rendering, action cards, confirmation quotes, language visible.
-- [ ] Video script outline: system walkthrough plus one failure case (crash recovery or injection refusal).
-- [ ] AI_TOOLING.md updated with the implementation phase rows (U-20).
+- [x] Demo page: chat box posting to /webhook, reply rendering, action cards, confirmation quotes, language visible. Evidence: frontend/templates/index.html, frontend/static/app.js DOM safe rendering with language badge, status, duplicate, policy version, decision id and action cards, tests/integration/test_analytics.py page smoke and live curl check pending fresh clone run
+- [x] Video script outline: system walkthrough plus one failure case (crash recovery or injection refusal). Evidence: docs/VIDEO_SCRIPT.md covers lookup, isolation, safety, staff approval, analytics, chaos drill failure case and close
+- [x] AI_TOOLING.md updated with the implementation phase rows (U-20). Evidence: docs/AI_TOOLING.md includes Day 2 and Day 3 rows, reply budget correction, load and chaos live findings
 
 ## Out of scope
 - The video recording itself (product owner).

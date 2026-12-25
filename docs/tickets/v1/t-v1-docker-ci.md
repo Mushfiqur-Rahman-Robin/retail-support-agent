@@ -28,7 +28,7 @@ Evidence: deploy/ files.
 
 ### Subticket 3 - CI v1 (ED-29)
 - [x] cicd.yml: lint (ruff check, ruff format --check), types (mypy, pyright), security (bandit, vulture, pip-audit, detect-secrets), tests (unit in CI, integration with postgres and redis services plus a migration step), docs (mkdocs build --strict), image build and publish to GHCR by SHA with API-verified action pins.
-- [x] No eval job yet: it lands with the suite (honest sequencing, PLANNING Day 3, visible NOTE in the workflow).
+- [x] No eval job yet at Day 0: it lands with the suite (honest sequencing, PLANNING Day 3, visible NOTE in the workflow, now added in t-v1-release as the eval job in cicd.yml).
 Evidence: .github/workflows/cicd.yml.
 
 ## Out of scope

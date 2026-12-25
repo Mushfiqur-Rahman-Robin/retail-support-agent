@@ -41,3 +41,12 @@ nav:
   - Runbook: RUNBOOK.md
   - Changelog: CHANGELOG.md
   - AI Tooling: AI_TOOLING.md
+  - Scaling: SCALING.md
+  - Code Review: CODE_REVIEW.md
+  - Team Plan: TEAM_PLAN.md
+  - Release Notes: RELEASE_NOTES.md
+  - Postmortem: POSTMORTEM.md
+  - Video Script: VIDEO_SCRIPT.md
+  - Evaluation Report: reports/eval-report.md
+  - Load Test Report: reports/load-test-report.md
+  - Data Cleaning Report: reports/data-cleaning-report.md
