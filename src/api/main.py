@@ -37,10 +37,13 @@ from src.api.page_routes import FRONTEND_ROOT, build_page_routes
 from src.api.policy_routes import build_policy_routes
 from src.api.schemas import WebhookEventIn, WebhookResponse
 from src.api.staff_routes import build_staff_routes
+from src.cache import DedupMarker, SemanticCache, TokenBucketRateLimiter
 from src.composition import ApplicationRuntime, build_runtime, close_runtime
 from src.config import Settings, get_settings
 from src.domain.errors import InvalidPhoneError
+from src.domain.language import detect_language
 from src.domain.phone import normalize_bangladeshi_phone
+from src.domain.templates import render_template
 from src.observability import (
     SpanName,
     bind_request_context,
@@ -85,6 +88,15 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     app.state.redis = runtime.redis
     app.state.provider_client = runtime.provider_client
     app.state.llm_client = runtime.llm_client
+    semantic_cache = SemanticCache(runtime.redis, settings, runtime.embeddings_adapter)
+    app.state.semantic_cache = semantic_cache
+    app.state.cache_invalidator = semantic_cache.invalidate_tenant
+    app.state.dedup_marker = DedupMarker(runtime.redis)
+    app.state.rate_limiter = TokenBucketRateLimiter(
+        runtime.redis,
+        settings.rate_limit_per_hour,
+        settings.rate_limit_burst,
+    )
     app.state.login_rate_limiter = LoginRateLimiter(runtime.redis)
     app.state.session_revocation = SessionRevocationStore(runtime.redis)
     await sync_staff_users(runtime.engine, settings)
@@ -316,15 +328,22 @@ def _response_for(
     )
 
 
-def check_rate_limit(phone_e164: str, settings: Settings) -> None:
-    """Rate limit hook point at intake (ED-33).
+async def apply_rate_limit(
+    request: Request, phone_e164: str, text_content: str
+) -> None:
+    """Enforce the per phone token bucket at intake (ED-33, EC-S-03).
 
-    The per phone token bucket in Redis lands with t-v1-cache-limits; until
-    then this hook passes every delivery through. It exists so the intake
-    path never needs restructuring when the limiter arrives, and 429 with
-    the rate_limited code is raised here.
+    A denied delivery raises the stable 429 rate_limited error with a polite
+    templated note in the heuristic customer language.
     """
-    _ = phone_e164, settings
+    limiter: TokenBucketRateLimiter = request.app.state.rate_limiter
+    decision = await limiter.check(phone_e164)
+    if decision.allowed:
+        return
+    settings: Settings = get_settings()
+    detection = detect_language(text_content, settings.effective_banglish_lexicon)
+    note = render_template("rate-limited", detection.language)
+    raise ApiError("rate_limited", [note])
 
 
 async def webhook(request: Request) -> JSONResponse:
@@ -346,12 +365,15 @@ async def webhook(request: Request) -> JSONResponse:
             tenant=envelope.tenant_code,
             phone_masked=mask_phone(envelope.phone_e164),
         )
-        check_rate_limit(envelope.phone_e164, get_settings())
         engine: AsyncEngine = request.app.state.engine
         settings: Settings = get_settings()
+        await apply_rate_limit(request, envelope.phone_e164, envelope.text_content)
         llm_client = request.app.state.llm_client
+        dedup_marker: DedupMarker = request.app.state.dedup_marker
         try:
-            outcome = await process_delivery(engine, settings, envelope, llm_client)
+            outcome = await process_delivery(
+                engine, settings, envelope, llm_client, dedup_marker
+            )
         except UnknownTenantError:
             raise ApiError(
                 "unknown_tenant", [f"tenant {envelope.tenant_code} is not known"]

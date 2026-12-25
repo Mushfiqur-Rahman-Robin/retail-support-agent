@@ -47,6 +47,38 @@ COMPOSE_DEV_DEFAULTS: dict[str, str] = {
 }
 
 
+@pytest.fixture(autouse=True)
+def clean_redis_test_state() -> None:
+    """Clear shared Redis hot state before each integration test.
+
+    The rate limiter, dedup marker, semantic cache and login limiter live in
+    Redis by design. Clearing their keys per test keeps tests isolated and
+    rerun safe without weakening the production behavior.
+    """
+    import redis as redis_sync
+
+    redis_url = os.environ.get("REDIS_URL", "redis://localhost:6381/0")
+    try:
+        client = redis_sync.Redis.from_url(
+            redis_url, socket_timeout=1, socket_connect_timeout=1
+        )
+        try:
+            for pattern in (
+                "rate:*",
+                "dedup:*",
+                "cache:*",
+                "login_rate:*",
+                "staff_revoked:*",
+            ):
+                keys = list(client.scan_iter(match=pattern))
+                if keys:
+                    client.delete(*keys)
+        finally:
+            client.close()
+    except Exception:  # noqa: BLE001 - Redis optional in minimal environments
+        return
+
+
 @pytest.fixture(scope="session", autouse=True)
 def applied_schema() -> None:
     """Apply migrations once per session, honestly skipped without the stack."""

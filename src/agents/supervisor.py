@@ -30,6 +30,7 @@ from src.agents.intent import (
     extract_bare_order_reference,
     extract_intent,
 )
+from src.cache import DedupMarker
 from src.config import Settings
 from src.domain.language import (
     Language,
@@ -212,6 +213,7 @@ async def process_delivery(
     settings: Settings,
     envelope: WebhookEnvelope,
     llm_client: LlmPort | None = None,
+    dedup_marker: DedupMarker | None = None,
 ) -> PipelineOutcome:
     """Run one delivery through the stations and return the reply outcome.
 
@@ -232,7 +234,9 @@ async def process_delivery(
                 raise UnknownTenantError(envelope.tenant_code)
 
         with observe_stage("dedup"):
-            stored_event, raced = await _insert_event_with_dedup(engine, context)
+            stored_event, raced = await _insert_event_with_dedup(
+                engine, context, dedup_marker
+            )
         if raced:
             await _raise_on_collision(engine, stored_event, envelope)
             return await _replay_stored_outcome(engine, settings, context, stored_event)
@@ -242,16 +246,29 @@ async def process_delivery(
 
 
 async def _insert_event_with_dedup(
-    engine: AsyncEngine, context: PipelineContext
+    engine: AsyncEngine,
+    context: PipelineContext,
+    dedup_marker: DedupMarker | None = None,
 ) -> tuple[StoredEvent, bool]:
     """Insert the event row as the dedup authority (FR-02).
 
     Returns the stored event and whether a concurrent delivery had already
     committed it. The insert commits immediately so a concurrent delivery
     sees the same authority; the unique constraint violation aborts that
-    transaction, so the committed row is read in a fresh one.
+    transaction, so the committed row is read in a fresh one. The optional
+    Redis marker is a fast pre-check only; the database constraint remains
+    the authority (EC-M-02).
     """
     envelope = context.envelope
+    if dedup_marker is not None and await dedup_marker.seen(
+        envelope.tenant_code, envelope.event_id
+    ):
+        async with engine.begin() as connection:
+            existing = await IntakeRepository(connection).get_event(
+                envelope.tenant_code, envelope.event_id
+            )
+        if existing is not None:
+            return existing, True
     stored: StoredEvent | None = None
     integrity_error: IntegrityError | None = None
     try:
@@ -277,8 +294,12 @@ async def _insert_event_with_dedup(
                 if integrity_error is not None:
                     raise integrity_error
                 raise MissingOutcomeError(envelope.event_id)
+        if dedup_marker is not None:
+            await dedup_marker.mark(envelope.tenant_code, envelope.event_id)
         return stored, True
     context.steps.append({"station": "dedup", "result": "first_delivery"})
+    if dedup_marker is not None:
+        await dedup_marker.mark(envelope.tenant_code, envelope.event_id)
     return stored, False
 
 
