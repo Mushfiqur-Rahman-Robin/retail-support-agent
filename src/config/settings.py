@@ -319,6 +319,24 @@ class Settings(BaseSettings):
                     "the pricing table (src/config/pricing.py): cost accounting "
                     "would silently report zero (FR-25)"
                 )
+        if (
+            self.embedding_provider is not None
+            and self.embedding_provider is not LlmProvider.GEMINI
+        ):
+            raise ValueError(
+                "EMBEDDING_PROVIDER "
+                f"{self.embedding_provider.value!r} has no embeddings adapter "
+                "in v1: Gemini is the configured embeddings provider (ED-07)"
+            )
+        if (
+            self.embedding_model
+            and find_pricing(LlmProvider.GEMINI, self.embedding_model) is None
+        ):
+            raise ValueError(
+                f"EMBEDDING_MODEL {self.embedding_model!r} is not in the "
+                "pricing table (src/config/pricing.py): cost accounting would "
+                "silently report zero (FR-25)"
+            )
         return self
 
     @model_validator(mode="after")

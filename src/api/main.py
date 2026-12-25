@@ -1,15 +1,16 @@
 """HTTP surface: webhook intake, health and version (ED-18, SPEC Sections 4.1 and 7).
 
-The app factory is the composition root: the engine and the Redis client are
-acquired once in the lifespan and shared through app.state, no ingestion runs
-at startup (the compose app service owns it behind SEED_INGEST_ON_START), and
-every rejection carries a stable error code. Routes touch only the
-supervisor, the config and the typed schemas, never infrastructure internals
-(ARCHITECTURE Section 4).
+The app factory acquires the engine, the Redis client and the LLM client from
+the composition root in the lifespan and shares them through app.state, no
+ingestion runs at startup (the compose app service owns it behind
+SEED_INGEST_ON_START), and every rejection carries a stable error code.
+Routes touch only the supervisor, the config and the typed schemas, never
+infrastructure internals (ARCHITECTURE Section 4, ED-42).
 """
 
 import hmac
 import json
+import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -66,7 +67,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
 
     The composition module owns engine, Redis, provider adapters and the LLM
     client wiring so this HTTP surface never imports provider details
-    (ARCHITECTURE Section 4, ED-43). Everything closes on shutdown.
+    (ARCHITECTURE Section 4, ED-42). Everything closes on shutdown.
     """
     settings = get_settings()
     configure_logging(settings)
@@ -85,10 +86,26 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         shutdown_observability()
 
 
+def _apply_common_headers(response: Response, request_id: str | None) -> None:
+    """Attach the baseline security headers and request id to a response."""
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    if request_id:
+        response.headers["X-Request-ID"] = request_id
+
+
 async def unhandled_error_handler(request: Request, error: Exception) -> JSONResponse:
     """Map unexpected errors to the stable internal_error envelope (SPEC 7)."""
-    _ = request, error
-    return error_response("internal_error", ["unexpected internal error"])
+    request_id = getattr(request.state, "request_id", None)
+    logger.error(
+        "api.unhandled_error",
+        error_type=type(error).__name__,
+        request_id=request_id or "no-request",
+    )
+    response = error_response("internal_error", ["unexpected internal error"])
+    _apply_common_headers(response, request_id)
+    return response
 
 
 def create_app() -> FastAPI:
@@ -105,18 +122,35 @@ def create_app() -> FastAPI:
         request: Request,
         call_next: Callable[[Request], Awaitable[Response]],
     ) -> Response:
-        """Bind request id context and set the baseline security headers."""
+        """Bind request id context, log the request and set security headers."""
+        started_ns = time.perf_counter_ns()
         request_id = uuid4().hex
+        request.state.request_id = request_id
         bind_request_context(request_id=request_id)
         try:
-            response = await call_next(request)
+            try:
+                response = await call_next(request)
+            except Exception:
+                logger.error(
+                    "http.request.failed",
+                    method=request.method,
+                    path=request.url.path,
+                    duration_ms=int((time.perf_counter_ns() - started_ns) / 1_000_000),
+                    request_id=request_id,
+                )
+                raise
+            logger.info(
+                "http.request.completed",
+                method=request.method,
+                path=request.url.path,
+                status_code=response.status_code,
+                duration_ms=int((time.perf_counter_ns() - started_ns) / 1_000_000),
+                request_id=request_id,
+            )
+            _apply_common_headers(response, request_id)
+            return response
         finally:
             clear_log_context()
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["X-Frame-Options"] = "DENY"
-        response.headers["Referrer-Policy"] = "no-referrer"
-        response.headers["X-Request-ID"] = request_id
-        return response
 
     return application
 

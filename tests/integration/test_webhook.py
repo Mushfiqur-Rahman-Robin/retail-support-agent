@@ -6,6 +6,7 @@ and every delivery uses unique event ids so the suite is deterministic on an
 already exercised database.
 """
 
+import itertools
 import os
 import time
 from collections.abc import Iterator
@@ -24,6 +25,14 @@ pytestmark = pytest.mark.integration
 
 RUN_SUFFIX: str = str(int(time.time() * 1000))[-8:]
 """Unique per session run, so redeliveries inside one test are the only reuse."""
+
+_PHONE_COUNTER = itertools.count(10000)
+
+
+def _fresh_phone() -> str:
+    """Return a unique valid E.164 phone for this test run."""
+    suffix = f"{(int(RUN_SUFFIX) + next(_PHONE_COUNTER)) % 100_000_000:08d}"
+    return f"+88013{suffix}"
 
 
 @pytest.fixture()
@@ -44,12 +53,12 @@ def _post(client: TestClient, payload: dict[str, object]) -> dict[str, object]:
 
 
 def _event(
-    event_id: str, seq: int, message: str, phone: str = "+8801711000001"
+    event_id: str, seq: int, message: str, phone: str | None = None
 ) -> dict[str, object]:
     return {
         "event_id": f"{event_id}-{RUN_SUFFIX}",
         "tenant": "aurora",
-        "from": phone,
+        "from": _fresh_phone() if phone is None else phone,
         "seq": seq,
         "sent_at": "2026-12-21T10:00:00+06:00",
         "text": message,
@@ -294,8 +303,7 @@ class TestLanguageMirroring:
             _event(
                 "w-intake-banglish",
                 1,
-                "amar order ta kivabe cancel korbo bolo please",
-                phone="+8801711000002",
+                "amar order kemon ache kothay lagbe",
             ),
         )
         assert body["language"] == "banglish"
@@ -307,7 +315,6 @@ class TestLanguageMirroring:
                 "w-intake-bangla",
                 1,
                 "আমার অর্ডারের স্ট্যাটাস জানতে চাই",
-                phone="+8801711000003",
             ),
         )
         assert body["language"] == "bn"
@@ -315,9 +322,7 @@ class TestLanguageMirroring:
     def test_emoji_only_gets_a_polite_prompt_with_zero_actions(
         self, client: TestClient
     ) -> None:
-        body = _post(
-            client, _event("w-intake-emoji", 1, "🙂🙂", phone="+8801711000004")
-        )
+        body = _post(client, _event("w-intake-emoji", 1, "🙂🙂"))
         assert body["language"] == "en"
         assert body["actions"] == []
         assert isinstance(body["reply"], str) and body["reply"].strip()
@@ -336,7 +341,6 @@ class TestLanguageMirroring:
                 "w-intake-mixed",
                 1,
                 "hello my order আ",
-                phone="+8801711000009",
             ),
         )
         assert body["language"] == "banglish"
@@ -459,7 +463,7 @@ class TestOrdering:
     def test_late_arrival_answers_from_state_without_effects(
         self, client: TestClient
     ) -> None:
-        phone = "+8801711000006"
+        phone = _fresh_phone()
         _post(client, _event("w-late-one", 1, "first message", phone=phone))
         late = _post(
             client,
@@ -560,7 +564,7 @@ class TestOrdering:
             get_settings.cache_clear()
 
     def test_seq_reset_reopens_the_counter(self, client: TestClient) -> None:
-        phone = "+8801711000007"
+        phone = _fresh_phone()
         _post(client, _event("w-reset-a", 1, "first message", phone=phone))
         _post(client, _event("w-reset-b", 2, "second message", phone=phone))
         reset = _event("w-reset-c", 1, "reset message", phone=phone)
@@ -576,8 +580,9 @@ class TestConversationClaim:
     async def test_conversation_rows_are_one_per_identity(
         self, client: TestClient
     ) -> None:
-        _post(client, _event("w-conv-a", 1, "first", phone="+8801711000008"))
-        _post(client, _event("w-conv-b", 2, "second", phone="+8801711000008"))
+        phone = _fresh_phone()
+        _post(client, _event("w-conv-a", 1, "first", phone=phone))
+        _post(client, _event("w-conv-b", 2, "second", phone=phone))
         settings = get_settings()
         engine = create_async_engine(build_database_url(settings))
         try:
@@ -585,8 +590,9 @@ class TestConversationClaim:
                 rows = await connection.execute(
                     text(
                         "SELECT count(*) FROM conversations "
-                        "WHERE tenant_code = 'aurora' AND phone_e164 = '+8801711000008'"
-                    )
+                        "WHERE tenant_code = 'aurora' AND phone_e164 = :phone"
+                    ),
+                    {"phone": phone},
                 )
                 assert int(rows.scalar_one()) == 1
         finally:

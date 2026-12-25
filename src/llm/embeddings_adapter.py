@@ -7,6 +7,8 @@ bounded, and timeouts derive from the configured LLM timeout base.
 
 import asyncio
 import time
+from decimal import Decimal
+from typing import Literal
 
 import httpx
 
@@ -93,12 +95,17 @@ class GeminiEmbeddingsAdapter:
                     timeout=self._settings.deep_llm_timeout_s,
                 )
             except httpx.TimeoutException as error:
+                self._record_embedding_failure("timeout", attempt, started)
                 raise ProviderTimeoutError(
                     f"embeddings timed out after "
-                    f"{self._settings.deep_llm_timeout_s}s: {error}"
+                    f"{self._settings.deep_llm_timeout_s}s: {error}",
+                    retry_count=attempt,
                 ) from error
             except httpx.HTTPError as error:
-                raise ProviderError(f"embeddings transport error: {error}") from error
+                self._record_embedding_failure("failed", attempt, started)
+                raise ProviderError(
+                    f"embeddings transport error: {error}", retry_count=attempt
+                ) from error
             if (
                 response.status_code in RETRYABLE_STATUSES
                 and attempt < MAX_PROVIDER_RETRIES
@@ -107,12 +114,25 @@ class GeminiEmbeddingsAdapter:
                 await asyncio.sleep(RETRY_BACKOFF_SECONDS * (2**attempt))
                 continue
             if response.status_code in RETRYABLE_STATUSES:
+                self._record_embedding_failure("failed", MAX_PROVIDER_RETRIES, started)
                 raise ProviderError(
-                    f"embeddings returned {response.status_code} after retries"
+                    f"embeddings returned {response.status_code} after retries",
+                    retry_count=MAX_PROVIDER_RETRIES,
                 )
             if response.status_code != 200:
-                raise ProviderError(f"embeddings returned {response.status_code}")
-            body = GeminiEmbeddingResponse.model_validate(response.json())
+                self._record_embedding_failure("failed", attempt, started)
+                raise ProviderError(
+                    f"embeddings returned {response.status_code}",
+                    retry_count=attempt,
+                )
+            try:
+                body = GeminiEmbeddingResponse.model_validate(response.json())
+            except ValueError as error:
+                self._record_embedding_failure("failed", attempt, started)
+                raise ProviderError(
+                    "embeddings returned a malformed JSON body",
+                    retry_count=attempt,
+                ) from error
             vectors = tuple(entry.values for entry in body.embeddings)
             prompt_tokens = (
                 body.usage_metadata.prompt_token_count
@@ -129,7 +149,37 @@ class GeminiEmbeddingsAdapter:
             )
             self._record_embedding_usage(result, attempt)
             return result
-        raise ProviderError(f"embeddings returned {last_status} after retries")
+        raise ProviderError(
+            f"embeddings returned {last_status} after retries",
+            retry_count=MAX_PROVIDER_RETRIES,
+        )
+
+    def _record_embedding_failure(
+        self,
+        outcome: Literal["failed", "timeout"],
+        retry_count: int,
+        started: float,
+    ) -> None:
+        """Buffer a failed or timed out embedding call when telemetry is on."""
+        telemetry = get_current_telemetry()
+        if telemetry is None:
+            return
+        telemetry.record_usage(
+            LlmUsageRecord(
+                prompt_id="embedding",
+                prompt_version="v1",
+                provider=self.provider,
+                model=self.model,
+                prompt_tokens=0,
+                completion_tokens=0,
+                cached_tokens=0,
+                cost_usd=Decimal("0"),
+                latency_ms=int((time.monotonic() - started) * 1000),
+                ttft_ms=None,
+                retry_count=retry_count,
+                outcome=outcome,
+            )
+        )
 
     def _record_embedding_usage(
         self, result: EmbeddingResult, retry_count: int

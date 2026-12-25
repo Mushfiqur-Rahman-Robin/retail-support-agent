@@ -1,11 +1,20 @@
 """Unit tests for observability primitives (OBS-1, SPEC Section 15)."""
 
+import asyncio
 import json
 import logging
+from collections.abc import Mapping
 from decimal import Decimal
+from typing import cast
+from unittest.mock import MagicMock
 
 import pytest
-from opentelemetry.sdk.logs.export import InMemoryLogRecordExporter
+from opentelemetry.sdk.logs.export import (
+    InMemoryLogRecordExporter,
+    LogRecordExporter,
+    LogRecordExportResult,
+)
+from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
     InMemorySpanExporter,
 )
@@ -33,6 +42,8 @@ from src.observability import (
     telemetry_session,
     truncate_text,
 )
+from src.observability import logging as logging_module
+from src.observability import tracing as tracing_module
 from src.observability.otlp import (
     OTLP_LOGS_PATH,
     OTLP_TRACES_PATH,
@@ -145,15 +156,19 @@ class TestKpiAndTelemetry:
         assert record.provider_calls == 2
         assert record.retries == 1
 
-    def test_telemetry_session_isolates_tasks_and_captures_stage(
-        self,
-    ) -> None:
-        with telemetry_session("openrouter") as telemetry:
-            assert telemetry.primary_provider == "openrouter"
-            with observe_stage("handler"):
-                pass
-            assert "handler" in telemetry.stage_durations_ms
-        assert telemetry.stage_durations_ms["handler"] >= 0
+    async def test_telemetry_session_isolates_concurrent_tasks(self) -> None:
+        async def run(label: str) -> dict[str, int]:
+            with telemetry_session("openrouter") as telemetry:
+                assert telemetry.primary_provider == "openrouter"
+                telemetry.record_stage(label, 1)
+                await asyncio.sleep(0)
+                with observe_stage("work"):
+                    await asyncio.sleep(0)
+                return dict(telemetry.stage_durations_ms)
+
+        first, second = await asyncio.gather(run("first"), run("second"))
+        assert set(first) == {"first", "work"}
+        assert set(second) == {"second", "work"}
 
 
 class TestStructuredLogging:
@@ -343,3 +358,75 @@ class TestOtlpConfiguration:
         monkeypatch.setenv("OTEL_EXPORTER_OTLP_HEADERS", "missing-assignment")
         with pytest.raises(ValueError, match="key=value"):
             Settings(_env_file=None)
+
+    def test_tracing_with_endpoint_builds_otlp_exporter(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        captured: dict[str, object] = {}
+        exporter = MagicMock(spec=SpanExporter)
+        exporter.export.return_value = SpanExportResult.SUCCESS
+
+        def factory(
+            *,
+            endpoint: str,
+            headers: Mapping[str, str],
+            timeout: float,
+        ) -> SpanExporter:
+            captured["endpoint"] = endpoint
+            captured["headers"] = dict(headers)
+            captured["timeout"] = timeout
+            return cast(SpanExporter, exporter)
+
+        monkeypatch.setattr(tracing_module, "OTLPSpanExporter", factory)
+        settings = Settings(
+            _env_file=None,
+            otel_exporter_otlp_endpoint="https://collector.example/",
+            otel_exporter_otlp_headers="X-Test=value",
+        )
+        tracer = configure_tracing(settings)
+        assert tracer is not None
+        with observe_span(SpanName.WEBHOOK_RECEIVE):
+            pass
+        shutdown_tracing()
+        assert captured == {
+            "endpoint": "https://collector.example/v1/traces",
+            "headers": {"X-Test": "value"},
+            "timeout": 5.0,
+        }
+        assert exporter.shutdown.called
+
+    def test_logging_with_endpoint_builds_otlp_exporter(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        captured: dict[str, object] = {}
+        exporter = MagicMock(spec=LogRecordExporter)
+        exporter.export.return_value = LogRecordExportResult.SUCCESS
+
+        def factory(
+            *,
+            endpoint: str,
+            headers: Mapping[str, str],
+            timeout: float,
+        ) -> LogRecordExporter:
+            captured["endpoint"] = endpoint
+            captured["headers"] = dict(headers)
+            captured["timeout"] = timeout
+            return cast(LogRecordExporter, exporter)
+
+        monkeypatch.setattr(logging_module, "OTLPLogExporter", factory)
+        settings = Settings(
+            _env_file=None,
+            otel_exporter_otlp_endpoint="https://collector.example/",
+            otel_exporter_otlp_headers="X-Test=value",
+        )
+        configure_logging(settings)
+        try:
+            get_logger("observability.test").info("test.otlp_export")
+        finally:
+            shutdown_logging()
+        assert captured == {
+            "endpoint": "https://collector.example/v1/logs",
+            "headers": {"X-Test": "value"},
+            "timeout": 5.0,
+        }
+        assert exporter.shutdown.called

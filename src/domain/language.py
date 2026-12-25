@@ -139,6 +139,10 @@ def detect_language(
     tokens = _word_tokens(text)
     marker_hits = len(tokens & {marker.lower() for marker in banglish_lexicon})
     stopword_hits = len(tokens & set(ENGLISH_STOPWORDS))
+    if marker_hits >= MIN_TIER_HITS and stopword_hits >= MIN_TIER_HITS:
+        # Competing confident-level signals are genuinely mixed: let the
+        # classifier decide instead of guessing a register.
+        return _fallback_detection(conversation_last_language)
     if marker_hits >= MIN_TIER_HITS:
         return LanguageDetection(language=Language.BANGLISH, confidence=TIER_CONFIDENCE)
     if stopword_hits >= MIN_TIER_HITS:

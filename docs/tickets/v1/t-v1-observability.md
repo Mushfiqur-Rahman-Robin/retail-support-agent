@@ -16,7 +16,7 @@ Structured logs, OpenTelemetry spans, KPI and usage writers, masking, and the Lo
 - [x] kpi_messages writer per event with stages, actions, flags, cost, llm_usage writer (LLM-1 provides the numbers). (src/observability/kpi.py KpiWriter in the decision transaction, src/infrastructure/usage_repository.py record_pending_usage flushing buffered llm_usage rows with decision_id and all call outcomes, MessageTelemetry in src/observability/telemetry.py, tests/integration/test_observability.py::TestKpiMessages, ::TestUsageRowsAndMetrics)
 - [x] Masking utilities: phone masking, message text truncation for exports, full fidelity stays in the audit store. (src/observability/masking.py mask_phone, mask_phone_in_text, truncate_text, sanitize_record, tests/unit/test_observability.py::TestMasking)
 - [x] Logfire attach: config driven structlog processor, imports isolated in src/observability (ED-36). (no Logfire SDK, the OTLP log processor forwards masked events to OTEL_EXPORTER_OTLP_ENDPOINT/v1/logs with optional OTEL_EXPORTER_OTLP_HEADERS per ED-43, tests/unit/test_observability.py::TestStructuredLogging::test_otlp_log_processor_exports_masked_records, ::TestOtlpConfiguration, RUNBOOK Section 8)
-- [x] Tests: log shape, span names, masking, KPI row contents, degradation flags (fallback, cache hit). (tests/unit/test_observability.py 15 passed, tests/integration/test_observability.py 6 passed, including real fallback chain usage rows and cache and fallback flags)
+- [x] Tests: log shape, span names, masking, KPI row contents, degradation flags (fallback, cache hit). (tests/unit/test_observability.py 17 passed, tests/integration/test_observability.py 9 passed, including real fallback chain usage rows, failed and timeout retry counts, malformed provider response fallback, cache and fallback flags, unhandled 500 envelope and headers)
 
 ## Out of scope
 - The analytics API and page (t-v1-analytics).
@@ -26,7 +26,7 @@ Structured logs, OpenTelemetry spans, KPI and usage writers, masking, and the Lo
 - Redis or provider outage: degradation flags visible in KPI rows (EC-F-07). (fallback_used and cache_hit persisted and tested at the KpiWriter boundary, provider fallback exercised through the real LlmClient chain)
 
 ## Verification
-- [x] pytest green on log shape and masking. (full suite 200 collected, 199 passed, 1 honestly skipped real-provider smoke, coverage 90.60 percent at the Day 1 completion run)
+- [x] pytest green on log shape and masking. (full suite 217 collected, 216 passed, 1 honestly skipped real-provider smoke, coverage 91.11 percent at the Day 1 completion run)
 - [x] A request produces the full span chain in a test exporter. (webhook.receive, conversation.order, guardrail.input, identity.resolve, llm.language, llm.intent, handler.lookup, llm.composer, guardrail.output, audit.write, reply.send in tests/integration/test_observability.py::TestTracingIntegration)
 
 ## Definition of Done

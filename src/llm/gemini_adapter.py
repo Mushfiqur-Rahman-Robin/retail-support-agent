@@ -93,10 +93,13 @@ class GeminiAdapter:
                 )
             except httpx.TimeoutException as error:
                 raise ProviderTimeoutError(
-                    f"gemini timed out after {timeout_s}s: {error}"
+                    f"gemini timed out after {timeout_s}s: {error}",
+                    retry_count=attempt,
                 ) from error
             except httpx.HTTPError as error:
-                raise ProviderError(f"gemini transport error: {error}") from error
+                raise ProviderError(
+                    f"gemini transport error: {error}", retry_count=attempt
+                ) from error
             if (
                 response.status_code in RETRYABLE_STATUSES
                 and attempt < MAX_PROVIDER_RETRIES
@@ -106,13 +109,23 @@ class GeminiAdapter:
                 continue
             if response.status_code in RETRYABLE_STATUSES:
                 raise ProviderError(
-                    f"gemini returned {response.status_code} after retries"
+                    f"gemini returned {response.status_code} after retries",
+                    retry_count=MAX_PROVIDER_RETRIES,
                 )
             if response.status_code != 200:
-                raise ProviderError(f"gemini returned {response.status_code}")
-            body: GeminiGenerateContentResponse = (
-                GeminiGenerateContentResponse.model_validate(response.json())
-            )
+                raise ProviderError(
+                    f"gemini returned {response.status_code}",
+                    retry_count=attempt,
+                )
+            try:
+                body: GeminiGenerateContentResponse = (
+                    GeminiGenerateContentResponse.model_validate(response.json())
+                )
+            except ValueError as error:
+                raise ProviderError(
+                    "gemini returned a malformed JSON body",
+                    retry_count=attempt,
+                ) from error
             text = ""
             if body.candidates:
                 text = "".join(part.text for part in body.candidates[0].content.parts)
@@ -128,4 +141,7 @@ class GeminiAdapter:
                 ttft_ms=None,
                 retry_count=attempt,
             )
-        raise ProviderError(f"gemini returned {last_status} after retries")
+        raise ProviderError(
+            f"gemini returned {last_status} after retries",
+            retry_count=MAX_PROVIDER_RETRIES,
+        )

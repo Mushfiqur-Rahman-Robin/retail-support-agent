@@ -16,9 +16,9 @@ Deliver the complete, internally consistent, grilled documentation set derived f
 - [x] ARCHITECTURE.md: component map, boundaries and import rules, data flow, deployment view, review checklist.
 - [x] SYSTEM_DESIGN.md: ER and seven sequence diagrams as Mermaid (ED-35), traceability table. Diagram sources committed under docs/assets/.
 - [x] PLANNING.md: phase gates, breakdown, DoD, risks.
-- [x] ENGINEERING_DECISIONS.md: ED-01 to ED-36 with rationale.
+- [x] ENGINEERING_DECISIONS.md: ED-01 to ED-43 with rationale.
 - [x] MUST_DO_CHECKS.md: standing instructions and gates.
-- [x] TASKS.md and docs/tickets/v1/ with 100 percent task to ticket coverage (23 tickets plus t-v1-retro, verified by the e2e gate).
+- [x] TASKS.md and docs/tickets/v1/ with 100 percent task to ticket coverage (27 tickets including t-v1-retro, verified by the e2e gate).
 - [x] TRACEABILITY_MATRIX.md, RUNBOOK.md, CHANGELOG.md, index.md.
 
 ### Subticket 2 - Identity and house rules
@@ -33,7 +33,7 @@ Deliver the complete, internally consistent, grilled documentation set derived f
 - [x] Three fresh review passes run (requirements alignment, cross document consistency, style and public readiness): 73 findings total, all applied in this phase's commits.
 
 ## Out of scope
-- Companion deliverables (SCALING, CODE_REVIEW, TEAM_PLAN, CLIENT_UPDATE, POSTMORTEM): Day 3 tickets (t-v1-companion).
+- Companion deliverables (SCALING, CODE_REVIEW, TEAM_PLAN, RELEASE_NOTES, POSTMORTEM): Day 3 tickets (t-v1-companion).
 - Application code of any kind.
 
 ## Edge cases

@@ -355,9 +355,14 @@ if [[ "$PY_PROJECT" -eq 1 ]]; then
   if dir_exists src && command -v mypy >/dev/null 2>&1; then
     if mypy src tests >/dev/null 2>&1; then report PASS "[type-safety] mypy (strict)"; else report FAIL "[type-safety] mypy" "(run: mypy src tests)"; fi
   elif dir_exists src && command -v pyright >/dev/null 2>&1; then
-    if pyright >/dev/null 2>&1; then report PASS "[type-safety] pyright"; else report FAIL "[type-safety] pyright" "(run: pyright)"; fi
+    report SKIP "[type-safety] mypy not installed, checking pyright below"
   else
     report SKIP "[type-safety] no src package yet or no type checker installed"
+  fi
+  if dir_exists src && command -v pyright >/dev/null 2>&1; then
+    if pyright >/dev/null 2>&1; then report PASS "[type-safety] pyright (strict)"; else report FAIL "[type-safety] pyright" "(run: pyright)"; fi
+  elif dir_exists src && command -v mypy >/dev/null 2>&1; then
+    report SKIP "[type-safety] pyright not installed, mypy already checked"
   fi
   if dir_exists tests && [[ -n "$(find tests -maxdepth 3 -name 'test_*.py' 2>/dev/null | head -1)" ]] && command -v pytest >/dev/null 2>&1; then
     if pytest -q >/dev/null 2>&1; then report PASS "[test-runner] pytest (coverage gate from pyproject)"; else report FAIL "[test-runner] pytest" "(run: pytest)"; fi

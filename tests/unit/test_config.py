@@ -500,6 +500,19 @@ class TestProviderSelectionAndTimeouts:
             Settings(_env_file=None)
         assert "OPENROUTER_API_KEY" in str(error_info.value)
 
+    def test_unimplemented_embedding_provider_fails_at_startup(self) -> None:
+        with pytest.raises(ValidationError) as error_info:
+            Settings(_env_file=None, embedding_provider="openai")
+        assert "EMBEDDING_PROVIDER" in str(error_info.value)
+
+    def test_unpriced_embedding_model_fails_at_startup(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("EMBEDDING_MODEL", "unknown/embedding-model")
+        with pytest.raises(ValidationError) as error_info:
+            Settings(_env_file=None)
+        assert "EMBEDDING_MODEL" in str(error_info.value)
+
     def test_agent_timeouts_derive_from_the_llm_timeout_base(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
