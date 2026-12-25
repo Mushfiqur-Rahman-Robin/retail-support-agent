@@ -451,12 +451,24 @@ def _quarantine_conflicting_payloads(decisions: list[RowDecision]) -> None:
         if len(keys) < 2:
             continue
         for index, (member, order) in enumerate(members):
+            prior_reasons = member.reasons or (
+                (member.reason,) if member.reason is not None else ()
+            )
+            all_reasons = (CleaningReason.CONFLICTING_PAYLOAD, *prior_reasons)
             updated_order = order
             if index == 0:
+                additional = tuple(
+                    dict.fromkeys(
+                        (
+                            *order.quality_flags.additional_reasons,
+                            *prior_reasons,
+                        )
+                    )
+                )
                 quality_flags = order.quality_flags.model_copy(
                     update={
                         "quarantine_reason": CleaningReason.CONFLICTING_PAYLOAD,
-                        "additional_reasons": (),
+                        "additional_reasons": additional,
                         "conflict_payloads": tuple(payloads),
                     }
                 )
@@ -470,7 +482,7 @@ def _quarantine_conflicting_payloads(decisions: list[RowDecision]) -> None:
                 update={
                     "outcome": CleaningOutcome.QUARANTINED,
                     "reason": CleaningReason.CONFLICTING_PAYLOAD,
-                    "reasons": (CleaningReason.CONFLICTING_PAYLOAD,),
+                    "reasons": tuple(dict.fromkeys(all_reasons)),
                     "order": updated_order if index == 0 else None,
                 }
             )

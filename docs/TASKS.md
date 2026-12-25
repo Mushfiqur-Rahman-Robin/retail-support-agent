@@ -10,13 +10,13 @@ Tick only with evidence (file, commit, or test path). Every task maps to exactly
 
 ## Day 1: foundations and data
 
-- [x] **CFG-1** Config module: typed settings for every key in SPEC Section 18, no env reads elsewhere (t-v1-config). Evidence: src/config/settings.py, tests/unit/test_config.py 49 passed, ED-41.
+- [x] **CFG-1** Config module: typed settings for every key in SPEC Section 18, no env reads elsewhere (t-v1-config). Evidence: src/config/settings.py, tests/unit/test_config.py 51 passed, ED-41.
 - [x] **DATA-1** Schema and migrations: all SPEC Section 6 tables with constraints, tenant scoping, audit append only, outbox and autovacuum parameters (t-v1-data-layer). Evidence: src/alembic/versions/0001_initial_schema.py, tests/integration/test_constraints.py, tests/integration/test_migrations.py.
-- [x] **SEED-1** Seed copy, provenance note, ingestion pipeline, cleaning report with verified counts (185 raw rows, 1 exact duplicate, 1 negative total, 1 impossible date, 27 raw missing-status rows) (t-v1-seed-ingestion). Evidence: data/seed, data/seed-provenance note in RUNBOOK Section 11, docs/reports/data-cleaning-report.md, tests/unit/test_ingestion.py 30 passed, ED-40 amendment.
-- [x] **WEB-1** Webhook: validation, dedup with collision rejection, conversation ordering with reorder window and seq reset, identity normalization, contentless pre-screen (t-v1-webhook-intake). Evidence: src/api/main.py, src/agents/supervisor.py, src/infrastructure/intake_repository.py, tests/integration/test_webhook.py 25 passed.
+- [x] **SEED-1** Seed copy, provenance note, ingestion pipeline, cleaning report with verified counts (185 raw rows, 1 exact duplicate, 1 negative total, 1 impossible date, 27 raw missing-status rows) (t-v1-seed-ingestion). Evidence: data/seed, data/seed-provenance note in RUNBOOK Section 11, docs/reports/data-cleaning-report.md, tests/unit/test_ingestion.py 31 passed, ED-40 amendment.
+- [x] **WEB-1** Webhook: validation, dedup with collision rejection, conversation ordering with reorder window and seq reset, identity normalization, contentless pre-screen (t-v1-webhook-intake). Evidence: src/api/main.py, src/agents/supervisor.py, src/infrastructure/intake_repository.py, tests/integration/test_webhook.py 25 passed, tests/unit/test_intake.py 30 passed.
 - [x] **LLM-1** LLM layer: adapters (OpenRouter primary, Gemini fallback), embeddings adapter, prompt store with versions, usage and cost recording, failure seam hooks (t-v1-llm-layer). Evidence: src/llm, src/composition.py, tests/integration/test_llm_layer.py, ED-07 amendment, ED-42.
 - [x] **LOOK-1** Order lookup, all three register templates, ambiguity handling (t-v1-lookup-templates). Evidence: src/agents/handlers/lookup.py, src/domain/templates, tests/integration/test_lookup.py 7 passed.
-- [x] **OBS-1** Observability: structlog JSON, OTel spans, KPI rows, masking rules (t-v1-observability). Evidence: src/observability, ED-43, tests/unit/test_observability.py 15 passed, tests/integration/test_observability.py 6 passed.
+- [x] **OBS-1** Observability: structlog JSON, OTel spans, KPI rows, masking rules (t-v1-observability). Evidence: src/observability, ED-43, tests/unit/test_observability.py 17 passed, tests/integration/test_observability.py 9 passed.
 
 ## Day 2: actions and money
 

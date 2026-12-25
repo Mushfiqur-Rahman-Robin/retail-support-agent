@@ -20,14 +20,19 @@ from src.domain.ports import (
     AllProvidersDownError,
     ChatMessage,
     InvalidOutputError,
+    ProviderError,
     ProviderTimeoutError,
     TokenBudgetExceededError,
 )
+from src.llm import embeddings_adapter as embeddings_module
+from src.llm import gemini_adapter as gemini_module
+from src.llm import openrouter_adapter as openrouter_module
 from src.llm.client import LlmClient
 from src.llm.embeddings_adapter import GeminiEmbeddingsAdapter
 from src.llm.gemini_adapter import GeminiAdapter
 from src.llm.openrouter_adapter import OpenRouterAdapter
 from src.llm.provider_schemas import OpenRouterCompletionResponse
+from src.observability import build_kpi_record, telemetry_session
 
 pytestmark = pytest.mark.integration
 
@@ -142,6 +147,49 @@ class TestFallbackChain:
         transport = _transport(
             [httpx.Response(500, json={"error": "down"})],
             [httpx.Response(500, json={"error": "down"})],
+        )
+        client = httpx.AsyncClient(transport=transport)
+        chain = LlmClient(
+            OpenRouterAdapter(settings, client),
+            GeminiAdapter(settings, client),
+            settings,
+        )
+        with pytest.raises(AllProvidersDownError):
+            await chain.complete_structured(
+                "lang-detector",
+                "v1",
+                (ChatMessage(role="user", content="hi"),),
+                _Rating,
+            )
+        await client.aclose()
+
+    async def test_malformed_primary_response_falls_back_to_gemini(self) -> None:
+        settings = _settings()
+        transport = _transport(
+            [httpx.Response(200, content=b"not-json")],
+            [_gemini_response('{"score": 7}')],
+        )
+        client = httpx.AsyncClient(transport=transport)
+        chain = LlmClient(
+            OpenRouterAdapter(settings, client),
+            GeminiAdapter(settings, client),
+            settings,
+        )
+        parsed, result = await chain.complete_structured(
+            "lang-detector",
+            "v1",
+            (ChatMessage(role="user", content="hi"),),
+            _Rating,
+        )
+        assert parsed.score == 7
+        assert result.provider == "gemini"
+        await client.aclose()
+
+    async def test_malformed_both_providers_raises_typed_error(self) -> None:
+        settings = _settings()
+        transport = _transport(
+            [httpx.Response(200, content=b"not-json")],
+            [httpx.Response(200, content=b"still-not-json")],
         )
         client = httpx.AsyncClient(transport=transport)
         chain = LlmClient(
@@ -293,6 +341,108 @@ class TestTokenBudget:
         await client.aclose()
 
 
+class TestFailureTelemetry:
+    async def test_failed_provider_calls_record_retry_counts_in_telemetry(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(openrouter_module, "RETRY_BACKOFF_SECONDS", 0.0)
+        monkeypatch.setattr(gemini_module, "RETRY_BACKOFF_SECONDS", 0.0)
+        settings = _settings()
+        transport = _transport(
+            [httpx.Response(429, json={"error": "rate limited"}) for _ in range(3)],
+            [httpx.Response(429, json={"error": "rate limited"}) for _ in range(3)],
+        )
+        client = httpx.AsyncClient(transport=transport)
+        chain = LlmClient(
+            OpenRouterAdapter(settings, client),
+            GeminiAdapter(settings, client),
+            settings,
+        )
+        with (
+            telemetry_session("openrouter") as telemetry,
+            pytest.raises(AllProvidersDownError),
+        ):
+            await chain.complete_structured(
+                "lang-detector",
+                "v1",
+                (ChatMessage(role="user", content="hi"),),
+                _Rating,
+            )
+        assert len(telemetry.usage_records) == 2
+        assert [record.retry_count for record in telemetry.usage_records] == [2, 2]
+        assert [record.outcome for record in telemetry.usage_records] == [
+            "failed",
+            "failed",
+        ]
+        record = build_kpi_record(
+            event_id=1,
+            tenant_code="aurora",
+            language="en",
+            intent="none",
+            outcome="error",
+            telemetry=telemetry,
+        )
+        assert record.retries == 4
+        assert record.provider_calls == 2
+        await client.aclose()
+
+    async def test_invalid_output_marks_usage_outcome(self) -> None:
+        settings = _settings()
+        transport = _transport(
+            [_json_response("not json"), _json_response("still not json")]
+        )
+        client = httpx.AsyncClient(transport=transport)
+        chain = LlmClient(
+            OpenRouterAdapter(settings, client),
+            GeminiAdapter(settings, client),
+            settings,
+        )
+        with (
+            telemetry_session("openrouter") as telemetry,
+            pytest.raises(InvalidOutputError),
+        ):
+            await chain.complete_structured(
+                "lang-detector",
+                "v1",
+                (ChatMessage(role="user", content="hi"),),
+                _Rating,
+            )
+        assert [record.outcome for record in telemetry.usage_records] == [
+            "invalid_output",
+            "invalid_output",
+        ]
+        await client.aclose()
+
+    async def test_provider_timeout_marks_usage_outcome(self) -> None:
+        settings = _settings()
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            _ = request
+            raise httpx.ReadTimeout("slow")
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        chain = LlmClient(
+            OpenRouterAdapter(settings, client),
+            GeminiAdapter(settings, client),
+            settings,
+        )
+        with (
+            telemetry_session("openrouter") as telemetry,
+            pytest.raises(AllProvidersDownError),
+        ):
+            await chain.complete_structured(
+                "lang-detector",
+                "v1",
+                (ChatMessage(role="user", content="hi"),),
+                _Rating,
+            )
+        assert [record.outcome for record in telemetry.usage_records] == [
+            "timeout",
+            "timeout",
+        ]
+        await client.aclose()
+
+
 class TestProviderSelection:
     async def test_provider_pair_follows_configured_default(self) -> None:
         client = httpx.AsyncClient()
@@ -379,12 +529,64 @@ class TestEmbeddingsAdapter:
             await adapter.embed(("hello",))
         await client.aclose()
 
-    async def test_embeddings_reject_unimplemented_provider(self) -> None:
-        settings = Settings(_env_file=None, embedding_provider="openai")
-        client = httpx.AsyncClient()
-        with pytest.raises(ValueError, match="EMBEDDING_PROVIDER"):
-            GeminiEmbeddingsAdapter(settings, client)
+    async def test_embeddings_malformed_response_raises_provider_error(
+        self,
+    ) -> None:
+        settings = _settings()
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            _ = request
+            return httpx.Response(200, content=b"not-json")
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        adapter = GeminiEmbeddingsAdapter(settings, client)
+        with pytest.raises(ProviderError):
+            await adapter.embed(("hello",))
         await client.aclose()
+
+    async def test_embeddings_retryable_failure_records_failed_usage(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(embeddings_module, "RETRY_BACKOFF_SECONDS", 0.0)
+        settings = _settings()
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            _ = request
+            return httpx.Response(503, json={"error": "down"})
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        adapter = GeminiEmbeddingsAdapter(settings, client)
+        with telemetry_session("gemini") as telemetry, pytest.raises(ProviderError):
+            await adapter.embed(("hello",))
+        assert len(telemetry.usage_records) == 1
+        record = telemetry.usage_records[0]
+        assert record.outcome == "failed"
+        assert record.retry_count == 2
+        assert record.provider == "gemini"
+        assert record.cost_usd == Decimal("0")
+        await client.aclose()
+
+    async def test_embeddings_timeout_records_timeout_usage(self) -> None:
+        settings = _settings()
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            _ = request
+            raise httpx.ReadTimeout("slow")
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        adapter = GeminiEmbeddingsAdapter(settings, client)
+        with (
+            telemetry_session("gemini") as telemetry,
+            pytest.raises(ProviderTimeoutError),
+        ):
+            await adapter.embed(("hello",))
+        assert len(telemetry.usage_records) == 1
+        assert telemetry.usage_records[0].outcome == "timeout"
+        await client.aclose()
+
+    async def test_embeddings_reject_unimplemented_provider(self) -> None:
+        with pytest.raises(ValueError, match="EMBEDDING_PROVIDER"):
+            Settings(_env_file=None, embedding_provider="openai")
 
 
 class TestRealProviderSmoke:

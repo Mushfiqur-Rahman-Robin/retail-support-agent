@@ -206,11 +206,15 @@ def configure_logging(
     root_logger.addHandler(handler)
     root_logger.setLevel(logging.DEBUG if settings.debug else logging.INFO)
     _root_log_handler = handler
-    for logger_name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
+    for logger_name in ("uvicorn", "uvicorn.error"):
         uv_logger = logging.getLogger(logger_name)
         uv_logger.handlers.clear()
         uv_logger.propagate = True
         uv_logger.setLevel(logging.DEBUG if settings.debug else logging.INFO)
+    access_logger = logging.getLogger("uvicorn.access")
+    access_logger.handlers.clear()
+    access_logger.propagate = True
+    access_logger.setLevel(logging.WARNING)
     structlog.configure(
         processors=[
             *processors,

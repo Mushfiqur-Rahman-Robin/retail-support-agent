@@ -89,10 +89,13 @@ class OpenRouterAdapter:
                 )
             except httpx.TimeoutException as error:
                 raise ProviderTimeoutError(
-                    f"openrouter timed out after {timeout_s}s: {error}"
+                    f"openrouter timed out after {timeout_s}s: {error}",
+                    retry_count=attempt,
                 ) from error
             except httpx.HTTPError as error:
-                raise ProviderError(f"openrouter transport error: {error}") from error
+                raise ProviderError(
+                    f"openrouter transport error: {error}", retry_count=attempt
+                ) from error
             if (
                 response.status_code in RETRYABLE_STATUSES
                 and attempt < MAX_PROVIDER_RETRIES
@@ -102,11 +105,21 @@ class OpenRouterAdapter:
                 continue
             if response.status_code in RETRYABLE_STATUSES:
                 raise ProviderError(
-                    f"openrouter returned {response.status_code} after retries"
+                    f"openrouter returned {response.status_code} after retries",
+                    retry_count=MAX_PROVIDER_RETRIES,
                 )
             if response.status_code != 200:
-                raise ProviderError(f"openrouter returned {response.status_code}")
-            body = OpenRouterCompletionResponse.model_validate(response.json())
+                raise ProviderError(
+                    f"openrouter returned {response.status_code}",
+                    retry_count=attempt,
+                )
+            try:
+                body = OpenRouterCompletionResponse.model_validate(response.json())
+            except ValueError as error:
+                raise ProviderError(
+                    "openrouter returned a malformed JSON body",
+                    retry_count=attempt,
+                ) from error
             text = body.choices[0].message.content if body.choices else ""
             return CompletionResult(
                 text=text,
@@ -124,4 +137,7 @@ class OpenRouterAdapter:
                 ttft_ms=None,
                 retry_count=attempt,
             )
-        raise ProviderError(f"openrouter returned {last_status} after retries")
+        raise ProviderError(
+            f"openrouter returned {last_status} after retries",
+            retry_count=MAX_PROVIDER_RETRIES,
+        )

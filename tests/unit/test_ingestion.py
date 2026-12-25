@@ -295,3 +295,22 @@ class TestConflictAndReasonAccumulation:
         second = report.decisions[1]
         assert second.reason is CleaningReason.MISSING_STATUS
         assert CleaningReason.INCONSISTENT_UNIT_PRICE in second.reasons
+
+    def test_conflict_quarantine_preserves_prior_reasons(self) -> None:
+        rows = [
+            _row(order_id="ORD-CONFLICT-2", total_bdt="0"),
+            _row(order_id="ORD-CONFLICT-2", total_bdt="1500", status=""),
+        ]
+        report = clean_orders(rows, "sha")
+        assert all(
+            decision.reason is CleaningReason.CONFLICTING_PAYLOAD
+            for decision in report.decisions
+        )
+        assert CleaningReason.ZERO_TOTAL in report.decisions[0].reasons
+        assert CleaningReason.MISSING_STATUS in report.decisions[1].reasons
+        stored = report.stored_orders
+        assert len(stored) == 1
+        assert CleaningReason.ZERO_TOTAL in (
+            stored[0].quality_flags.quarantine_reason,
+            *stored[0].quality_flags.additional_reasons,
+        )

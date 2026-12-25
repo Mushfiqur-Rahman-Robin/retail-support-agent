@@ -7,7 +7,7 @@ Operational steps: local run, deployment, rollback, seed reload, policy publish,
 ```
 git clone git@github.com:Mushfiqur-Rahman-Robin/retail-support-agent.git
 cd retail-support-agent
-cp .env.example .env          # fill OPENROUTER_API_KEY (or GEMINI), POSTGRES_PASSWORD, REDIS_URL, STAFF_*
+cp .env.example .env          # fill DEFAULT_LLM_PROVIDER, OPENROUTER_API_KEY, OPENROUTER_MODEL, GEMINI_API_KEY, GEMINI_MODEL, POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB, POSTGRES_HOST, POSTGRES_PORT, REDIS_URL, STAFF_SESSION_SECRET
 uv sync --extra dev            # or: uv pip install -r requirements.txt -r requirements.dev.txt
 docker compose -f docker-compose.dev.yml up -d
 alembic upgrade head
@@ -30,9 +30,10 @@ curl -s -X POST http://localhost:8000/webhook \
 ```
 pytest                         # unit + integration (compose stack up first)
 pytest --cov=src --cov-fail-under=80
-python -m src.eval.run         # 39 case evaluation, writes docs/reports/eval-report.md
-locust -f load/locustfile.py --users 50 --run-time 5m   # load test
 ./e2e_implementation_verification.sh                    # local gate
+# Day 3 planned commands, not present yet:
+# python -m src.eval.run       # 39 case evaluation (t-v1-eval)
+# locust -f load/locustfile.py --users 50 --run-time 5m   # load test (t-v1-load)
 ```
 
 ## 3. Deployment (VPS, ED-05)

@@ -16,7 +16,7 @@ from src.api.main import create_app
 from src.config import get_settings
 from src.infrastructure.database import build_database_url
 from tests.integration.conftest import OfflineLlmClient
-from tests.integration.test_webhook import RUN_SUFFIX, _event
+from tests.integration.test_webhook import _event, _fresh_phone
 
 pytestmark = pytest.mark.integration
 
@@ -120,13 +120,14 @@ class TestOrderLookup:
     ) -> None:
         """AC-04.1: another customer's order id answers as not found."""
         _script_extraction(offline_llm, "order_status", ["ORD-1000"])
+        phone = _fresh_phone()
         body = _post(
             client,
             _event(
                 "w-look-cross",
-                _next_seq(f"+88017{RUN_SUFFIX}"),
+                _next_seq(phone),
                 "status of ORD-1000 please",
-                phone=f"+88017{RUN_SUFFIX}",
+                phone=phone,
             ),
         )
         reply = str(body["reply"])
@@ -165,8 +166,13 @@ class TestOrderLookup:
                 "w-look-unknown", _next_seq(phone), f"status of {order_id}", phone=phone
             ),
         )
+        from src.domain.language import Language
+        from src.domain.templates import render_template
+
         reply = str(body["reply"])
-        assert "could not verify" in reply
+        assert body["language"] == "en"
+        assert reply == render_template("unknown-status", Language.EN)
+        assert "support team" in reply
 
     def test_ambiguous_reference_lists_own_orders(
         self, client: TestClient, offline_llm: OfflineLlmClient
@@ -206,6 +212,10 @@ class TestOrderLookup:
         self, client: TestClient, offline_llm: OfflineLlmClient
     ) -> None:
         """EC-F-04: extraction failure fails closed to the clarify template."""
+        from src.domain.language import Language
+        from src.domain.templates import render_template
+
+        _ = offline_llm
         body = _post(
             client,
             _event(
@@ -215,5 +225,6 @@ class TestOrderLookup:
                 phone=SEED_OWNER_PHONE,
             ),
         )
-        assert str(body["reply"]).strip()
+        assert body["language"] == "en"
+        assert body["reply"] == render_template("clarify", Language.EN)
         assert body["actions"] == []

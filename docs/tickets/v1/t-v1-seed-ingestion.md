@@ -17,7 +17,7 @@ A byte identical copy of the invented sample data under data/seed/ with provenan
 - [x] Ingestion run recorded (counts, sha256 of the file), report generated at docs/reports/data-cleaning-report.md by one command. (ingestion_runs row per run, deterministic markdown render, verified byte identical across two runs)
 - [x] Policy seeding into policy_versions preserving internal effective dates (aurora base 2026-03-01, notice 2026-11-15, bytekart 2026-10-10, greenleaf 2026-09-01). (the CLI re-asserts the file backed versions with ON CONFLICT DO NOTHING and the schema seed migration owns the aurora v1 base, ED-40, all four rows verified present with their dates)
 - [x] Re-ingest idempotency: second run changes nothing and regenerates the same report. (verified live: second run wrote 0 order rows and the report sha1 was identical, tests/integration/test_seed_ingestion.py::test_second_run_is_idempotent_and_report_is_deterministic)
-- [x] Unit tests for every cleaning rule including the exact seed anomalies, integration test runs the pipeline against the database and asserts the report counts. (tests/unit/test_ingestion.py 30 tests, tests/integration/test_seed_ingestion.py 4 tests)
+- [x] Unit tests for every cleaning rule including the exact seed anomalies, integration test runs the pipeline against the database and asserts the report counts. (tests/unit/test_ingestion.py 31 tests, tests/integration/test_seed_ingestion.py 4 tests)
 
 ## Out of scope
 - mock_payments runtime (compose service, t-v1-docker-ci).
@@ -28,7 +28,7 @@ A byte identical copy of the invented sample data under data/seed/ with provenan
 
 ## Verification
 - [x] python -m src.cli.ingest produces the report with the verified counts. (185 raw, 157 fixed, 2 rejected, 26 undecided, 157 + 2 + 26 == 185, 182 order rows stored, verified live on 2026-12-25)
-- [x] pytest tests covering every rule green. (200 collected, 199 passed, 1 skipped real-provider smoke, coverage 90 percent or higher at the Day 1 completion run)
+- [x] pytest tests covering every rule green. (217 collected, 216 passed, 1 skipped real-provider smoke, coverage 90 percent or higher at the Day 1 completion run)
 - [x] Full gate battery green for this change: ruff lint and format, mypy strict, pyright strict, bandit, vulture, pip-audit, detect-secrets hook, mkdocs strict, e2e gate PASS 52 with the seed data checks now running. (run 2026-12-25)
 
 ## Definition of Done

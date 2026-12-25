@@ -263,14 +263,24 @@ class LlmClient:
                 timeout_s=timeout_s,
                 output_schema=output_schema,
             )
-        except ProviderTimeoutError:
-            self._record_failure(adapter, prompt, started_ns, "timeout")
+        except ProviderTimeoutError as error:
+            self._record_failure(
+                adapter, prompt, started_ns, "timeout", error.retry_count
+            )
             raise
-        except ProviderError:
-            self._record_failure(adapter, prompt, started_ns, "failed")
+        except ProviderError as error:
+            self._record_failure(
+                adapter, prompt, started_ns, "failed", error.retry_count
+            )
             raise
         budget.tokens_used += result.prompt_tokens + result.completion_tokens
-        await self._record(result, prompt.version)
+        try:
+            await self._record(result, prompt.version)
+        except ProviderError:
+            self._record_failure(
+                adapter, prompt, started_ns, "failed", result.retry_count
+            )
+            raise
         if budget.tokens_used > self._settings.token_budget_per_message:
             raise TokenBudgetExceededError(
                 "pipeline token budget breached, degrade to templates (FR-25)"
@@ -283,6 +293,7 @@ class LlmClient:
         prompt: LoadedPrompt,
         started_ns: int,
         outcome: Literal["timeout", "failed"],
+        retry_count: int,
     ) -> None:
         """Buffer a failed provider call for the KPI and usage accounting."""
         telemetry = get_current_telemetry()
@@ -300,7 +311,7 @@ class LlmClient:
                 cost_usd=Decimal("0"),
                 latency_ms=int((time.perf_counter_ns() - started_ns) / 1_000_000),
                 ttft_ms=None,
-                retry_count=0,
+                retry_count=retry_count,
                 outcome=outcome,
             )
         )
@@ -313,12 +324,19 @@ class LlmClient:
             raise ProviderError(
                 f"no pricing row for {result.provider}/{result.model}: costs cannot be recorded"
             )
-        cost = cost_usd(
-            pricing,
-            result.prompt_tokens,
-            result.cached_tokens,
-            result.completion_tokens,
-        )
+        try:
+            cost = cost_usd(
+                pricing,
+                result.prompt_tokens,
+                result.cached_tokens,
+                result.completion_tokens,
+            )
+        except ValueError as error:
+            raise ProviderError(
+                f"invalid cached token accounting for "
+                f"{result.provider}/{result.model}: {error}",
+                retry_count=result.retry_count,
+            ) from error
         rounded_cost = round_usd_cost(cost)
         telemetry = get_current_telemetry()
         if telemetry is not None:

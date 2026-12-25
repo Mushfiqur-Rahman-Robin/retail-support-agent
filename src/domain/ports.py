@@ -156,9 +156,19 @@ class LlmError(DomainError):
 class ProviderTimeoutError(LlmError):
     """A provider call exceeded its timeout (EC-F-01)."""
 
+    def __init__(self, message: str, *, retry_count: int = 0) -> None:
+        """Store the safe message and how many retries already happened."""
+        super().__init__(message)
+        self.retry_count = retry_count
+
 
 class ProviderError(LlmError):
     """A provider returned an error after bounded retries (EC-F-02)."""
+
+    def __init__(self, message: str, *, retry_count: int = 0) -> None:
+        """Store the safe message and how many retries already happened."""
+        super().__init__(message)
+        self.retry_count = retry_count
 
 
 class AllProvidersDownError(LlmError):

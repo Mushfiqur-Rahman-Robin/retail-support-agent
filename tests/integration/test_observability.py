@@ -26,6 +26,7 @@ from src.api.main import create_app
 from src.config import get_settings
 from src.domain.ports import LlmUsageRecord
 from src.infrastructure.database import build_database_url
+from src.infrastructure.usage_repository import record_pending_usage
 from src.llm.client import LlmClient
 from src.llm.gemini_adapter import GeminiAdapter
 from src.llm.openrouter_adapter import OpenRouterAdapter
@@ -306,6 +307,155 @@ class TestUsageRowsAndMetrics:
         assert str(kpi[6]) == "order_status"
         assert str(kpi[7]) == "en"
 
+    async def test_timeout_and_invalid_output_usage_outcomes_persist(
+        self, database_connection: AsyncConnection
+    ) -> None:
+        event_id = f"obs-outcomes-{RUN_SUFFIX}"
+        event_rows = await database_connection.execute(
+            text(
+                "INSERT INTO events (tenant_code, event_id, from_phone_e164, "
+                "seq, sent_at, text) VALUES ('aurora', :event_id, "
+                "'+8801711000001', 1, now(), 'hello') RETURNING id"
+            ),
+            {"event_id": event_id},
+        )
+        event_db_id = int(event_rows.scalar_one())
+        decision_rows = await database_connection.execute(
+            text(
+                "INSERT INTO decisions (event_id, tenant_code, intent, language, "
+                "language_confidence, prompt_versions, steps, guardrail_in, "
+                "outcome, reply) VALUES (:event_id, 'aurora', 'none', 'en', 0.9, "
+                "'{}'::jsonb, '[]'::jsonb, 'pass', 'answered', 'ok') RETURNING id"
+            ),
+            {"event_id": event_db_id},
+        )
+        decision_id = int(decision_rows.scalar_one())
+        await record_pending_usage(
+            database_connection,
+            [
+                LlmUsageRecord(
+                    prompt_id="lang-detector",
+                    prompt_version="v1",
+                    provider="openrouter",
+                    model="google/gemini-2.5-flash-lite",
+                    prompt_tokens=0,
+                    completion_tokens=0,
+                    cached_tokens=0,
+                    cost_usd=Decimal("0"),
+                    latency_ms=5,
+                    ttft_ms=None,
+                    retry_count=2,
+                    outcome="timeout",
+                ),
+                LlmUsageRecord(
+                    prompt_id="intent-extractor",
+                    prompt_version="v1",
+                    provider="gemini",
+                    model="gemini-3.1-flash-lite",
+                    prompt_tokens=10,
+                    completion_tokens=5,
+                    cached_tokens=0,
+                    cost_usd=Decimal("0.000010"),
+                    latency_ms=8,
+                    ttft_ms=None,
+                    retry_count=0,
+                    outcome="invalid_output",
+                ),
+            ],
+            decision_id,
+        )
+        rows = await database_connection.execute(
+            text(
+                "SELECT call_type, outcome, decision_id, cost_usd FROM llm_usage "
+                "WHERE decision_id = :decision_id ORDER BY id"
+            ),
+            {"decision_id": decision_id},
+        )
+        stored = rows.fetchall()
+        assert [(str(row[0]), str(row[1])) for row in stored] == [
+            ("language", "timeout"),
+            ("intent", "invalid_output"),
+        ]
+        assert all(int(str(row[2])) == decision_id for row in stored)
+        assert stored[0][3] == Decimal("0")
+        assert stored[1][3] == Decimal("0.000010")
+
+    async def test_malformed_primary_response_falls_back_in_pipeline(
+        self,
+    ) -> None:
+        settings = get_settings()
+        gemini_answers = [
+            _gemini_completion('{"language": "en", "confidence": 0.9}'),
+            _gemini_completion(
+                '{"intent": "order_status", "order_refs": ["ORD-1000"], '
+                '"address": null, "claim": null}'
+            ),
+            _gemini_completion("Your order ORD-1000 is shipped."),
+        ]
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if "openrouter.ai" in str(request.url):
+                return httpx.Response(200, content=b"not-json")
+            return gemini_answers.pop(0)
+
+        provider_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        application = create_app()
+        async with application.router.lifespan_context(application):
+            application.state.llm_client = LlmClient(
+                OpenRouterAdapter(settings, provider_client),
+                GeminiAdapter(settings, provider_client),
+                settings,
+            )
+            engine = application.state.engine
+            async with engine.connect() as connection:
+                rows = await connection.execute(
+                    text(
+                        "SELECT last_seq FROM conversations WHERE "
+                        "tenant_code = 'aurora' AND phone_e164 = :phone"
+                    ),
+                    {"phone": SEED_OWNER_PHONE},
+                )
+                row = rows.first()
+                next_seq = (int(row[0]) if row is not None else 0) + 1
+            event_id = f"obs-malformed-{RUN_SUFFIX}"
+            transport = httpx.ASGITransport(app=application)
+            async with httpx.AsyncClient(
+                transport=transport, base_url="http://test"
+            ) as async_client:
+                response = await asyncio.wait_for(
+                    async_client.post(
+                        "/webhook",
+                        json=_event(
+                            "obs-malformed",
+                            next_seq,
+                            "hello my order আ",
+                            phone=SEED_OWNER_PHONE,
+                        ),
+                    ),
+                    timeout=10,
+                )
+            assert response.status_code == 200, response.text
+            assert "shipped" in str(response.json()["reply"]).lower()
+            query_engine = create_async_engine(build_database_url(settings))
+            try:
+                async with query_engine.connect() as connection:
+                    rows = await connection.execute(
+                        text(
+                            "SELECT provider_calls, fallback_used, outcome "
+                            "FROM kpi_messages k JOIN events e ON e.id = k.event_id "
+                            "WHERE e.tenant_code = 'aurora' "
+                            "AND e.event_id = :event_id"
+                        ),
+                        {"event_id": event_id},
+                    )
+                    stored = rows.one()
+            finally:
+                await query_engine.dispose()
+        await provider_client.aclose()
+        assert int(str(stored[0])) == 6
+        assert stored[1] is True
+        assert str(stored[2]) == "answered"
+
     async def test_kpi_writer_persists_cache_and_fallback_flags(
         self, database_connection: AsyncConnection
     ) -> None:
@@ -404,6 +554,52 @@ class TestRequestLogging:
         assert str(processed["phone_masked"]).endswith(phone[-4:])
         assert processed["decision_id"] == body["decision_id"]
         assert processed["language"] == "en"
+        completed = next(
+            event
+            for event in collector.events
+            if event.get("event") == "http.request.completed"
+        )
+        assert completed["path"] == "/webhook"
+        assert completed["status_code"] == 200
+        assert completed["request_id"] == processed["request_id"]
+
+    def test_unhandled_500_has_envelope_headers_and_error_logs(self) -> None:
+        async def boom() -> None:
+            raise RuntimeError("kaboom")
+
+        application = create_app()
+        application.add_api_route("/_boom", boom, methods=["GET"])
+        collector = _CollectingLogHandler()
+        root_logger = logging.getLogger()
+        root_logger.addHandler(collector)
+        try:
+            with TestClient(application, raise_server_exceptions=False) as client:
+                response = client.get("/_boom")
+        finally:
+            root_logger.removeHandler(collector)
+        assert response.status_code == 500
+        assert response.json() == {
+            "error": "internal_error",
+            "details": ["unexpected internal error"],
+        }
+        assert response.headers["x-content-type-options"] == "nosniff"
+        assert response.headers["x-frame-options"] == "DENY"
+        assert response.headers["referrer-policy"] == "no-referrer"
+        request_id = response.headers["x-request-id"]
+        assert request_id
+        unhandled = next(
+            event
+            for event in collector.events
+            if event.get("event") == "api.unhandled_error"
+        )
+        assert unhandled["error_type"] == "RuntimeError"
+        assert unhandled["request_id"] == request_id
+        failed = next(
+            event
+            for event in collector.events
+            if event.get("event") == "http.request.failed"
+        )
+        assert failed["request_id"] == request_id
 
 
 def _gemini_completion(text: str) -> httpx.Response:

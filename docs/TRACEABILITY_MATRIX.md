@@ -66,4 +66,4 @@ Every requirement source maps to the ticket that implements it and the verificat
 
 ## Release gate notes
 
-Day 0 and Day 1 implementation work is complete with the evidence above and CI v1 green on the pushed dev SHA 817903a (run 51664158238). Two owner gates remain open and are reported honestly: the history phrase for U-19 needs owner-approved rewrite and force push, and the locked PLANNING and ARCHITECTURE documents still carry stale Day 0 and Day 1 phase labels pending owner instruction to edit those locked files.
+Day 0 and Day 1 implementation work is complete with the evidence above. CI v1 was green on the last pushed dev SHA 817903a (run 51664158238), and the newer local commits need an owner-approved push for CI verification on the final SHA. Two owner gates remain open and are reported honestly: the history phrase for U-19 needs owner-approved rewrite and force push, and the locked docs/PLANNING.md still carries stale Day 0 and Day 1 phase labels plus the older CLIENT_UPDATE companion name where the PRD mandates RELEASE_NOTES.md, pending owner instruction to edit that locked file.

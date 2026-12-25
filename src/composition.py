@@ -1,4 +1,4 @@
-"""Application composition root (ED-43).
+"""Application composition root (ED-42).
 
 This module is the single wiring point: it builds the database engine, the
 Redis client, the provider HTTP client and the model-agnostic LLM pair from

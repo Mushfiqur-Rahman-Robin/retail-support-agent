@@ -20,12 +20,12 @@ Requirements: Python 3.13, uv, Docker with compose.
 ```bash
 git clone git@github.com:Mushfiqur-Rahman-Robin/retail-support-agent.git
 cd retail-support-agent
-cp .env.example .env          # fill DEFAULT_LLM_PROVIDER=openrouter, OPENROUTER_API_KEY, OPENROUTER_MODEL, GEMINI_API_KEY, GEMINI_MODEL, POSTGRES_PASSWORD, STAFF_SESSION_SECRET
+cp .env.example .env          # set DEFAULT_LLM_PROVIDER=openrouter, OPENROUTER_API_KEY, OPENROUTER_MODEL, GEMINI_API_KEY, GEMINI_MODEL, POSTGRES_USER=rsa, POSTGRES_PASSWORD, POSTGRES_DB=retail_support, POSTGRES_HOST=localhost, POSTGRES_PORT=5434, REDIS_URL=redis://localhost:6381/0, STAFF_SESSION_SECRET
 uv sync --extra dev
 docker compose -f docker-compose.dev.yml up -d
 ```
 
-The compose app service applies migrations, ingests the sample data, and serves on port 8000. Open http://localhost:8000/health, the demo chat at http://localhost:8000/, and the staff pages at /login. Host ports are remapped to avoid clashes: Postgres 5434, Redis 6381, payments 9000 (ED-37).
+The compose app service applies migrations, ingests the sample data, and serves the Day 1 API on port 8000: GET /health, GET /version and POST /webhook. The demo chat page and staff pages land with their later tickets. Host ports are remapped to avoid clashes: Postgres 5434, Redis 6381, payments 9000 (ED-37).
 
 To run commands on the host instead of inside compose, point the environment at the remapped ports first: `POSTGRES_HOST=localhost`, `POSTGRES_PORT=5434`, `REDIS_URL=redis://localhost:6381/0`. Then `alembic upgrade head`, `python -m src.cli.ingest`, and `uvicorn src.api.main:app --reload --port 8000` on a free port.
 
@@ -41,10 +41,10 @@ curl -s -X POST http://localhost:8000/webhook \
 
 ```bash
 pytest                                                   # unit + integration (compose stack up)
-python -m src.eval.run                                   # 39 case evaluation, writes docs/reports/
-locust -f load/locustfile.py --users 50 --run-time 5m    # load test (Day 3 onward)
 ./e2e_implementation_verification.sh                     # local end to end gate
 ```
+
+The 39 case evaluation runner (`python -m src.eval.run`) and Locust load test (`load/locustfile.py`) are Day 3 tickets (t-v1-eval and t-v1-load) and are not present yet.
 
 ## Documentation
 

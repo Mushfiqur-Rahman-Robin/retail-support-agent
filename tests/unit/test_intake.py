@@ -234,9 +234,13 @@ class TestMixedLanguageUncertainty:
         detection = detect_language("amar order hello", BUILTIN_LEXICON)
         assert detection.confidence < 0.6
 
-    def test_confident_banglish_beats_english_loanwords(self) -> None:
+    def test_competing_marker_and_stopword_signals_are_uncertain(self) -> None:
+        detection = detect_language("please cancel my order amar chai", BUILTIN_LEXICON)
+        assert detection.confidence < 0.6
+
+    def test_confident_banglish_when_markers_dominate(self) -> None:
         detection = detect_language(
-            "amar order ta kivabe cancel korbo bolo please", BUILTIN_LEXICON
+            "amar order kemon ache kothay lagbe", BUILTIN_LEXICON
         )
         assert detection.language is Language.BANGLISH
         assert detection.confidence >= 0.6

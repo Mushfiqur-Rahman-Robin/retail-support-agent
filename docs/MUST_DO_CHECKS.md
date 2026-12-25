@@ -90,6 +90,8 @@ Never hand edit schema or destroy volumes to fix migration drift. Stop and ask.
 6. A structural wiring fix that crosses a documented boundary (composition root, provider selection, agent port) lands with a dated ED entry and an architecture boundary test, never as an unrecorded import exception.
 7. In-process migrations and tests run Alembic with disable_existing_loggers=False, otherwise fileConfig disables application loggers left over from earlier phases and later request logs vanish silently.
 8. Day 1 signoff requires synchronization of TASKS, the traceability matrix, README status, AI_TOOLING, CHANGELOG and ticket counts and claims against the actual gate output, including correcting overclaims instead of ticking around them.
+9. Every provider or external adapter converts malformed 200 payloads and accounting errors into its typed failure before the client chain decides on fallback, so no vendor JSON error escapes as an unhandled 500.
+10. Failed external calls still carry their retry counts into telemetry and KPI rows, never a hardcoded zero, and a fresh re-audit after a fix pass is required before calling a day complete.
 
 ## 7. Self-maintenance protocol
 
