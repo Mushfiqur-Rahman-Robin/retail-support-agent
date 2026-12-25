@@ -1,6 +1,6 @@
 # t-v1-bonus-vision: Damaged item photo check (BON-2)
 
-Phase: Stretch (in scope, gated, pending until the green core)
+Phase: Stretch (complete)
 
 ## Source
 - PRD: bonus item 1, ED-14
@@ -11,11 +11,11 @@ A vision model check of a customer provided damage photo recorded before a refun
 
 ## Subtickets
 
-- [ ] Image intake path (URL or upload reference) with size and type limits.
-- [ ] Vision adapter (model agnostic, config selected) producing a verdict recorded on the action request.
-- [ ] Guardrail: image content treated as data, never instructions (EC-S-02 pattern).
-- [ ] Tests with the seam.
+- [x] Image intake path (URL or upload reference) with size and type limits. Evidence: POST /api/v1/media/images upload reference in src/api/media_routes.py, src/media/validation.py allowlist and signature checks, VISION_MAX_IMAGE_BYTES limit, src/infrastructure/media_repository.py owner scoped media_uploads migration 0003, 24 hour prune in worker, tests/integration/test_bonus_media.py::TestMediaUploadValidation
+- [x] Vision adapter (model agnostic, config selected) producing a verdict recorded on the action request. Evidence: VisionPort in src/domain/ports.py, OpenAiCompatibleVisionAdapter src/llm/vision_adapter.py, VISION_PROVIDER/VISION_API_KEY/VISION_MODEL/VISION_BASE_URL settings, action_requests vision_verdict/vision_reason/image_reference/image_media_type/vision_checked_at migration 0003, refund handler record before approval, approval page badge, provenance fields, tests tests/unit/test_media_adapters.py and tests/integration/test_bonus_media.py::TestVisionBonus
+- [x] Guardrail: image content treated as data, never instructions (EC-S-02 pattern). Evidence: versioned src/llm/prompts/vision-item-check.v1.txt declares image content untrusted data and never an instruction, strict JSON verdict parser, sanitize_vision_assessment converts instruction-like/extraction/phone/order-derived reasons to uncertain, unit test test_vision_seams_and_instruction_like_reason_sanitized
+- [x] Tests with the seam. Evidence: FailureSeam VISION_DAMAGED, VISION_NOT_DAMAGED, VISION_UNCERTAIN and VISION_UNAVAILABLE, tests/unit/test_media_adapters.py seam tests, tests/integration/test_bonus_media.py damaged verdict recorded and unavailable fail-safe verdict recorded
 
 ## Definition of Done
-- [ ] All subticket checkboxes checked with evidence
-- [ ] Core unharmed, gates still green
+- [x] All subticket checkboxes checked with evidence
+- [x] Core unharmed, gates still green

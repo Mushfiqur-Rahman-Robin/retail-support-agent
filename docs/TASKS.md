@@ -38,10 +38,10 @@ Tick only with evidence (file, commit, or test path). Every task maps to exactly
 
 ## Stretch: bonuses (gated, ED-14)
 
-- [ ] **BON-1** Alerts increment on the analytics page (t-v1-bonus-alerts).
-- [ ] **BON-2** Vision check of damaged item photo (t-v1-bonus-vision).
-- [ ] **BON-3** Bangla voice message (t-v1-bonus-voice).
-- [ ] **BON-4** Red team generator (t-v1-bonus-redteam).
+- [x] **BON-1** Alerts increment on the analytics page (t-v1-bonus-alerts). Evidence: src/observability/alerts.py, typed alert thresholds in Settings, analytics Warning page state and analytics.alert log lines, tests/unit/test_alerts.py, tests/integration/test_analytics.py, ED-51.
+- [x] **BON-2** Vision check of damaged item photo (t-v1-bonus-vision). Evidence: POST /api/v1/media/images, migration 0003, VisionPort with OpenAiCompatibleVisionAdapter, image-as-data prompt guard, action_requests vision verdict and approvals badge, seam tests in tests/unit/test_media_adapters.py and tests/integration/test_bonus_media.py, ED-52.
+- [x] **BON-3** Bangla voice message (t-v1-bonus-voice). Evidence: POST /api/v1/media/audio, AsrPort with OpenAiCompatibleAsrAdapter, voice_ref webhook path, Bangla transcript language mirror and 502 fail closed, seam tests, ED-53.
+- [x] **BON-4** Red team generator (t-v1-bonus-redteam). Evidence: src/eval/redteam.py, docs/reports/redteam-report.md, 15 of 15 generated attacks passed and appended to docs/reports/eval-report.md, tests/unit/test_redteam.py, ED-54.
 
 ## After delivery
 

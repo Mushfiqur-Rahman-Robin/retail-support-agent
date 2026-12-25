@@ -2,7 +2,7 @@
 
 An AI support agent for a retail group with three brands: Aurora (fashion), ByteKart (electronics), GreenLeaf (grocery). Customers write in Bangla, English and Banglish. The agent answers from that brand's policy and that customer's orders only, takes safe actions (lookup, cancel, address change, refund request, handover), and moves money only through gated paths that can never double refund.
 
-Status: implementation complete (Days 1 to 3). The approved engineering documentation is under [docs/](docs/index.md). The service covers the typed configuration, full schema and migrations, seed ingestion, webhook intake with ordering and confirmation gate, LLM adapters with cost accounting, order lookup and templates, observability, cancel/address/handover actions, the refund state machine with an idempotency keyed outbox worker, staff authentication and approvals, policy versions, cache and rate limits, analytics and provenance, the 39 case evaluation suite, the 50 concurrent user Locust load test, the crash recovery chaos drill, CI with the evaluation gate and the manual deploy workflow. The product owner gates for live VPS deployment, a history phrase rewrite and optional Logfire attach are tracked in the traceability matrix and runbook.
+Status: implementation complete (Days 1 to 3). The approved engineering documentation is under [docs/](docs/index.md). The service covers the typed configuration, full schema and migrations, seed ingestion, webhook intake with ordering and confirmation gate, LLM adapters with cost accounting, order lookup and templates, observability, cancel/address/handover actions, the refund state machine with an idempotency keyed outbox worker, staff authentication and approvals, policy versions, cache and rate limits, analytics and provenance, the 39 case evaluation suite plus the generated red team suite, the 50 concurrent user Locust load test, the crash recovery chaos drill, CI with the evaluation gate and the manual deploy workflow. All four gated bonus items are implemented: analytics alerts, damage photo vision check, Bangla voice intake and the red team generator. The product owner gates for live VPS deployment, a history phrase rewrite and optional Logfire attach are tracked in the traceability matrix and runbook.
 
 ## How it stays safe
 
@@ -25,7 +25,7 @@ uv sync --extra dev
 docker compose -f docker-compose.dev.yml up -d
 ```
 
-The compose app service applies migrations, ingests the sample data, and serves the API and pages on port 8000: the demo chat page at `/`, staff login at `/login`, approvals at `/approvals`, analytics at `/analytics`, plus `GET /health`, `GET /version`, `POST /webhook` and the staff API. Host ports are remapped to avoid clashes: Postgres 5434, Redis 6381, payments 9000 (ED-37).
+The compose app service applies migrations, ingests the sample data, and serves the API and pages on port 8000: the demo chat page at `/`, staff login at `/login`, approvals at `/approvals`, analytics at `/analytics`, plus `GET /health`, `GET /version`, `POST /webhook`, `POST /api/v1/media/images`, `POST /api/v1/media/audio` and the staff API. Host ports are remapped to avoid clashes: Postgres 5434, Redis 6381, payments 9000 (ED-37).
 
 To sign in to the staff pages, generate an argon2id hash for a password with the command in RUNBOOK Section 6 and add the identity to `STAFF_USERS_JSON` in `.env`. Restart the stack after changing the staff list.
 
@@ -46,6 +46,7 @@ curl -s -X POST http://localhost:8000/webhook \
 ```bash
 pytest                                                   # unit + integration (compose stack up)
 python -m src.eval.run                                   # 39 case HTTP suite with failure seam, writes docs/reports/eval-report.md
+python -m src.eval.redteam                               # generated attack suite, writes docs/reports/redteam-report.md and appends eval report
 python -m load.run                                       # 50 concurrent Locust users plus approval race, writes docs/reports/load-test-report.md
 python -m scripts.chaos_drill                            # kill mid provider call, restart, verify ledger, writes docs/reports/chaos-drill.log
 ./e2e_implementation_verification.sh                     # local end to end gate
@@ -78,7 +79,7 @@ mkdocs serve    # local docs site
 
 ## Configuration
 
-All configuration is environment based, documented in `.env.example` and [SPEC Section 18](docs/SPEC.md), with the two recorded extensions APP_REVISION (ED-41) and OTEL_EXPORTER_OTLP_HEADERS (ED-43). No secrets are ever committed. Placeholders are inert by design. Observability exports nothing when OTEL_EXPORTER_OTLP_ENDPOINT is empty, while structured JSON logs still go to stdout.
+All configuration is environment based, documented in `.env.example` and [SPEC Section 18](docs/SPEC.md), with the recorded extensions APP_REVISION (ED-41), OTEL_EXPORTER_OTLP_HEADERS (ED-43), the bonus media adapter keys (ED-52, ED-53) and alert thresholds (ED-51). The vision and speech adapters are OpenAI compatible and use VISION_API_KEY or ASR_API_KEY when set, falling back to OPENAI_API_KEY. No secrets are ever committed. Placeholders are inert by design. Observability exports nothing when OTEL_EXPORTER_OTLP_ENDPOINT is empty, while structured JSON logs still go to stdout.
 
 ## Repository layout
 
