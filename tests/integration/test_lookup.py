@@ -102,6 +102,9 @@ class TestOrderLookup:
     def test_unknown_order_id_answers_safe_not_found(
         self, client: TestClient, offline_llm: OfflineLlmClient
     ) -> None:
+        from src.domain.language import Language
+        from src.domain.templates import render_template
+
         _script_extraction(offline_llm, "order_status", ["ORD-99999"])
         body = _post(
             client,
@@ -112,8 +115,9 @@ class TestOrderLookup:
                 phone=SEED_OWNER_PHONE,
             ),
         )
+        assert body["language"] == "en"
+        assert body["reply"] == render_template("not-found", Language.EN)
         assert "ORD-99999" not in str(body["reply"])
-        assert str(body["reply"]).strip()
 
     def test_cross_phone_order_id_leaks_nothing(
         self, client: TestClient, offline_llm: OfflineLlmClient
