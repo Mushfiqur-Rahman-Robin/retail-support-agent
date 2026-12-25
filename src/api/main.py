@@ -34,6 +34,7 @@ from src.agents.supervisor import (
 )
 from src.api.errors import ApiError, api_error_handler, error_response
 from src.api.page_routes import FRONTEND_ROOT, build_page_routes
+from src.api.policy_routes import build_policy_routes
 from src.api.schemas import WebhookEventIn, WebhookResponse
 from src.api.staff_routes import build_staff_routes
 from src.composition import ApplicationRuntime, build_runtime, close_runtime
@@ -126,6 +127,7 @@ def create_app() -> FastAPI:
     application.include_router(_build_routes())
     application.include_router(build_staff_routes())
     application.include_router(build_page_routes())
+    application.include_router(build_policy_routes())
     static_directory = FRONTEND_ROOT / "static"
     if static_directory.is_dir():
         application.mount(

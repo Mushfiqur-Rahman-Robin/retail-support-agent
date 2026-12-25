@@ -20,3 +20,7 @@ class InvalidPhoneError(DomainError):
     Raised by normalization and mapped to a stable 4xx code at the intake
     boundary (EC-M-08): normalization failures never create an identity.
     """
+
+
+class PolicyTenantNotFoundError(DomainError):
+    """Policy operation named a tenant that does not exist."""
