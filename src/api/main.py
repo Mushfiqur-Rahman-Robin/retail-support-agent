@@ -18,6 +18,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -32,7 +33,9 @@ from src.agents.supervisor import (
     process_delivery,
 )
 from src.api.errors import ApiError, api_error_handler, error_response
+from src.api.page_routes import FRONTEND_ROOT, build_page_routes
 from src.api.schemas import WebhookEventIn, WebhookResponse
+from src.api.staff_routes import build_staff_routes
 from src.composition import ApplicationRuntime, build_runtime, close_runtime
 from src.config import Settings, get_settings
 from src.domain.errors import InvalidPhoneError
@@ -49,6 +52,8 @@ from src.observability import (
     set_span_attributes,
     shutdown_observability,
 )
+from src.staff import LoginRateLimiter, SessionRevocationStore
+from src.staff.provisioning import sync_staff_users
 
 logger = get_logger(__name__)
 
@@ -79,6 +84,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     app.state.redis = runtime.redis
     app.state.provider_client = runtime.provider_client
     app.state.llm_client = runtime.llm_client
+    app.state.login_rate_limiter = LoginRateLimiter(runtime.redis)
+    app.state.session_revocation = SessionRevocationStore(runtime.redis)
+    await sync_staff_users(runtime.engine, settings)
     try:
         yield
     finally:
@@ -116,6 +124,13 @@ def create_app() -> FastAPI:
     application.add_exception_handler(ApiError, api_error_handler)
     application.add_exception_handler(Exception, unhandled_error_handler)
     application.include_router(_build_routes())
+    application.include_router(build_staff_routes())
+    application.include_router(build_page_routes())
+    static_directory = FRONTEND_ROOT / "static"
+    if static_directory.is_dir():
+        application.mount(
+            "/static", StaticFiles(directory=str(static_directory)), name="static"
+        )
 
     @application.middleware("http")
     async def request_middleware(

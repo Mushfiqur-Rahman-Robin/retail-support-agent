@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="card">
+  <h1>Retail Support Agent demo</h1>
+  <p class="muted">Send one message as an events.jsonl envelope and see the reply in the customer's register.</p>
+  <form id="chat-form" class="form grid">
+    <label>Tenant
+      <select id="tenant">
+        <option value="aurora">aurora</option>
+        <option value="bytekart">bytekart</option>
+        <option value="greenleaf">greenleaf</option>
+      </select>
+    </label>
+    <label>Phone
+      <input id="phone" value="+8801711000001" required>
+    </label>
+    <label>Message
+      <textarea id="message" rows="3" required>status of ORD-1000 please</textarea>
+    </label>
+    <button type="submit">Send message</button>
+  </form>
+  <div id="chat-result" class="result" aria-live="polite"></div>
+</section>
+{% endblock %}
