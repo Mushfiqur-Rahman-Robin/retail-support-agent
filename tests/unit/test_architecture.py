@@ -34,12 +34,15 @@ class TestModuleBoundaries:
         )
         assert "DEPLOY_PATH='$path' bash deploy/deploy.sh" in workflow
         assert "PREVIOUS_TAG" in workflow
+        assert "UPDATE_PREVIOUS_REVISION='false'" in workflow
         assert "bash deploy/rollback.sh" not in workflow
 
     def test_prod_compose_runs_idempotent_seed_ingestion_at_startup(self) -> None:
         compose = (ROOT / "docker-compose.prod.yml").read_text(encoding="utf-8")
         assert "python -m src.cli.ingest" in compose
         assert "SEED_INGEST_ON_START" in compose
+        assert 'sh -c \'if [ "$${SEED_INGEST_ON_START:-true}" != "false" ];' in compose
+        assert 'SEED_INGEST_ON_START: "${SEED_INGEST_ON_START:-true}"' in compose
 
     def test_dev_compose_sets_the_seed_ingest_flag_and_uvicorn_app_exists(
         self,

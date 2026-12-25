@@ -27,6 +27,9 @@ if [[ "$1" == "pull" || "$1" == "image" ]]; then
 fi
 if [[ "$1" == "compose" ]]; then
   if [[ "$*" == *" up "* && "$*" == *" app"* ]]; then
+    if [[ -n "${FAIL_UP_FOR_TAG:-}" && "${IMAGE_TAG:-}" == "${FAIL_UP_FOR_TAG}" ]]; then
+      exit 1
+    fi
     printf '%s' "${IMAGE_TAG:-}" > "$STATE_FILE"
   fi
   exit 0
@@ -62,5 +65,22 @@ if IMAGE_TAG="${REV_BAD}" bash "${ROOT}/deploy/deploy.sh" >/dev/null 2>&1; then
 fi
 [[ "$(cat "${STATE_FILE}")" == "${REV_A}" ]]
 [[ "$(cat "${DEPLOY_PATH}/.previous_revision")" == "${REV_OLD}" ]]
-grep -q "rolling back to ${REV_A}" "${DOCKER_LOG}" || true
-echo "deploy rollback failure path OK"
+
+: > "${DOCKER_LOG}"
+printf '%s' "${REV_A}" > "${STATE_FILE}"
+printf '%s' "${REV_OLD}" > "${DEPLOY_PATH}/.previous_revision"
+if FAIL_UP_FOR_TAG="${REV_BAD}" IMAGE_TAG="${REV_BAD}"     bash "${ROOT}/deploy/deploy.sh" > "${TMP}/deploy/start.log" 2>&1; then
+  echo "deploy with failing start unexpectedly succeeded" >&2
+  exit 1
+fi
+[[ "$(cat "${STATE_FILE}")" == "${REV_A}" ]]
+[[ "$(cat "${DEPLOY_PATH}/.previous_revision")" == "${REV_OLD}" ]]
+grep -q "app start failed" "${TMP}/deploy/start.log"
+grep -q "rolling back to ${REV_A}" "${TMP}/deploy/start.log"
+
+printf '%s' "${REV_A}" > "${STATE_FILE}"
+printf '%s' "${REV_OLD}" > "${DEPLOY_PATH}/.previous_revision"
+IMAGE_TAG="${REV_B}" UPDATE_PREVIOUS_REVISION=false   bash "${ROOT}/deploy/deploy.sh" >/dev/null 2>&1
+[[ "$(cat "${STATE_FILE}")" == "${REV_B}" ]]
+[[ "$(cat "${DEPLOY_PATH}/.previous_revision")" == "${REV_OLD}" ]]
+echo "deploy rollback failure paths OK"

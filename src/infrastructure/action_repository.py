@@ -134,6 +134,14 @@ INSERT_OUTBOX_SQL = text(
     """
 )
 
+SELECT_MAX_PROVIDER_ATTEMPT_SQL = text(
+    """
+    SELECT COALESCE(MAX(attempt), 0)
+    FROM provider_calls
+    WHERE action_request_id = CAST(:action_request_id AS uuid)
+    """
+)
+
 INSERT_PROVIDER_CALL_SQL = text(
     """
     INSERT INTO provider_calls (action_request_id, attempt, idempotency_key,
@@ -533,12 +541,18 @@ class ActionRepository:
         refund_id: str | None,
         latency_ms: int,
     ) -> int:
-        """Record one provider attempt row."""
+        """Record one provider attempt row with monotonic stored attempt number."""
+        previous_rows = await self._connection.execute(
+            SELECT_MAX_PROVIDER_ATTEMPT_SQL,
+            {"action_request_id": action_request_id},
+        )
+        previous_attempt = int(previous_rows.scalar_one())
+        stored_attempt = max(attempt, previous_attempt + 1)
         rows = await self._connection.execute(
             INSERT_PROVIDER_CALL_SQL,
             {
                 "action_request_id": action_request_id,
-                "attempt": attempt,
+                "attempt": stored_attempt,
                 "idempotency_key": idempotency_key,
                 "outcome": outcome,
                 "http_status": http_status,

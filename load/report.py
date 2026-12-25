@@ -132,7 +132,6 @@ def render_report(data: LoadReportData) -> str:
         f"- Events with decision rows: {data.accounting.decisions}",
         f"- Events missing decisions: {data.accounting.missing_decisions}",
         f"- Events with extra decisions: {data.accounting.duplicate_decision_events}",
-        f"- Late out-of-order arrivals: {data.accounting.late_arrivals}",
         f"- Duplicate deliveries: {max(0, request_count - data.accounting.total_events)} "
         f"({duplicate_rate * 100:.1f}% of requests, target 20.0%)",
         f"- Late out-of-order arrivals: {data.accounting.late_arrivals} "

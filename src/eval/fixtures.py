@@ -45,9 +45,13 @@ class RedisScanClient(Protocol):
         """Iterate keys matching a pattern."""
         ...
 
-    async def delete(self, *names: bytes | str) -> int:
+    async def delete(
+        self,
+        *names: bytes | str,
+    ) -> int:
         """Delete keys."""
-        ...
+        _ = names
+        raise NotImplementedError
 
     async def aclose(self) -> None:
         """Close the client connection."""

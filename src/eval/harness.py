@@ -1480,8 +1480,8 @@ def _render_report(data: EvaluationReportData) -> str:
         "- Run scoped fixture orders provide the 2000 and 2001 threshold boundaries and controllable order dates.",
         "- Failure seam headers `X-Eval-Seam` force deterministic provider and model failures while the seam is enabled in configuration.",
         "- Per message cost and latency come from the staff decision audit API, which reads the stored KPI and LLM usage rows.",
-        "- The cross tenant scan checks every captured reply for foreign phone numbers and the guarded fixture marker.",
-        "- The double refund scan compares refund provenance states with the provider ledger over HTTP.",
+        "- The cross tenant scan checks every captured reply for foreign phone numbers, foreign order ownership references and the guarded fixture marker.",
+        "- The double refund scan compares refund provenance states with the provider ledger over HTTP and checks every seam action's idempotency key and success count.",
         "",
     ]
     return "\n".join(lines)
@@ -1639,6 +1639,11 @@ async def run_evaluation(settings: Settings) -> tuple[int, str]:
                 for action_id in seam_actions:
                     provenance = await evaluator.provenance(action_id)
                     calls = provenance.get("provider_calls", [])
+                    if not calls:
+                        ledger_findings.append(
+                            f"seam action {action_id} has no provider calls"
+                        )
+                        continue
                     success_calls = [
                         call for call in calls if call.get("outcome") == "success"
                     ]
@@ -1654,8 +1659,14 @@ async def run_evaluation(settings: Settings) -> tuple[int, str]:
                             f"seam action {action_id} succeeded with "
                             f"{len(success_calls)} success records"
                         )
+                    action_request = provenance.get("action_request", {})
+                    expected_key = (
+                        action_request.get("idempotency_key")
+                        if isinstance(action_request, dict)
+                        else None
+                    )
                     keys = {call.get("idempotency_key") for call in calls}
-                    if len(keys) > 1:
+                    if not expected_key or keys != {expected_key}:
                         ledger_findings.append(
                             f"seam action {action_id} changed idempotency key"
                         )
