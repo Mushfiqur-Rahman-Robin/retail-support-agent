@@ -15,6 +15,7 @@ from src.api.deps import authenticate_request
 from src.api.errors import ApiError
 from src.config import get_settings
 from src.config.enums import StaffRole
+from src.observability.analytics import get_analytics_summary, get_ingestion_reports
 from src.staff.approvals import list_approval_queue
 
 FRONTEND_ROOT: Path = Path(__file__).resolve().parents[2] / "frontend"
@@ -75,6 +76,13 @@ def build_page_routes() -> APIRouter:
             principal = await authenticate_request(request, StaffRole.VIEWER)
         except ApiError as error:
             return _page_error(request, error.status_code, error.code, str(error))
+        engine = request.app.state.engine
+        summary = await get_analytics_summary(
+            engine,
+            window="24h",
+            tenant_scope=principal.tenant_code,
+        )
+        ingestion = await get_ingestion_reports(engine)
         return templates.TemplateResponse(
             request=request,
             name="analytics.html",
@@ -82,8 +90,8 @@ def build_page_routes() -> APIRouter:
                 "title": "Analytics",
                 "revision": get_settings().app_revision,
                 "principal": principal,
-                "summary": None,
-                "ingestion": None,
+                "summary": summary.model_dump(mode="json"),
+                "ingestion": ingestion.model_dump(mode="json"),
             },
         )
 
