@@ -31,7 +31,7 @@ from src.eval.harness import (
     run_evaluation,
 )
 
-PASSWORD = "placeholder-password"  # noqa: S105 - test only placeholder
+PASSWORD = "placeholder-password"  # noqa: S105 - test only placeholder  # pragma: allowlist secret
 TOKEN = "staff-token"  # noqa: S105 - test only placeholder
 
 

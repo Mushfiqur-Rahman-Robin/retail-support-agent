@@ -26,7 +26,7 @@ from tests.integration.test_money import FakeGateway, _latest_request, _run_work
 pytestmark = pytest.mark.integration
 
 HASHER = PasswordHasher(time_cost=1, memory_cost=8192, parallelism=1)
-PASSWORD = "correct horse battery staple"  # noqa: S105 - test only placeholder
+PASSWORD = "correct horse battery staple"  # noqa: S105 - test only placeholder  # pragma: allowlist secret
 ANALYTICS_TENANT = "anltest"
 
 
