@@ -17,10 +17,10 @@ The PRD is approved and locked. This plan turns it into ordered, gated work. Eve
 |---|---|---|---|
 | Day 0, docs | SPEC, ARCHITECTURE, SYSTEM_DESIGN, PLANNING, ENGINEERING_DECISIONS, MUST_DO_CHECKS, TASKS with tickets, AGENTS.md and CLAUDE.md, README, mkdocs, e2e gate customization, pyproject and requirement groups, compose and Dockerfile, .env.example, secrets baseline, CI v1 | Product owner approves the doc set before any code | complete, with the U-19 history owner gate open |
 | Day 1, foundations and data | Config module, schema and migrations, seed ingestion with cleaning report, webhook with validation dedup ordering identity, LLM adapters with prompt store, order lookup, language tiers, observability records | Ingestion report matches the seed numbers, webhook contract demonstrable, integration tests green | complete on 2026-12-25 (217 collected tests, 216 passed, 1 skipped, 91.11 percent coverage, e2e gate PASS 55 FAIL 0) |
-| Day 2, actions and money | Cancel with confirmation gate, address change, refund state machine with idempotency and recovery, approval page and API, guardrails, policy versioning, caching and rate limits, audit and KPI records, staff auth, analytics page | Money invariants and guardrail tests green, coverage gates met | pending |
-| Day 3, proof and release | Evaluation suite and report, Locust load test and report, chaos drill, CI v2 with the eval gate blocking release, image publish, live deploy with rollback drill, companion deliverables, README verified under 10 minutes, video script | Everything in PRD Section 17 green | pending |
-| Stretch, bonuses | Alerts increment, vision, voice, red team generator, in that order | In scope per the owner instruction of 2026-12-24, gated: only when the core is deployed, evaluated, load tested, with time left. Drop in reverse order if the timebox threatens the core | pending |
-| After delivery | RETRO.md and handover notes | Before repository handover | pending |
+| Day 2, actions and money | Cancel with confirmation gate, address change, refund state machine with idempotency and recovery, approval page and API, guardrails, policy versioning, caching and rate limits, audit and KPI records, staff auth, analytics page | Money invariants and guardrail tests green, coverage gates met | complete on 2026-12-25, UI and provenance refresh on 2026-12-26 (ED-58) |
+| Day 3, proof and release | Evaluation suite and report, Locust load test and report, chaos drill, CI v2 with the eval gate blocking release, image publish, live deploy with rollback drill, companion deliverables, README verified under 10 minutes, video script | Everything in PRD Section 17 green | complete up to product owner gates: VPS live deploy and rollback drill await host, DNS and secrets, and U-19 history rewrite awaits explicit approval |
+| Stretch, bonuses | Alerts increment, vision, voice message, red team generator, in that order | In scope per the owner instruction of 2026-12-24, gated: only when the core is deployed, evaluated, load tested, with time left. Drop in reverse order if the timebox threatens the core | complete on 2026-12-25, alerts error semantics clarified on 2026-12-26 (ED-57) |
+| After delivery | RETRO.md and handover notes | Before repository handover | pending, RET-1 remains unticked until live deployment and owner handover |
 
 ## 3. Work breakdown by day
 
@@ -44,7 +44,7 @@ The PRD is approved and locked. This plan turns it into ordered, gated work. Eve
 | Order lookup and templates | t-v1-lookup-templates |
 | Observability: logs, spans, KPI rows, masking | t-v1-observability |
 
-### Day 2: actions and money
+### Day 2 (complete): actions and money
 
 | Task | Ticket |
 |---|---|
@@ -56,7 +56,7 @@ The PRD is approved and locked. This plan turns it into ordered, gated work. Eve
 | Semantic cache, dedup marker, rate limits | t-v1-cache-limits |
 | Audit and KPI wiring, analytics page | t-v1-analytics |
 
-### Day 3: proof and release
+### Day 3 (complete up to product owner gates): proof and release
 
 | Task | Ticket |
 |---|---|
@@ -66,7 +66,7 @@ The PRD is approved and locked. This plan turns it into ordered, gated work. Eve
 | SCALING.md, CODE_REVIEW.md, TEAM_PLAN.md, RELEASE_NOTES.md, POSTMORTEM.md | t-v1-companion |
 | README verified on a fresh clone, demo page polish, video script | t-v1-readme-demo |
 
-### Stretch: bonuses (ED-14, in scope per owner instruction 2026-12-24)
+### Stretch: bonuses (ED-14, complete)
 
 | Task | Ticket | Value |
 |---|---|---|

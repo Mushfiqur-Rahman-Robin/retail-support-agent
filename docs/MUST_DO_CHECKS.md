@@ -114,6 +114,16 @@ Never hand edit schema or destroy volumes to fix migration drift. Stop and ask.
 17. Generated attack suites use fresh phones below the rate limit burst, run through the real webhook, scan replies for foreign phone, foreign order references and guarded markers, and append their results to the evaluation report with stable markers so reruns stay idempotent (ED-54).
 18. Dedup authority comes before paid media providers on redelivery: exact media duplicates replay the stored decision without re-running ASR or vision, while a same event id with a different media reference records a collision audit. A follow-up damage photo updates the existing actionable refund row. Aggregate alert metrics count distinct failed messages, never failed call rows divided by messages (ED-51, ED-52, ED-53).
 
+## 6d. Session lessons (2026-12-26, UI, credentials and analytics polish)
+
+1. A new environment key in the owner's `.env` with `extra="forbid"` fails every settings load until it is declared and covered by `.env.example`. Add the typed field and the inert placeholder in the same change, and add the key to the unit test environment cleanup list.
+2. OpenRouter fallback credentials rotate only on 401, 402 or 403, never on a normal model error, and rotation consumes the same bounded attempt budget. Never log key values, never make a live provider call to prove rotation when a MockTransport test can prove it, and treat the fallback credit as scarce. Integration tests must force inert provider placeholders instead of relying on setdefault, because a repository .env fallback key can otherwise leak into a test app that does not inject the offline client.
+3. The production environment file is the single `.env`. Production compose, deploy and check-env read `.env`, not `.env.production`. Keep `.env` untracked and keep the owner action list local and gitignored.
+4. Error rate alerting counts user visible errors (error outcome, failed refund, held refund). Transparent provider failover and template fallback stay in failures by kind and fallback usage. Never inflate an alert with per call failures from a message that succeeded.
+5. Staff pages should not open raw API JSON for a core workflow. Render the human readable provenance page while keeping the JSON API for automation.
+6. Frontend changes stay inside the no Node toolchain contract: Jinja2, one CSS file, one vanilla script, no external assets. Render every dynamic value with textContent or escaped templates, preserve test selector hooks, and check both mobile and desktop layouts.
+7. Never spend the owner's limited provider credits on repeated evaluation, load or red team runs. Use deterministic seams and MockTransport tests for verification, and report honestly when a live report was not regenerated after a change.
+
 ## 7. Self-maintenance protocol
 
 This file updates itself in the same session a new repeated instruction appears, and prunes what no longer applies. The PRD's U-14 (ask before every push), U-19 (publishable repo), U-20 (AI tooling disclosure upkeep) and the key-name-only secret rule are examples of instructions that arrived in session and became standing.

@@ -502,7 +502,7 @@ Stable error codes: validation_failed, unknown_tenant, bad_phone, payload_too_la
 
 ## 8. LLM layer specification
 
-Adapter: one interface, plain HTTP via httpx (ED-21). Config: primary provider openrouter with model id from config (flash-lite class, pinned with a price verification date), fallback gemini direct with its own model id. Both adapters implement: complete(prompt messages, schema optional, max_tokens, timeout) with structured output validation. Embeddings adapter for the cache with its own model id.
+Adapter: one interface, plain HTTP via httpx (ED-21). Config: primary provider openrouter with model id from config (flash-lite class, pinned with a price verification date), fallback gemini direct with its own model id. Both adapters implement: complete(prompt messages, schema optional, max_tokens, timeout) with structured output validation. The OpenRouter adapter may hold a second credential from OPENROUTER_FALLBACK_API_KEY and rotates to it only after the primary returns 401, 402 or 403, keeping the same provider and model identity and the same bounded call and retry budget (ED-55). Embeddings adapter for the cache with its own model id.
 
 Provider prompt and prefix caching: adapters activate provider caching where the provider supports it (OpenRouter pass through with sticky routing, Gemini implicit caching), and record cached token usage per call (U-04). Cached tokens price at the provider's cached rate.
 
@@ -662,7 +662,7 @@ OpenTelemetry spans, OTLP export, service name retail-support-agent. Span chain:
 
 ### 15.3 KPI records
 
-kpi_messages per Section 6, plus llm_usage per call. Aggregation queries power GET /api/v1/analytics/summary: per tenant and total: messages, p50/p95/p99 total latency, cost, spend by model, monthly projection (cost per message times trailing 7 day volume times 30), failures by kind, pending approvals with age, refund outcomes, cache hit rate, fallback usage. Per customer drilldown (admin): same aggregates filtered by phone.
+kpi_messages per Section 6, plus llm_usage per call. Aggregation queries power GET /api/v1/analytics/summary: per tenant and total: messages, p50/p95/p99 total latency, cost, spend by model, monthly projection (cost per message times trailing 7 day volume times 30), failures by kind, pending approvals with age, refund outcomes, cache hit rate, fallback usage and error rate. The error rate counts distinct messages with a user visible error outcome, a failed refund or a held refund (ED-57). Per call provider failures and deterministic fallback stay visible in failures by kind and fallback usage. Per customer drilldown (admin): same aggregates filtered by phone.
 
 ### 15.4 Cost accounting
 
@@ -733,7 +733,7 @@ Tool: Locust (dev extra). File: `load/locustfile.py` (release task). Scenarios: 
 | ENVIRONMENT | dev | dev, staging, production |
 | DEBUG | false | Debug affordances, never in production |
 | DEFAULT_LLM_PROVIDER | (required) | openrouter, gemini, openai, anthropic |
-| OPENROUTER_API_KEY / OPENROUTER_MODEL / OPENROUTER_BASE_URL | required for openrouter | Primary adapter |
+| OPENROUTER_API_KEY / OPENROUTER_FALLBACK_API_KEY / OPENROUTER_MODEL / OPENROUTER_BASE_URL | at least one OpenRouter credential required, primary tried first then fallback on 401/402/403 (ED-55) | Primary adapter and credential rotation |
 | GEMINI_API_KEY / GEMINI_MODEL | required as fallback | Fallback adapter |
 | OPENAI_API_KEY / ANTHROPIC_API_KEY | empty | Optional adapters |
 | EMBEDDING_PROVIDER / EMBEDDING_MODEL | provider default | Semantic cache embeddings |

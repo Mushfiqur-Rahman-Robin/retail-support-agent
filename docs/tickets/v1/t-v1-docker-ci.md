@@ -14,7 +14,7 @@ Infrastructure as code: a pinned multi stage Dockerfile, dev and prod compose st
 ### Subticket 1 - Dockerfile and compose
 - [x] Multi stage Dockerfile: uv install stage, slim runtime stage, non-root user, no build tools in the final image.
 - [x] docker-compose.dev.yml: postgres 16 pinned, redis pinned, mock-payments service running data/seed/mock_payments.py, app service with migrations then uvicorn.
-- [x] docker-compose.prod.yml: named project, internal network, 127.0.0.1 app port only, no published database or redis ports, log rotation, memory limits, IMAGE_TAG required with :? guards, healthchecks, and APP_REVISION injected from IMAGE_TAG for the deploy health revision match.
+- [x] docker-compose.prod.yml: named project, internal network, 127.0.0.1 app port only, no published database or redis ports, log rotation, memory limits, IMAGE_TAG required with :? guards, healthchecks, and APP_REVISION injected from IMAGE_TAG for the deploy health revision match. Production reads the single untracked `.env` file (ED-56). Evidence: docker-compose.prod.yml env_file .env, tests/unit/test_architecture.py::test_production_uses_the_single_repository_env_file
 - [x] .dockerignore keeps the image lean (tests, docs, caches, .agents, .secrets.baseline excluded, with src, frontend, data/seed, pyproject included).
 - [x] The empty root docker-compose.yml removed in favor of the two required files (U-11).
 Evidence: Dockerfile, both compose files, .dockerignore.

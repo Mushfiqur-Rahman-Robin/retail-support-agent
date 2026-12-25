@@ -16,6 +16,9 @@ A Bangla voice message handled like text through an ASR adapter before the norma
 - [x] Language register preserved for the reply (the reply mirrors the transcribed language). Evidence: voice seam Bangla transcript returns response language bn and reply through normal detection, decision step records voice transcription, test test_voice_seam_transcribes_bangla_then_normal_pipeline
 - [x] Tests with the seam. Evidence: FailureSeam VOICE_BANGLA and VOICE_UNAVAILABLE, unit seam tests, integration tests voice transcript processed and unavailable returns provider_error without event, foreign reference returns 404 in scope
 
+## Out of scope
+- Real time live voice call (telephony gateway, streaming speech recognition and text to speech). Not in the PRD bonus definition and no telephony or TTS provider is provisioned. The Bangla voice message upload and transcription path is implemented and documented in RUNBOOK Section 8a.
+
 ## Definition of Done
 - [x] All subticket checkboxes checked with evidence
 - [x] Core unharmed, gates still green
