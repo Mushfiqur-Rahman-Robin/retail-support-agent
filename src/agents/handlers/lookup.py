@@ -155,6 +155,18 @@ async def handle_order_lookup(
         allowed_ids, facts_text, check_warranty = _order_grounding(
             resolved, policy_facts
         )
+        if (
+            resolved.quality_flags.quarantine_reason is not None
+            or resolved.status == "unknown"
+        ):
+            return LookupOutcome(
+                reply=render_template("unknown-status", Language(language)),
+                intent="order_status",
+                outcome="answered",
+                allowed_order_ids=allowed_ids,
+                resolved_facts_text=facts_text,
+                check_warranty_duration=check_warranty,
+            )
         facts = resolve_order_facts(resolved)
         reply = await _compose_reply(
             llm_client,

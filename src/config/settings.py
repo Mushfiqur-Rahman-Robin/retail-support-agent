@@ -204,6 +204,12 @@ class Settings(BaseSettings):
     otel_exporter_otlp_endpoint: str = ""
     otel_exporter_otlp_headers: SecretStr = SecretStr("")
 
+    # --- Evaluation and load harness (Day 3) --------------------------------
+    eval_base_url: str = "http://localhost:8000"
+    eval_staff_username: str = ""
+    eval_staff_password: SecretStr = SecretStr("")
+    load_base_url: str = "http://localhost:8000"
+
     @model_validator(mode="after")
     def validate_otel_headers_shape(self) -> "Settings":
         """Reject malformed OTLP header lists at startup (SPEC 15.5)."""

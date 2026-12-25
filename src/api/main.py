@@ -11,6 +11,7 @@ infrastructure internals (ARCHITECTURE Section 4, ED-42).
 import asyncio
 import hmac
 import json
+import re
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
@@ -67,6 +68,9 @@ logger = get_logger(__name__)
 
 HEALTHY: str = "ok"
 DEGRADED: str = "degraded"
+
+CONTROL_CHARS_PATTERN: re.Pattern[str] = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+"""Control characters stripped from stored and processed message text (EC-M-10)."""
 
 
 def read_revision(settings: Settings) -> str:
@@ -310,7 +314,7 @@ def _normalize_envelope(event: WebhookEventIn) -> WebhookEnvelope:
     if sent_at.tzinfo is None:
         raise ApiError("validation_failed", ["sent_at must carry a UTC offset"])
     settings: Settings = get_settings()
-    text_content = event.text.strip()
+    text_content = CONTROL_CHARS_PATTERN.sub("", event.text).strip()
     if not text_content or len(text_content) > settings.webhook_text_max_chars:
         raise ApiError(
             "validation_failed",
@@ -348,7 +352,7 @@ def _response_for(
 
 
 async def apply_rate_limit(
-    request: Request, phone_e164: str, text_content: str
+    request: Request, tenant_code: str, phone_e164: str, text_content: str
 ) -> None:
     """Enforce the per phone token bucket at intake (ED-33, EC-S-03).
 
@@ -356,7 +360,7 @@ async def apply_rate_limit(
     templated note in the heuristic customer language.
     """
     limiter: TokenBucketRateLimiter = request.app.state.rate_limiter
-    decision = await limiter.check(phone_e164)
+    decision = await limiter.check(f"{tenant_code}:{phone_e164}")
     if decision.allowed:
         return
     settings: Settings = get_settings()
@@ -386,7 +390,9 @@ async def webhook(request: Request) -> JSONResponse:
         )
         engine: AsyncEngine = request.app.state.engine
         settings: Settings = get_settings()
-        await apply_rate_limit(request, envelope.phone_e164, envelope.text_content)
+        await apply_rate_limit(
+            request, envelope.tenant_code, envelope.phone_e164, envelope.text_content
+        )
         llm_client = request.app.state.llm_client
         dedup_marker: DedupMarker = request.app.state.dedup_marker
         semantic_cache = request.app.state.semantic_cache
