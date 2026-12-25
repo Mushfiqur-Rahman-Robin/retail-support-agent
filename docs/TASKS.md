@@ -34,7 +34,7 @@ Tick only with evidence (file, commit, or test path). Every task maps to exactly
 - [x] **LOD-1** Load test: Locust scenarios with duplicates, out-of-order mix, approval race, invariant checks, report (t-v1-load). Evidence: load/, docs/reports/load-test-report.md (50 users, 2893 requests, p95 4500 ms, all invariants PASS), ED-47, ED-49.
 - [ ] **REL-1** Release: CI v2 eval gate, image publish, live deploy, rollback drill (t-v1-release).
 - [x] **CMP-1** Companion deliverables: SCALING.md, CODE_REVIEW.md, TEAM_PLAN.md, RELEASE_NOTES.md, POSTMORTEM.md (t-v1-companion). Evidence: docs/SCALING.md, docs/CODE_REVIEW.md, docs/TEAM_PLAN.md, docs/RELEASE_NOTES.md, docs/POSTMORTEM.md, docs/VIDEO_SCRIPT.md.
-- [ ] **RDM-1** README verified on a fresh clone under 10 minutes, demo page polish, video script (t-v1-readme-demo).
+- [x] **RDM-1** README verified on a fresh clone under 10 minutes, demo page polish, video script (t-v1-readme-demo). Evidence: fresh clone commit 4a82357, 57 second quickstart, pytest 453 passed 1 skipped, eval 39/39, load exit 0 (2976 requests, p95 4200 ms), mkdocs strict pass, docs/VIDEO_SCRIPT.md.
 
 ## Stretch: bonuses (gated, ED-14)
 
