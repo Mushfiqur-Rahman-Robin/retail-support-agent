@@ -185,6 +185,23 @@ class TestOrderLookup:
         reply = str(body["reply"])
         assert "ORD-" in reply
 
+    def test_bare_order_id_shortcut_answers_without_a_model_script(
+        self, client: TestClient
+    ) -> None:
+        """SPEC 4.6: a bare order id is a deterministic read only lookup."""
+        body = _post(
+            client,
+            _event(
+                "w-look-bare",
+                _next_seq(SEED_OWNER_PHONE),
+                "ORD-1000",
+                phone=SEED_OWNER_PHONE,
+            ),
+        )
+        reply = str(body["reply"]).lower()
+        assert "ord-1000" in reply
+        assert "shipped" in reply
+
     def test_model_down_falls_back_to_clarify(
         self, client: TestClient, offline_llm: OfflineLlmClient
     ) -> None:

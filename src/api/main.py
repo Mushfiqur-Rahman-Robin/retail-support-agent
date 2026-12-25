@@ -8,17 +8,18 @@ supervisor, the config and the typed schemas, never infrastructure internals
 (ARCHITECTURE Section 4).
 """
 
+import hmac
 import json
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime
 
-import httpx
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from starlette.responses import Response
 
 from src.agents.supervisor import (
     CollisionError,
@@ -28,17 +29,12 @@ from src.agents.supervisor import (
     WebhookEnvelope,
     process_delivery,
 )
-from src.api.errors import ApiError, api_error_handler
+from src.api.errors import ApiError, api_error_handler, error_response
 from src.api.schemas import WebhookEventIn, WebhookResponse
+from src.composition import ApplicationRuntime, build_runtime, close_runtime
 from src.config import Settings, get_settings
 from src.domain.errors import InvalidPhoneError
 from src.domain.phone import normalize_bangladeshi_phone
-from src.infrastructure.database import build_engine
-from src.infrastructure.redis_client import build_redis_client
-from src.infrastructure.usage_repository import UsageRepository
-from src.llm.client import LlmClient
-from src.llm.gemini_adapter import GeminiAdapter
-from src.llm.openrouter_adapter import OpenRouterAdapter
 
 HEALTHY: str = "ok"
 DEGRADED: str = "degraded"
@@ -51,31 +47,30 @@ def read_revision(settings: Settings) -> str:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
-    """Acquire the engine, the Redis client and the LLM chain once (composition root).
+    """Acquire the process resources once through the composition root.
 
-    The adapters are wired here so provider details never leave src/llm
-    (ARCHITECTURE Section 4). The httpx clients close on shutdown.
+    The composition module owns engine, Redis, provider adapters and the LLM
+    client wiring so this HTTP surface never imports provider details
+    (ARCHITECTURE Section 4, ED-43). Everything closes on shutdown.
     """
     settings = get_settings()
+    runtime: ApplicationRuntime = build_runtime(settings)
     app.state.settings = settings
-    app.state.engine = build_engine(settings)
-    app.state.redis = None
-    if settings.redis_url:
-        app.state.redis = build_redis_client(settings)
-    provider_client = httpx.AsyncClient()
-    app.state.provider_client = provider_client
-    openrouter = OpenRouterAdapter(settings, provider_client)
-    gemini = GeminiAdapter(settings, provider_client)
-    app.state.llm_client = LlmClient(
-        openrouter, gemini, settings, UsageRepository(app.state.engine)
-    )
+    app.state.runtime = runtime
+    app.state.engine = runtime.engine
+    app.state.redis = runtime.redis
+    app.state.provider_client = runtime.provider_client
+    app.state.llm_client = runtime.llm_client
     try:
         yield
     finally:
-        await app.state.engine.dispose()
-        if app.state.redis is not None:
-            await app.state.redis.aclose()
-        await provider_client.aclose()
+        await close_runtime(runtime)
+
+
+async def unhandled_error_handler(request: Request, error: Exception) -> JSONResponse:
+    """Map unexpected errors to the stable internal_error envelope (SPEC 7)."""
+    _ = request, error
+    return error_response("internal_error", ["unexpected internal error"])
 
 
 def create_app() -> FastAPI:
@@ -84,7 +79,21 @@ def create_app() -> FastAPI:
         title="Retail Support Agent", version="1.0.0", lifespan=lifespan
     )
     application.add_exception_handler(ApiError, api_error_handler)
+    application.add_exception_handler(Exception, unhandled_error_handler)
     application.include_router(_build_routes())
+
+    @application.middleware("http")
+    async def add_security_headers(
+        request: Request,
+        call_next: Callable[[Request], Awaitable[Response]],
+    ) -> Response:
+        """Set the baseline security headers on every response (SPEC 14)."""
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        return response
+
     return application
 
 
@@ -172,7 +181,8 @@ def _require_shared_token(request: Request, settings: Settings) -> None:
     expected = settings.webhook_shared_token.get_secret_value()
     if not expected:
         return
-    if request.headers.get("x-webhook-token", "") != expected:
+    provided = request.headers.get("x-webhook-token", "")
+    if not hmac.compare_digest(provided, expected):
         raise ApiError("unauthorized")
 
 

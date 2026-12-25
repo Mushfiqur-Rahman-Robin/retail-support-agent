@@ -25,10 +25,11 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from src.agents.handlers.lookup import handle_order_lookup
 from src.agents.intent import (
     IntentExtraction,
+    extract_bare_order_reference,
     extract_intent,
-    handle_order_lookup,
 )
 from src.config import Settings
 from src.domain.language import (
@@ -41,6 +42,7 @@ from src.domain.ports import (
     AllProvidersDownError,
     ChatMessage,
     InvalidOutputError,
+    LlmPort,
     TokenBudgetExceededError,
 )
 from src.domain.templates import render_template
@@ -49,19 +51,18 @@ from src.infrastructure.intake_repository import (
     StoredEvent,
     is_event_collision,
 )
-from src.llm.client import LlmClient
-from src.llm.prompts import load_prompt
+from src.infrastructure.orders_repository import OrdersRepository
 
 logger = logging.getLogger(__name__)
-
-FAST_LLM_TIMEOUT_S: float = 5.0
-"""Fast screen calls (language, guardrail) use 5s (SPEC Section 8)."""
 
 POLL_INTERVAL_SECONDS: float = 0.25
 """How often a gap held in the reorder window rechecks the conversation seq."""
 
 REPLAY_POLL_SECONDS: float = 0.25
 """How often a replay loser polls for the winner's committed decision."""
+
+REPLAY_WAIT_GRACE_SECONDS: float = 1.0
+"""Processing grace beyond the reorder window before a replay gives up."""
 
 
 @dataclass(frozen=True)
@@ -157,7 +158,7 @@ class LanguageClassification(BaseModel):
 async def _classify_language(
     context: PipelineContext,
     settings: Settings,
-    llm_client: LlmClient | None,
+    llm_client: LlmPort | None,
 ) -> LanguageDetection | None:
     """Run the classifier agent for genuinely mixed text (SPEC 10 tier four).
 
@@ -169,18 +170,14 @@ async def _classify_language(
     """
     if llm_client is None:
         return None
-    prompt = load_prompt("lang-detector", "v1")
-    messages = (
-        ChatMessage(role="system", content=prompt.content),
-        ChatMessage(role="user", content=context.envelope.text_content),
-    )
     try:
         parsed_classification, _ = await llm_client.complete_structured(
-            prompt,
-            messages,
+            "lang-detector",
+            "v1",
+            (ChatMessage(role="user", content=context.envelope.text_content),),
             LanguageClassification,
             max_output_tokens=50,
-            timeout_s=FAST_LLM_TIMEOUT_S,
+            timeout_s=settings.fast_llm_timeout_s,
         )
     except (
         AllProvidersDownError,
@@ -201,7 +198,7 @@ async def process_delivery(
     engine: AsyncEngine,
     settings: Settings,
     envelope: WebhookEnvelope,
-    llm_client: LlmClient | None = None,
+    llm_client: LlmPort | None = None,
 ) -> PipelineOutcome:
     """Run one delivery through the stations and return the reply outcome.
 
@@ -237,6 +234,7 @@ async def _insert_event_with_dedup(
     """
     envelope = context.envelope
     stored: StoredEvent | None = None
+    integrity_error: IntegrityError | None = None
     try:
         async with engine.begin() as connection:
             repository = IntakeRepository(connection)
@@ -249,14 +247,17 @@ async def _insert_event_with_dedup(
                 envelope.text_content,
             )
             stored = await repository.get_event(envelope.tenant_code, envelope.event_id)
-    except IntegrityError:
+    except IntegrityError as error:
         stored = None
+        integrity_error = error
     if stored is None:
         async with engine.begin() as connection:
             repository = IntakeRepository(connection)
             stored = await repository.get_event(envelope.tenant_code, envelope.event_id)
             if stored is None:
-                raise
+                if integrity_error is not None:
+                    raise integrity_error
+                raise MissingOutcomeError(envelope.event_id)
         return stored, True
     context.steps.append({"station": "dedup", "result": "first_delivery"})
     return stored, False
@@ -267,8 +268,8 @@ async def _raise_on_collision(
 ) -> None:
     """Reject a same id different content delivery (EC-M-14, AC-02.3).
 
-    The rejection is audited and the event row is marked collision; the
-    stored outcome stays untouched.
+    The rejection is audited and the original event row and stored outcome
+    stay untouched (AC-02.3).
     """
     if is_event_collision(
         stored_event,
@@ -283,9 +284,6 @@ async def _raise_on_collision(
                 envelope.tenant_code,
                 stored_event.id,
                 {"incoming_seq": envelope.seq, "stored_seq": stored_event.seq},
-            )
-            await repository.mark_event_status(
-                envelope.tenant_code, envelope.event_id, "collision"
             )
         raise CollisionError(envelope.event_id)
     logger.warning(
@@ -311,7 +309,7 @@ async def _replay_stored_outcome(
     """
     envelope = context.envelope
     replay_deadline = datetime.now(UTC) + timedelta(
-        seconds=settings.reorder_window_seconds
+        seconds=settings.reorder_window_seconds + REPLAY_WAIT_GRACE_SECONDS
     )
     while True:
         async with engine.begin() as connection:
@@ -351,7 +349,7 @@ async def _process_new_event(
     settings: Settings,
     context: PipelineContext,
     stored_event: StoredEvent,
-    llm_client: LlmClient | None,
+    llm_client: LlmPort | None,
 ) -> PipelineOutcome:
     """Order the event against the conversation and run the stations (FR-03).
 
@@ -368,7 +366,7 @@ async def _process_new_event(
             envelope.tenant_code, envelope.phone_e164
         )
         if envelope.seq <= last_seq:
-            reset = await _is_seq_reset(repository, context, stored_event, last_seq)
+            reset = await _is_seq_reset(repository, context, stored_event)
             if reset:
                 context.steps.append({"station": "order", "result": "seq_reset"})
                 return await _run_stations_and_commit(
@@ -379,6 +377,7 @@ async def _process_new_event(
                     stored_event,
                     gap=None,
                     llm_client=llm_client,
+                    reset_seq=reset,
                 )
             went_late = True
         elif envelope.seq > last_seq + 1:
@@ -395,7 +394,9 @@ async def _process_new_event(
             )
     if went_late:
         # The claim transaction is closed: the late path re-claims freely.
-        return await _process_late_arrival(engine, settings, context, stored_event)
+        return await _process_late_arrival(
+            engine, settings, context, stored_event, llm_client
+        )
     if went_gap:
         # The claim transaction is closed: the held lock no longer blocks
         # the poll loop (this was a live deadlock before the fix).
@@ -409,14 +410,13 @@ async def _is_seq_reset(
     repository: IntakeRepository,
     context: PipelineContext,
     stored_event: StoredEvent,
-    last_seq: int,
 ) -> bool:
     """Whether a seq 1 arrival resets the conversation counter (EC-M-18).
 
     Only a new event with seq 1 and a sent_at newer than the conversation's
     first event resets; any other shape takes the late path.
     """
-    if stored_event.seq != 1 or last_seq <= 1:
+    if stored_event.seq != 1:
         return False
     first_sent_at = await repository.get_first_event_sent_at(
         context.envelope.tenant_code, context.envelope.phone_e164
@@ -431,14 +431,14 @@ async def _hold_in_reorder_window(
     settings: Settings,
     context: PipelineContext,
     stored_event: StoredEvent,
-    llm_client: LlmClient | None,
+    llm_client: LlmPort | None,
 ) -> PipelineOutcome:
     """Hold a gap arrival until the window lapses or the missing seq lands (FR-03).
 
     The poll loop runs in short transactions so the conversation lock is
     released between checks; when the missing seq lands the event processes
-    inside that transaction, and when the window lapses it processes with the
-    gap recorded in the decision steps.
+    inside that transaction, and when the window lapses it claims the
+    conversation again before processing with the gap recorded.
     """
     envelope = context.envelope
     window_ends = datetime.now(UTC) + timedelta(seconds=settings.reorder_window_seconds)
@@ -472,17 +472,32 @@ async def _hold_in_reorder_window(
         if went_late:
             # The poll transaction is closed: the conversation lock is
             # released before the late path claims it again.
-            return await _process_late_arrival(engine, settings, context, stored_event)
+            return await _process_late_arrival(
+                engine, settings, context, stored_event, llm_client
+            )
     async with engine.begin() as connection:
         lapse_repository = IntakeRepository(connection)
-        return await _run_stations_and_commit(
-            connection,
-            lapse_repository,
-            settings,
-            context,
-            stored_event,
-            gap="window_lapsed",
+        last_seq = await lapse_repository.claim_conversation(
+            envelope.tenant_code, envelope.phone_e164
         )
+        if envelope.seq <= last_seq:
+            went_late = True
+        else:
+            gap = None if envelope.seq == last_seq + 1 else "window_lapsed"
+            return await _run_stations_and_commit(
+                connection,
+                lapse_repository,
+                settings,
+                context,
+                stored_event,
+                gap=gap,
+                llm_client=llm_client,
+            )
+    if went_late:
+        return await _process_late_arrival(
+            engine, settings, context, stored_event, llm_client
+        )
+    raise RuntimeError("unreachable reorder window branch")
 
 
 async def _process_late_arrival(
@@ -490,8 +505,16 @@ async def _process_late_arrival(
     settings: Settings,
     context: PipelineContext,
     stored_event: StoredEvent,
+    llm_client: LlmPort | None = None,
 ) -> PipelineOutcome:
-    """Answer a late arrival from the current state, no effects (FR-03, EC-M-17)."""
+    """Answer a late arrival from the current state, with zero effects.
+
+    The conversation lock serializes the read and the audit write. Order
+    questions resolve through the read only ownership scoped lookup with no
+    conversation seq advance and no action execution (FR-03, EC-M-17). If the
+    model path is down the deterministic bare-order-id shortcut and templates
+    still answer honestly.
+    """
     envelope = context.envelope
     async with engine.begin() as connection:
         repository = IntakeRepository(connection)
@@ -513,11 +536,60 @@ async def _process_late_arrival(
         context.steps.append({"station": "guardrail_in", "verdict": "pass"})
         context.steps.append({"station": "identity", "phone_e164": envelope.phone_e164})
         detection = await _detect_reply_language(context, repository, settings)
-        reply = render_template("polite-prompt", detection.language)
+        intent = "none"
+        reply = render_template("clarify", detection.language)
+        if not has_alphabetic_content(envelope.text_content):
+            context.steps.append(
+                {"station": "contentless_pre_screen", "result": "no_content"}
+            )
+            reply = render_template("polite-prompt", detection.language)
+        else:
+            if detection.confidence < settings.language_confidence_floor:
+                classified = await _classify_language(context, settings, llm_client)
+                if classified is not None:
+                    detection = classified
+                    context.steps[-1] = {
+                        "station": "language",
+                        "language": detection.language.value,
+                        "confidence": detection.confidence,
+                        "classifier": True,
+                    }
+            extraction = await _extract_intent(
+                llm_client, envelope.text_content, settings.deep_llm_timeout_s
+            )
+            if extraction is not None:
+                context.steps.append(
+                    {
+                        "station": "intent",
+                        "intent": extraction.intent,
+                        "order_refs": extraction.order_refs,
+                    }
+                )
+                if extraction.intent == "order_status" or extraction.order_refs:
+                    lookup = await handle_order_lookup(
+                        OrdersRepository(connection),
+                        envelope.tenant_code,
+                        envelope.phone_e164,
+                        extraction.order_refs,
+                        detection.language.value,
+                        llm_client,
+                        settings.deep_llm_timeout_s,
+                    )
+                    reply = lookup.reply
+                    intent = lookup.intent
+                else:
+                    # Late effect intents never re-execute; answer with the
+                    # clarify template and keep the verified intent audited.
+                    reply = render_template("clarify", detection.language)
+                    intent = extraction.intent
+            else:
+                context.steps.append(
+                    {"station": "intent", "result": "extraction_failed_closed"}
+                )
         decision_id = await repository.record_decision(
             stored_event.id,
             envelope.tenant_code,
-            intent="none",
+            intent=intent,
             language=detection.language.value,
             language_confidence=detection.confidence,
             prompt_versions={},
@@ -539,12 +611,17 @@ async def _process_late_arrival(
 
 
 async def _extract_intent(
-    llm_client: LlmClient | None, message_text: str
+    llm_client: LlmPort | None,
+    message_text: str,
+    timeout_s: float,
 ) -> IntentExtraction | None:
     """Run the intent extractor, failing closed to None (EC-F-04)."""
+    bare_order_id = extract_bare_order_reference(message_text)
+    if bare_order_id is not None:
+        return IntentExtraction(intent="order_status", order_refs=[bare_order_id])
     if llm_client is None:
         return None
-    return await extract_intent(llm_client, message_text)
+    return await extract_intent(llm_client, message_text, timeout_s)
 
 
 async def _route_intent(
@@ -553,7 +630,7 @@ async def _route_intent(
     envelope: WebhookEnvelope,
     extraction: IntentExtraction,
     language: Language,
-    llm_client: LlmClient | None,
+    llm_client: LlmPort | None,
 ) -> tuple[str, str, str]:
     """Route the verified intent to its handler (ARCHITECTURE Section 5).
 
@@ -562,10 +639,7 @@ async def _route_intent(
     until their tickets land; policy questions answer from the resolved
     facts or clarify, never from invented rules (ED-09).
     """
-    _ = settings
     if extraction.intent == "order_status":
-        from src.infrastructure.orders_repository import OrdersRepository
-
         lookup = await handle_order_lookup(
             OrdersRepository(connection),
             envelope.tenant_code,
@@ -573,6 +647,7 @@ async def _route_intent(
             extraction.order_refs,
             language.value,
             llm_client,
+            settings.deep_llm_timeout_s,
         )
         return lookup.reply, lookup.intent, lookup.outcome
     if extraction.intent == "handover":
@@ -599,7 +674,8 @@ async def _run_stations_and_commit(
     context: PipelineContext,
     stored_event: StoredEvent,
     gap: str | None,
-    llm_client: LlmClient | None = None,
+    llm_client: LlmPort | None = None,
+    reset_seq: bool = False,
 ) -> PipelineOutcome:
     """Run the content stations and commit decision and seq together."""
     envelope = context.envelope
@@ -629,7 +705,9 @@ async def _run_stations_and_commit(
                     "confidence": detection.confidence,
                     "classifier": True,
                 }
-        extraction = await _extract_intent(llm_client, envelope.text_content)
+        extraction = await _extract_intent(
+            llm_client, envelope.text_content, settings.deep_llm_timeout_s
+        )
         if extraction is not None:
             context.steps.append(
                 {
@@ -669,9 +747,14 @@ async def _run_stations_and_commit(
         outcome=outcome,
         reply=reply,
     )
-    await repository.advance_conversation(
-        envelope.tenant_code, envelope.phone_e164, envelope.seq
-    )
+    if reset_seq:
+        await repository.reset_conversation_seq(
+            envelope.tenant_code, envelope.phone_e164, envelope.seq
+        )
+    else:
+        await repository.advance_conversation(
+            envelope.tenant_code, envelope.phone_e164, envelope.seq
+        )
     await repository.mark_event_status(
         envelope.tenant_code, envelope.event_id, "processed"
     )

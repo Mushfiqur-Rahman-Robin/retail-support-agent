@@ -122,5 +122,6 @@ class OpenRouterAdapter:
                 prompt_id=prompt_id,
                 latency_ms=int((time.monotonic() - started) * 1000),
                 ttft_ms=None,
+                retry_count=attempt,
             )
         raise ProviderError(f"openrouter returned {last_status} after retries")

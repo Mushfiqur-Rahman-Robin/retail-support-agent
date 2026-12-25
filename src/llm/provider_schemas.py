@@ -1,75 +1,121 @@
-"""Typed provider response models (type-safety skill: parse, do not validate).
+"""Strict provider payload models (SPEC 8, type-safety skill).
 
-Provider JSON is external data: it is parsed into these strict models at the
-adapter boundary, so no ``Any`` propagates past the HTTP response.
+Every provider JSON body is parsed into these immutable models before any
+usage number reaches feature code (ED-21: no provider SDK, plain HTTP only).
 """
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class OpenRouterPromptTokensDetails(BaseModel):
-    """The cached token detail block of the OpenRouter usage payload."""
+    """OpenRouter cached token breakdown."""
+
+    model_config = ConfigDict(extra="ignore", frozen=True)
 
     cached_tokens: int = Field(default=0, ge=0)
 
 
 class OpenRouterUsage(BaseModel):
-    """The OpenRouter usage payload (U-04)."""
+    """Token accounting reported by OpenRouter."""
 
-    prompt_tokens: int = Field(default=0, ge=0)
-    completion_tokens: int = Field(default=0, ge=0)
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+    prompt_tokens: int = Field(ge=0)
+    completion_tokens: int = Field(ge=0)
     prompt_tokens_details: OpenRouterPromptTokensDetails | None = None
 
 
 class OpenRouterMessage(BaseModel):
-    """One choice message of the OpenRouter response."""
+    """One assistant message returned by OpenRouter."""
 
-    content: str = ""
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+    content: str
 
 
 class OpenRouterChoice(BaseModel):
     """One completion choice."""
 
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
     message: OpenRouterMessage
 
 
 class OpenRouterCompletionResponse(BaseModel):
-    """The parsed OpenRouter completion response."""
+    """OpenRouter chat completion response."""
 
-    choices: list[OpenRouterChoice] = []
-    usage: OpenRouterUsage = Field(default_factory=OpenRouterUsage)
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+    choices: tuple[OpenRouterChoice, ...] = ()
+    usage: OpenRouterUsage
 
 
 class GeminiPart(BaseModel):
-    """One content part of the Gemini response."""
+    """One content part in a Gemini candidate."""
+
+    model_config = ConfigDict(extra="ignore", frozen=True)
 
     text: str = ""
 
 
 class GeminiContent(BaseModel):
-    """One candidate content block."""
+    """One Gemini message content block."""
 
-    parts: list[GeminiPart] = []
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+    parts: tuple[GeminiPart, ...] = ()
 
 
 class GeminiCandidate(BaseModel):
-    """One completion candidate."""
+    """One Gemini generation candidate."""
 
-    content: GeminiContent = Field(default_factory=GeminiContent)
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+    content: GeminiContent
 
 
 class GeminiUsageMetadata(BaseModel):
-    """The Gemini usage payload (U-04)."""
+    """Gemini token accounting."""
 
-    prompt_token_count: int = Field(default=0, alias="promptTokenCount", ge=0)
-    completion_token_count: int = Field(default=0, alias="candidatesTokenCount", ge=0)
-    cached_token_count: int = Field(default=0, alias="cachedContentTokenCount", ge=0)
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+    prompt_token_count: int = Field(default=0, ge=0, alias="promptTokenCount")
+    completion_token_count: int = Field(default=0, ge=0, alias="candidatesTokenCount")
+    cached_token_count: int = Field(default=0, ge=0, alias="cachedContentTokenCount")
 
 
 class GeminiGenerateContentResponse(BaseModel):
-    """The parsed Gemini generateContent response."""
+    """Gemini generateContent response."""
 
-    candidates: list[GeminiCandidate] = []
-    usage_metadata: GeminiUsageMetadata = Field(
-        default_factory=GeminiUsageMetadata, alias="usageMetadata"
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+    candidates: tuple[GeminiCandidate, ...] = ()
+    usage_metadata: GeminiUsageMetadata = Field(alias="usageMetadata")
+
+
+class GeminiEmbedding(BaseModel):
+    """One embedding vector returned by batchEmbedContents."""
+
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+    values: tuple[float, ...]
+
+
+class GeminiEmbeddingUsage(BaseModel):
+    """Optional embedding usage metadata (dict shape, never a list)."""
+
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+    prompt_token_count: int = Field(default=0, ge=0, alias="promptTokenCount")
+    total_token_count: int = Field(default=0, ge=0, alias="totalTokenCount")
+
+
+class GeminiEmbeddingResponse(BaseModel):
+    """Gemini batchEmbedContents response."""
+
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+    embeddings: tuple[GeminiEmbedding, ...] = ()
+    usage_metadata: GeminiEmbeddingUsage | None = Field(
+        default=None, alias="usageMetadata"
     )

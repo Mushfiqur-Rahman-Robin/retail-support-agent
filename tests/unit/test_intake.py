@@ -207,3 +207,78 @@ class TestConfirmationMatch:
         en_quote = build_confirmation_quote(quote, Language.EN)
         assert "অর্ডার ORD-1" in bn_quote
         assert "cancel order ORD-1 (Denim jacket)" in en_quote
+
+
+class TestStrictEnvelopeTypes:
+    @pytest.mark.parametrize("seq_value", ["1", 1.0, True])
+    def test_seq_must_be_a_strict_positive_integer(self, seq_value: object) -> None:
+        with pytest.raises(ValidationError):
+            WebhookEventIn.model_validate(
+                {
+                    "event_id": "e01",
+                    "tenant": "aurora",
+                    "from": "+8801711000001",
+                    "seq": seq_value,
+                    "sent_at": "2026-12-21T10:00:00+06:00",
+                    "text": "hello",
+                }
+            )
+
+
+class TestMixedLanguageUncertainty:
+    def test_mixed_script_text_returns_below_floor_confidence(self) -> None:
+        detection = detect_language("hello my order আ", BUILTIN_LEXICON)
+        assert detection.confidence < 0.6
+
+    def test_single_marker_hit_is_not_confident(self) -> None:
+        detection = detect_language("amar order hello", BUILTIN_LEXICON)
+        assert detection.confidence < 0.6
+
+    def test_confident_banglish_beats_english_loanwords(self) -> None:
+        detection = detect_language(
+            "amar order ta kivabe cancel korbo bolo please", BUILTIN_LEXICON
+        )
+        assert detection.language is Language.BANGLISH
+        assert detection.confidence >= 0.6
+
+
+class TestLocalizedUnknownStatusFallback:
+    @pytest.mark.parametrize(
+        ("language", "expected"),
+        [
+            ("en", "could not verify"),
+            ("bn", "নিশ্চিত করতে পারছি না"),
+            ("banglish", "nishchit korte parchhi na"),
+        ],
+    )
+    def test_quarantined_facts_reply_uses_localized_template(
+        self, language: str, expected: str
+    ) -> None:
+        from datetime import date
+        from types import SimpleNamespace
+        from typing import cast
+
+        from src.agents.handlers.lookup import order_facts_reply
+        from src.domain.ingestion import CleaningReason, QualityFlags
+        from src.infrastructure.orders_repository import OwnedOrder
+
+        order = cast(
+            OwnedOrder,
+            SimpleNamespace(
+                order_id="ORD-1",
+                tenant_code="aurora",
+                phone_e164="+8801711000001",
+                item="Kurti",
+                qty=1,
+                total_bdt=500,
+                order_date=date(2026, 12, 20),
+                status="unknown",
+                payment_method="bkash",
+                address=None,
+                quality_flags=QualityFlags(
+                    quarantine_reason=CleaningReason.MISSING_STATUS
+                ),
+            ),
+        )
+        reply = order_facts_reply(order, language)
+        assert expected in reply

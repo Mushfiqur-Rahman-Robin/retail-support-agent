@@ -42,6 +42,9 @@ DEFAULT_OPENROUTER_BASE_URL: str = "https://openrouter.ai/api/v1"
 DEFAULT_AFFIRMATIVE_TOKENS: tuple[str, ...] = ("yes", "y", "confirm")
 """Deterministic confirmation tokens (ED-26), the SPEC Section 18 default."""
 
+FAST_LLM_TIMEOUT_CAP_S: int = 5
+"""The fast screen cap: language and guardrail agents use 5s (SPEC 8)."""
+
 BUILTIN_BANGLISH_LEXICON: tuple[str, ...] = (
     "ami",
     "amar",
@@ -244,16 +247,19 @@ class Settings(BaseSettings):
         fallback must always be runnable (FR-18); an optional adapter that is
         selected must have its key (SPEC Section 18).
         """
-        if self.default_llm_provider is LlmProvider.OPENROUTER:
+        if self.default_llm_provider in {
+            LlmProvider.OPENROUTER,
+            LlmProvider.GEMINI,
+        }:
             if not self.openrouter_api_key.get_secret_value():
                 raise ValueError(
-                    "OPENROUTER_API_KEY is required when the default provider "
-                    "is openrouter"
+                    "OPENROUTER_API_KEY is required for the OpenRouter "
+                    "primary/fallback pair (ED-07)"
                 )
             if not self.openrouter_model:
                 raise ValueError(
-                    "OPENROUTER_MODEL is required when the default provider "
-                    "is openrouter (ED-07 pins the model id in config)"
+                    "OPENROUTER_MODEL is required for the OpenRouter "
+                    "primary/fallback pair (ED-07 pins the model id in config)"
                 )
         if not self.gemini_api_key.get_secret_value():
             raise ValueError(
@@ -273,6 +279,12 @@ class Settings(BaseSettings):
         ):
             raise ValueError(
                 "ANTHROPIC_API_KEY is required when the default provider is anthropic"
+            )
+        if self.default_llm_provider in {LlmProvider.OPENAI, LlmProvider.ANTHROPIC}:
+            raise ValueError(
+                f"DEFAULT_LLM_PROVIDER {self.default_llm_provider.value!r} has no "
+                "adapter in v1: the implemented pair is OpenRouter primary and "
+                "Gemini direct fallback (ED-07)"
             )
         for provider, model in (
             (LlmProvider.OPENROUTER, self.openrouter_model),
@@ -325,6 +337,16 @@ class Settings(BaseSettings):
         if self.banglish_lexicon:
             return self.banglish_lexicon
         return BUILTIN_BANGLISH_LEXICON
+
+    @property
+    def fast_llm_timeout_s(self) -> float:
+        """Fast screen timeout derived from LLM_CALL_TIMEOUT_S (SPEC 8)."""
+        return float(min(FAST_LLM_TIMEOUT_CAP_S, self.llm_call_timeout_s))
+
+    @property
+    def deep_llm_timeout_s(self) -> float:
+        """Deep agent timeout: the configured LLM_CALL_TIMEOUT_S base."""
+        return float(self.llm_call_timeout_s)
 
 
 @lru_cache(maxsize=1)

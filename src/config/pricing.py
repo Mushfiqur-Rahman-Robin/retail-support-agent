@@ -1,7 +1,8 @@
 """LLM pricing table with verified rates (ED-07, ED-23).
 
 Every rate below was verified against the providers' published price lists on
-2026-12-24 and is recorded with that ``verified_date`` so staleness is visible
+2026-12-25 (the OpenRouter row was rechecked when the Gemini direct row was
+replaced) and is recorded with that ``verified_date`` so staleness is visible
 in the data itself, not in a comment. Rates are USD per 1M tokens and all cost
 arithmetic is Decimal (ED-23): no float ever touches a price.
 

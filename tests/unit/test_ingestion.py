@@ -239,3 +239,59 @@ class TestAccounting:
         second = render_report_markdown(clean_orders(rows, "sha"))
         assert first == second
         assert "Accounting check" in first
+
+
+class TestConflictAndReasonAccumulation:
+    def test_same_order_conflicting_payload_quarantines_and_records_both(
+        self,
+    ) -> None:
+        rows = [
+            _row(order_id="ORD-CONFLICT", total_bdt="1000"),
+            _row(order_id="ORD-CONFLICT", total_bdt="2000"),
+        ]
+        report = clean_orders(rows, "sha")
+        assert report.undecided_count == 2
+        assert all(
+            decision.reason is CleaningReason.CONFLICTING_PAYLOAD
+            for decision in report.decisions
+        )
+        stored = report.stored_orders
+        assert len(stored) == 1
+        assert stored[0].status.value == "unknown"
+        assert len(stored[0].quality_flags.conflict_payloads) == 2
+        totals = {
+            payload["total_bdt"]
+            for payload in stored[0].quality_flags.conflict_payloads
+        }
+        assert totals == {"1000", "2000"}
+
+    def test_explicit_unknown_status_is_quarantined(self) -> None:
+        report = clean_orders([_row(status="unknown")], "sha")
+        assert report.undecided_count == 1
+        assert report.decisions[0].reason is CleaningReason.UNKNOWN_STATUS_VALUE
+
+    def test_multiple_quarantine_reasons_are_all_recorded(self) -> None:
+        report = clean_orders([_row(total_bdt="0", status="", item="")], "sha")
+        decision = report.decisions[0]
+        assert decision.reason is CleaningReason.ZERO_TOTAL
+        assert set(decision.reasons) == {
+            CleaningReason.ZERO_TOTAL,
+            CleaningReason.MISSING_STATUS,
+            CleaningReason.MISSING_ITEM,
+        }
+        assert decision.order is not None
+        assert set(decision.order.quality_flags.additional_reasons) == {
+            CleaningReason.MISSING_STATUS,
+            CleaningReason.MISSING_ITEM,
+        }
+
+    def test_unit_price_quarantine_preserves_prior_reason(self) -> None:
+        rows = [
+            _row(order_id="ORD-P1", item="Kurti", qty="2", total_bdt="2900"),
+            _row(order_id="ORD-P2", item="Kurti", qty="1", total_bdt="1450", status=""),
+            _row(order_id="ORD-P3", item="Kurti", qty="1", total_bdt="9000"),
+        ]
+        report = clean_orders(rows, "sha")
+        second = report.decisions[1]
+        assert second.reason is CleaningReason.MISSING_STATUS
+        assert CleaningReason.INCONSISTENT_UNIT_PRICE in second.reasons

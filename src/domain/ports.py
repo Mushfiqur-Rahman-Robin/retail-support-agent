@@ -5,7 +5,7 @@ live in src/llm and are wired at composition time. Feature code never
 imports a provider SDK or a provider module directly (U-01).
 """
 
-from typing import Literal, Protocol, runtime_checkable
+from typing import Literal, Protocol, TypeVar, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -13,6 +13,8 @@ from src.domain.errors import DomainError
 
 DEFAULT_COMPLETION_MAX_TOKENS: int = 500
 """The composer's output cap (SPEC 8); callers override per agent."""
+
+OutputModelT = TypeVar("OutputModelT", bound=BaseModel)
 
 
 class ChatMessage(BaseModel):
@@ -38,6 +40,7 @@ class CompletionResult(BaseModel):
     prompt_id: str
     latency_ms: int = Field(ge=0)
     ttft_ms: int | None = None
+    retry_count: int = Field(default=0, ge=0)
 
 
 class EmbeddingResult(BaseModel):
@@ -56,6 +59,16 @@ class EmbeddingResult(BaseModel):
 class CompletionPort(Protocol):
     """The completion capability every adapter implements (ED-21)."""
 
+    @property
+    def provider(self) -> str:
+        """The provider identifier recorded on usage rows."""
+        ...
+
+    @property
+    def model(self) -> str:
+        """The configured model id for this adapter."""
+        ...
+
     async def complete(
         self,
         messages: tuple[ChatMessage, ...],
@@ -65,6 +78,45 @@ class CompletionPort(Protocol):
         output_schema: dict[str, object] | None = None,
     ) -> CompletionResult:
         """Complete one prompt and return the typed result."""
+        ...
+
+
+@runtime_checkable
+class LlmPort(Protocol):
+    """The model-agnostic completion port the agents depend on (U-01).
+
+    Agents receive this interface through composition time and never import
+    an adapter or prompt module (ARCHITECTURE Section 4). Prompt loading and
+    the primary/fallback chain stay inside the adapter implementation.
+    """
+
+    def reset_budget(self) -> None:
+        """Reset the per message token budget (FR-25)."""
+        ...
+
+    async def complete_structured(
+        self,
+        prompt_id: str,
+        prompt_version: str,
+        messages: tuple[ChatMessage, ...],
+        output_model: type[OutputModelT],
+        max_output_tokens: int = DEFAULT_COMPLETION_MAX_TOKENS,
+        timeout_s: float = 12.0,
+        instruction_suffix: str = "",
+    ) -> tuple[OutputModelT, CompletionResult]:
+        """Complete with a strict structured output schema."""
+        ...
+
+    async def complete_text(
+        self,
+        prompt_id: str,
+        prompt_version: str,
+        messages: tuple[ChatMessage, ...],
+        max_output_tokens: int = DEFAULT_COMPLETION_MAX_TOKENS,
+        timeout_s: float = 12.0,
+        instruction_suffix: str = "",
+    ) -> tuple[str, CompletionResult]:
+        """Complete a plain text prompt."""
         ...
 
 
