@@ -24,7 +24,7 @@ The five companion deliverables, complete within their limits and carrying their
 - Style gates apply: no em dashes, no en dashes, no semicolons, no engagement references (U-19).
 
 ## Verification
-[x] Page and word limits verified. Evidence: SCALING 1055 words plus one Mermaid diagram, TEAM_PLAN 482 words, POSTMORTEM 598 words, RELEASE_NOTES 251 words, CODE_REVIEW 826 words
+[x] Page and word limits verified. Evidence: SCALING 1089 words plus one Mermaid diagram, TEAM_PLAN 486 words, POSTMORTEM 598 words, RELEASE_NOTES 249 words, CODE_REVIEW 825 words
 [x] Content checklists per deliverable met. Evidence: SCALING covers isolation, queues, ordering, model cost, monitoring, rollback and two least sure choices. CODE_REVIEW orders blockers before major and minor. TEAM_PLAN splits two engineers over two weeks with out of scope and review gates. RELEASE_NOTES states ready, not ready and why. POSTMORTEM lists all 12 orders and BDT 16,510 duplicated
 
 ## Definition of Done

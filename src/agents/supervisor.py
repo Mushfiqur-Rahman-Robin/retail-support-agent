@@ -431,6 +431,41 @@ async def _raise_on_collision(
     )
 
 
+async def get_stored_event_media_state(
+    engine: AsyncEngine, tenant_code: str, event_id: str
+) -> tuple[StoredEvent | None, bool, str | None, str | None]:
+    """Return a stored event and its decision media references when present."""
+    async with engine.begin() as connection:
+        repository = IntakeRepository(connection)
+        stored = await repository.get_event(tenant_code, event_id)
+        if stored is None:
+            return None, False, None, None
+        (
+            decision_exists,
+            voice_ref,
+            image_ref,
+        ) = await repository.get_event_media_references(tenant_code, event_id)
+        return stored, decision_exists, voice_ref, image_ref
+
+
+async def record_media_collision(
+    engine: AsyncEngine, stored_event: StoredEvent, envelope: WebhookEnvelope
+) -> None:
+    """Audit and signal a same event id redelivery with different media."""
+    async with engine.begin() as connection:
+        await IntakeRepository(connection).record_collision_audit(
+            envelope.tenant_code,
+            stored_event.id,
+            {
+                "incoming_seq": envelope.seq,
+                "stored_seq": stored_event.seq,
+                "incoming_voice_ref": envelope.voice_ref,
+                "incoming_image_ref": envelope.image_ref,
+            },
+        )
+    raise CollisionError(envelope.event_id)
+
+
 async def _replay_stored_outcome(
     engine: AsyncEngine,
     settings: Settings,

@@ -96,6 +96,17 @@ SELECT_DECISION_FOR_EVENT_SQL = text(
     """
 )
 
+SELECT_EVENT_DECISION_STEPS_SQL = text(
+    """
+    SELECT d.steps
+    FROM decisions d
+    JOIN events e ON e.id = d.event_id
+    WHERE e.tenant_code = :tenant_code AND e.event_id = :event_id
+    ORDER BY d.id
+    LIMIT 1
+    """
+)
+
 SELECT_LAST_DECISION_STEPS_SQL = text(
     """
     SELECT d.steps
@@ -381,6 +392,33 @@ class IntakeRepository:
             },
         )
         return int(rows.scalar_one())
+
+    async def get_event_media_references(
+        self, tenant_code: str, event_id: str
+    ) -> tuple[bool, str | None, str | None]:
+        """Return whether a decision exists and its stored media references."""
+        rows = await self._connection.execute(
+            SELECT_EVENT_DECISION_STEPS_SQL,
+            {"tenant_code": tenant_code, "event_id": event_id},
+        )
+        row = rows.first()
+        if row is None:
+            return False, None, None
+        raw_steps = row[0]
+        if not isinstance(raw_steps, list):
+            return True, None, None
+        voice_reference: str | None = None
+        image_reference: str | None = None
+        for raw_step in cast(list[object], raw_steps):
+            if not isinstance(raw_step, dict):
+                continue
+            step = cast(dict[str, object], raw_step)
+            station = step.get("station")
+            if station == "voice" and isinstance(step.get("reference"), str):
+                voice_reference = str(step["reference"])
+            if station == "vision" and isinstance(step.get("reference"), str):
+                image_reference = str(step["reference"])
+        return True, voice_reference, image_reference
 
     async def get_last_referenced_order_refs(
         self, tenant_code: str, phone_e164: str

@@ -122,7 +122,7 @@ curl -s -X POST http://localhost:8000/api/v1/media/audio \
   -H "Content-Type: audio/wav" --data-binary @voice.wav
 ```
 
-Pass the returned reference as image_ref or voice_ref on POST /webhook. voice_ref replaces text and the transcript runs through the normal pipeline. Uploads are retained for 24 hours and pruned by the worker prune path. VISION_MAX_IMAGE_BYTES and VOICE_MAX_AUDIO_BYTES cap upload size at 2 MB by default.
+Pass the returned reference as image_ref or voice_ref on POST /webhook. voice_ref replaces text and the transcript runs through the normal pipeline. Uploads are retained for 24 hours and pruned by the worker prune path. VISION_MAX_IMAGE_BYTES and VOICE_MAX_AUDIO_BYTES cap upload size at 2 MB by default, and the nginx edge enforces a 2m client_max_body_size plus a per IP media_zone limit_req in addition to the per identity application limiter.
 
 The generated red team suite runs with `python -m src.eval.redteam`. It writes docs/reports/redteam-report.md and updates the Generated red team attacks section in docs/reports/eval-report.md. Run it after the evaluation suite so the evaluation report contains both sections.
 

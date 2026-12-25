@@ -48,5 +48,6 @@ nav:
   - Postmortem: POSTMORTEM.md
   - Video Script: VIDEO_SCRIPT.md
   - Evaluation Report: reports/eval-report.md
+  - Red Team Report: reports/redteam-report.md
   - Load Test Report: reports/load-test-report.md
   - Data Cleaning Report: reports/data-cleaning-report.md

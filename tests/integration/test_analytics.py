@@ -340,9 +340,9 @@ class TestAnalyticsSummary:
         assert metrics["cache_hit_rate"] == pytest.approx(0.4)
         assert metrics["fallback_usage_rate"] == pytest.approx(0.2)
         assert metrics["fallback_count"] == 1
-        assert metrics["error_rate"] == pytest.approx(0.6)
+        assert metrics["error_rate"] == pytest.approx(0.4)
         assert [alert["code"] for alert in metrics["alerts"]] == ["error_rate"]
-        assert body["total"]["alerts"][0]["code"] == "error_rate"
+        assert body["total"]["alerts"] == []
 
     def test_alert_thresholds_are_configurable_and_page_shows_warning(
         self,
@@ -365,13 +365,49 @@ class TestAnalyticsSummary:
             "/api/v1/analytics/summary?window=24h", headers=headers
         )
         assert response.status_code == 200, response.text
-        codes = {alert["code"] for alert in response.json()["total"]["alerts"]}
+        codes = {
+            alert["code"]
+            for alert in response.json()["brands"][ANALYTICS_TENANT]["alerts"]
+        }
         assert codes == {"cost_per_message", "pending_approval_age"}
+        assert response.json()["total"]["alerts"] == []
         page = analytics_client.get("/analytics", headers=headers)
         assert page.status_code == 200
         assert "Warning" in page.text
         assert 'data-alert-code="cost_per_message"' in page.text
         assert 'data-alert-code="pending_approval_age"' in page.text
+
+    def test_error_rate_counts_distinct_failed_messages_not_calls(
+        self, analytics_client: TestClient
+    ) -> None:
+        _seed_analytics_fixture()
+        decision_id = int(
+            str(
+                _query(
+                    "SELECT id FROM decisions WHERE tenant_code = :tenant "
+                    "ORDER BY id DESC LIMIT 1",
+                    {"tenant": ANALYTICS_TENANT},
+                )[0][0]
+            )
+        )
+        for _ in range(10):
+            _query(
+                "INSERT INTO llm_usage (decision_id, call_type, provider, model, "
+                "prompt_version, prompt_tokens, completion_tokens, cached_tokens, "
+                "cost_usd, latency_ms, outcome) VALUES "
+                "(:decision_id, 'intent', 'openrouter', 'model-a', 'v1', 1, 1, 0, "
+                "0, 1, 'failed')",
+                {"decision_id": decision_id},
+            )
+        token = _login(analytics_client, "analyst")
+        response = analytics_client.get(
+            "/api/v1/analytics/summary?window=24h",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert response.status_code == 200, response.text
+        metric = response.json()["brands"][ANALYTICS_TENANT]
+        assert metric["error_rate"] == pytest.approx(0.4)
+        assert metric["error_rate"] <= 1.0
 
     def test_summary_requires_auth_and_validates_window(
         self, analytics_client: TestClient

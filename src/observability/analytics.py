@@ -94,6 +94,37 @@ LLM_FAILURES_SQL = text(
     """
 )
 
+ERROR_EVENT_COUNT_SQL = text(
+    """
+    WITH scoped AS (
+        SELECT k.event_id, k.outcome
+        FROM kpi_messages k
+        JOIN events e ON e.id = k.event_id
+        WHERE k.created_at >= :since
+          AND (CAST(:tenant AS text) IS NULL OR k.tenant_code = CAST(:tenant AS text))
+          AND (CAST(:phone AS text) IS NULL OR e.from_phone_e164 = CAST(:phone AS text))
+    )
+    SELECT count(DISTINCT s.event_id)
+    FROM scoped s
+    WHERE s.outcome = 'error'
+       OR EXISTS (
+           SELECT 1 FROM decisions d
+           JOIN llm_usage u ON u.decision_id = d.id
+           WHERE d.event_id = s.event_id AND u.outcome <> 'succeeded'
+       )
+       OR EXISTS (
+           SELECT 1 FROM action_requests a
+           WHERE a.requesting_event_id = s.event_id AND a.status = 'failed'
+       )
+       OR EXISTS (
+           SELECT 1 FROM audit_events ev
+           JOIN action_requests a ON a.id = ev.action_request_id
+           WHERE ev.action = 'refund_held_for_staff'
+             AND a.requesting_event_id = s.event_id
+       )
+    """
+)
+
 SPEND_BY_MODEL_SQL = text(
     """
     SELECT u.model, COALESCE(sum(u.cost_usd), 0)
@@ -462,6 +493,7 @@ async def _metrics_for_scope(
     since: datetime,
     since_7d: datetime,
     settings: Settings,
+    alert_scope: str | None,
 ) -> BrandMetrics:
     """Compute one brand or total metrics card."""
     params = {"since": since, "tenant": tenant_code, "phone": phone}
@@ -554,26 +586,33 @@ async def _metrics_for_scope(
     oldest_age = max((item.age_seconds for item in pending_items), default=0)
     cache_rate = cache_hits / message_count if message_count > 0 else 0.0
     fallback_rate = fallback_count / message_count if message_count > 0 else 0.0
-    error_count = (
-        failures_by_kind["error"]
-        + failures_by_kind["llm_failed"]
-        + failures_by_kind["llm_timeout"]
-        + failures_by_kind["llm_invalid_output"]
-        + failures_by_kind["refund_failed"]
+    error_count = int(
+        (
+            await connection.execute(
+                ERROR_EVENT_COUNT_SQL,
+                {"since": since, "tenant": tenant_code, "phone": phone},
+            )
+        ).scalar_one()
     )
+    error_count = min(error_count, message_count)
     error_rate = error_count / message_count if message_count > 0 else 0.0
-    scope = tenant_code or "total"
-    alerts = evaluate_alerts(
-        scope=scope,
-        messages=message_count,
-        error_count=error_count,
-        average_cost_per_message_usd=float(average_cost),
-        oldest_pending_age_seconds=oldest_age,
-        thresholds=AlertThresholds(
-            error_rate=settings.alert_error_rate_threshold,
-            cost_per_message_usd=settings.alert_cost_per_message_usd,
-            pending_approval_age_seconds=(settings.alert_pending_approval_age_seconds),
-        ),
+    alerts = (
+        []
+        if alert_scope is None
+        else evaluate_alerts(
+            scope=alert_scope,
+            messages=message_count,
+            error_count=error_count,
+            average_cost_per_message_usd=float(average_cost),
+            oldest_pending_age_seconds=oldest_age,
+            thresholds=AlertThresholds(
+                error_rate=settings.alert_error_rate_threshold,
+                cost_per_message_usd=settings.alert_cost_per_message_usd,
+                pending_approval_age_seconds=(
+                    settings.alert_pending_approval_age_seconds
+                ),
+            ),
+        )
     )
     return BrandMetrics(
         tenant_code=tenant_code or "total",
@@ -627,6 +666,7 @@ async def get_analytics_summary(
                 since=since,
                 since_7d=since_7d,
                 settings=settings,
+                alert_scope=tenant,
             )
         total = await _metrics_for_scope(
             connection,
@@ -635,6 +675,7 @@ async def get_analytics_summary(
             since=since,
             since_7d=since_7d,
             settings=settings,
+            alert_scope="total" if tenant_scope is None else None,
         )
     return AnalyticsSummary(
         window=window,
@@ -671,6 +712,7 @@ async def get_customer_analytics(
                 since=since,
                 since_7d=since_7d,
                 settings=settings,
+                alert_scope=tenant,
             )
         total = await _metrics_for_scope(
             connection,
@@ -679,6 +721,7 @@ async def get_customer_analytics(
             since=since,
             since_7d=since_7d,
             settings=settings,
+            alert_scope="total" if tenant_scope is None else None,
         )
         refund_rows = (
             await connection.execute(

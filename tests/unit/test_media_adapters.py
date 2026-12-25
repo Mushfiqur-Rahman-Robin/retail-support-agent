@@ -153,6 +153,44 @@ class TestVisionAdapter:
         image_url = messages[1]["content"][1]["image_url"]["url"]
         assert image_url.startswith("data:image/png;base64,")
 
+    def test_long_reason_is_truncated_without_dropping_verdict(
+        self, make_settings: Any
+    ) -> None:
+        settings = _vision_settings(make_settings)
+        long_reason = "scratches " * 40
+
+        def handler(_request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {
+                                "content": __import__("json").dumps(
+                                    {
+                                        "verdict": "damaged",
+                                        "reason": long_reason,
+                                    }
+                                )
+                            }
+                        }
+                    ]
+                },
+            )
+
+        async def run() -> VisionAssessment:
+            async with httpx.AsyncClient(
+                transport=httpx.MockTransport(handler)
+            ) as client:
+                adapter = OpenAiCompatibleVisionAdapter(settings, client)
+                return await adapter.assess(
+                    content=PNG_BYTES, media_type="image/png", timeout_s=5.0
+                )
+
+        assessment = asyncio.run(run())
+        assert assessment.verdict is VisionVerdict.DAMAGED
+        assert len(assessment.reason) == 200
+
     def test_missing_key_raises_typed_provider_error(self, make_settings: Any) -> None:
         settings = make_settings(
             VISION_API_KEY="",
@@ -255,6 +293,22 @@ class TestMediaSeamsAndSanitization:
                     timeout_s=1.0,
                 )
                 assert result.verdict is VisionVerdict.DAMAGED
+            with failure_seam_session("vision_not_damaged"):
+                result = await assess_image_upload(
+                    _UnusedVision(),
+                    content=PNG_BYTES,
+                    media_type="image/png",
+                    timeout_s=1.0,
+                )
+                assert result.verdict is VisionVerdict.NOT_DAMAGED
+            with failure_seam_session("vision_uncertain"):
+                result = await assess_image_upload(
+                    _UnusedVision(),
+                    content=PNG_BYTES,
+                    media_type="image/png",
+                    timeout_s=1.0,
+                )
+                assert result.verdict is VisionVerdict.UNCERTAIN
             with failure_seam_session("vision_unavailable"):
                 result = await assess_image_upload(
                     _UnusedVision(),

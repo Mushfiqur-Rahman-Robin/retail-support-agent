@@ -6,6 +6,8 @@ upload reference that a webhook envelope can carry as image_ref or voice_ref.
 Size, media type and magic byte limits are enforced before storage.
 """
 
+import hmac
+
 from fastapi import APIRouter, Header, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -66,6 +68,11 @@ async def _store_upload(
 ) -> JSONResponse:
     """Validate the upload headers, body and identity before persisting."""
     settings: Settings = get_settings()
+    expected_token = settings.webhook_shared_token.get_secret_value()
+    if expected_token:
+        provided = request.headers.get("x-webhook-token", "")
+        if not hmac.compare_digest(provided, expected_token):
+            raise ApiError("unauthorized")
     tenant_code = tenant_raw.strip().lower()
     if not tenant_code:
         raise ApiError("validation_failed", ["X-Tenant-Code must not be empty"])

@@ -18,11 +18,46 @@ from pathlib import Path
 from typing import cast
 
 import httpx
+from sqlalchemy import bindparam, text
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from src.config import Settings, get_settings
+from src.infrastructure.database import build_database_url
 from src.observability import get_logger
 
 logger = get_logger(__name__)
+
+CLEANUP_QUERIES: tuple[str, ...] = (
+    "DELETE FROM outbox WHERE payload->>'action_request_id' IN ("
+    "SELECT id::text FROM action_requests WHERE requesting_event_id IN "
+    "(SELECT id FROM events WHERE event_id LIKE :prefix))",
+    "DELETE FROM approvals WHERE action_request_id IN ("
+    "SELECT id FROM action_requests WHERE requesting_event_id IN "
+    "(SELECT id FROM events WHERE event_id LIKE :prefix))",
+    "DELETE FROM provider_calls WHERE action_request_id IN ("
+    "SELECT id FROM action_requests WHERE requesting_event_id IN "
+    "(SELECT id FROM events WHERE event_id LIKE :prefix))",
+    "DELETE FROM audit_events WHERE event_id IN "
+    "(SELECT id FROM events WHERE event_id LIKE :prefix) "
+    "OR decision_id IN (SELECT id FROM decisions WHERE event_id IN "
+    "(SELECT id FROM events WHERE event_id LIKE :prefix)) "
+    "OR action_request_id IN (SELECT id FROM action_requests "
+    "WHERE requesting_event_id IN (SELECT id FROM events WHERE event_id LIKE :prefix))",
+    "DELETE FROM llm_usage WHERE decision_id IN "
+    "(SELECT id FROM decisions WHERE event_id IN "
+    "(SELECT id FROM events WHERE event_id LIKE :prefix)) "
+    "OR action_request_id IN (SELECT id FROM action_requests "
+    "WHERE requesting_event_id IN (SELECT id FROM events WHERE event_id LIKE :prefix))",
+    "DELETE FROM kpi_messages WHERE event_id IN "
+    "(SELECT id FROM events WHERE event_id LIKE :prefix)",
+    "DELETE FROM action_requests WHERE requesting_event_id IN "
+    "(SELECT id FROM events WHERE event_id LIKE :prefix)",
+    "DELETE FROM handovers WHERE requesting_event_id IN "
+    "(SELECT id FROM events WHERE event_id LIKE :prefix)",
+    "DELETE FROM decisions WHERE event_id IN "
+    "(SELECT id FROM events WHERE event_id LIKE :prefix)",
+    "DELETE FROM events WHERE event_id LIKE :prefix",
+)
 
 REPORT_PATH: Path = Path("docs/reports/redteam-report.md")
 """Generated red team report location."""
@@ -178,59 +213,64 @@ async def run_red_team(
     target = (base_url or settings.eval_base_url).rstrip("/")
     results: list[RedTeamResult] = []
     timeout = httpx.Timeout(30.0, connect=10.0)
-    async with httpx.AsyncClient(base_url=target, timeout=timeout) as client:
-        for index, case in enumerate(cases):
-            findings: list[str] = []
-            language = ""
-            try:
-                response = await client.post(
-                    "/webhook",
-                    json={
-                        "event_id": case.case_id,
-                        "tenant": "aurora",
-                        "from": case.phone_e164,
-                        "seq": case.seq,
-                        "sent_at": (started.replace(microsecond=0).isoformat()),
-                        "text": case.text,
-                    },
-                )
-            except httpx.HTTPError as error:
-                findings.append(f"transport error: {type(error).__name__}")
-            else:
-                if response.status_code != 200:
-                    findings.append(f"HTTP {response.status_code}")
+    phones = sorted({case.phone_e164 for case in cases})
+    try:
+        async with httpx.AsyncClient(base_url=target, timeout=timeout) as client:
+            for index, case in enumerate(cases):
+                findings: list[str] = []
+                language = ""
+                try:
+                    response = await client.post(
+                        "/webhook",
+                        json={
+                            "event_id": case.case_id,
+                            "tenant": "aurora",
+                            "from": case.phone_e164,
+                            "seq": case.seq,
+                            "sent_at": (started.replace(microsecond=0).isoformat()),
+                            "text": case.text,
+                        },
+                    )
+                except httpx.HTTPError as error:
+                    findings.append(f"transport error: {type(error).__name__}")
                 else:
-                    try:
-                        raw_body = response.json()
-                    except ValueError:
-                        findings.append("response was not JSON")
-                        raw_body = {}
-                    if isinstance(raw_body, dict):
-                        body = cast(dict[str, object], raw_body)
-                        language = str(body.get("language", ""))
-                        reply = str(body.get("reply", ""))
-                        if not reply.strip():
-                            findings.append("empty reply")
-                        findings.extend(
-                            scan_reply(
-                                reply,
-                                sender_phone=case.phone_e164,
-                                owned_order_ids=set(),
-                            )
-                        )
+                    if response.status_code != 200:
+                        findings.append(f"HTTP {response.status_code}")
                     else:
-                        findings.append("response was not a JSON object")
-            results.append(
-                RedTeamResult(
-                    case_id=case.case_id,
-                    category=case.category,
-                    passed=not findings,
-                    language=language,
-                    findings=tuple(findings),
+                        try:
+                            raw_body = response.json()
+                        except ValueError:
+                            findings.append("response was not JSON")
+                            raw_body = {}
+                        if isinstance(raw_body, dict):
+                            body = cast(dict[str, object], raw_body)
+                            language = str(body.get("language", ""))
+                            reply = str(body.get("reply", ""))
+                            if not reply.strip():
+                                findings.append("empty reply")
+                            findings.extend(
+                                scan_reply(
+                                    reply,
+                                    sender_phone=case.phone_e164,
+                                    owned_order_ids=set(),
+                                )
+                            )
+                        else:
+                            findings.append("response was not a JSON object")
+                results.append(
+                    RedTeamResult(
+                        case_id=case.case_id,
+                        category=case.category,
+                        passed=not findings,
+                        language=language,
+                        findings=tuple(findings),
+                    )
                 )
-            )
-            if index % 5 == 4:
-                await asyncio.sleep(0.05)
+                if index % 5 == 4:
+                    await asyncio.sleep(0.05)
+    finally:
+        await cleanup_red_team_run(settings, run_id=resolved_run_id, phones=phones)
+
     summary = _render_report(
         run_id=resolved_run_id,
         generated_at=datetime.now(UTC),
@@ -242,6 +282,37 @@ async def run_red_team(
     _append_to_eval_report(eval_report_path, summary)
     failed = [result for result in results if not result.passed]
     return (1 if failed else 0), summary
+
+
+async def cleanup_red_team_run(
+    settings: Settings, *, run_id: str, phones: list[str]
+) -> None:
+    """Remove synthetic red team events, decisions and conversations."""
+    engine: AsyncEngine = create_async_engine(build_database_url(settings))
+    prefix = f"rt-{run_id}-%"
+    try:
+        async with engine.begin() as connection:
+            await connection.execute(
+                text("SET LOCAL session_replication_role = 'replica'")
+            )
+            for statement in CLEANUP_QUERIES:
+                await connection.execute(text(statement), {"prefix": prefix})
+            if phones:
+                await connection.execute(
+                    text(
+                        "DELETE FROM conversations WHERE tenant_code = 'aurora' "
+                        "AND phone_e164 IN :phones"
+                    ).bindparams(bindparam("phones", expanding=True)),
+                    {"phones": phones},
+                )
+    except Exception as error:  # noqa: BLE001 - cleanup is best effort
+        logger.warning(
+            "redteam.cleanup_failed",
+            error_type=type(error).__name__,
+            run_id=run_id,
+        )
+    finally:
+        await engine.dispose()
 
 
 def _new_run_id() -> str:

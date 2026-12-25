@@ -13,7 +13,7 @@ Configurable thresholds with a visible warning state on the analytics page and s
 
 - [x] Threshold config: error rate, cost per message, pending approval age. Evidence: Settings alert_error_rate_threshold 0.05, alert_cost_per_message_usd 0.005, alert_pending_approval_age_seconds 3600, .env.example placeholders, src/observability/alerts.py evaluate_alerts, tests/unit/test_alerts.py, tests/unit/test_config.py defaults
 - [x] Page warning state and alert log lines. Evidence: src/observability/analytics.py attaches AlertItem lists to brand and total metrics, logger.warning analytics.alert emits structured lines, frontend/templates/analytics.html renders Warning banners with data-alert-code, frontend/static/style.css warning styles, tests/integration/test_analytics.py page assertion
-- [x] Tests for threshold crossings. Evidence: tests/unit/test_alerts.py no-alert, all three crossings, log capture and zero-message cases, tests/integration/test_analytics.py default error-rate alert and configured cost plus pending-age thresholds, ED-51
+- [x] Tests for threshold crossings. Evidence: tests/unit/test_alerts.py no-alert, all three crossings, log capture and zero-message cases, tests/integration/test_analytics.py default error-rate alert, distinct failed message rate under excess failed calls, configured cost plus pending-age thresholds and tenant scoped total duplicate suppression, ED-51
 
 ## Definition of Done
 - [x] All subticket checkboxes checked with evidence

@@ -44,6 +44,17 @@ class TestModuleBoundaries:
         assert 'sh -c \'if [ "$${SEED_INGEST_ON_START:-true}" != "false" ];' in compose
         assert 'SEED_INGEST_ON_START: "${SEED_INGEST_ON_START:-true}"' in compose
 
+    def test_nginx_caps_media_uploads_and_rate_limits_media_route(self) -> None:
+        site = (ROOT / "deploy" / "nginx" / "retail-support-agent.conf").read_text(
+            encoding="utf-8"
+        )
+        zone = (ROOT / "deploy" / "nginx" / "rate-limit.conf").read_text(
+            encoding="utf-8"
+        )
+        assert "client_max_body_size 2m;" in site
+        assert "limit_req zone=media_zone" in site
+        assert "zone=media_zone:10m" in zone
+
     def test_dev_compose_sets_the_seed_ingest_flag_and_uvicorn_app_exists(
         self,
     ) -> None:
