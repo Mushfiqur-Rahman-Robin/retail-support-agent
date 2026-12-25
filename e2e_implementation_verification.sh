@@ -366,6 +366,12 @@ if [[ "$PY_PROJECT" -eq 1 ]]; then
   fi
   if dir_exists tests && [[ -n "$(find tests -maxdepth 3 -name 'test_*.py' 2>/dev/null | head -1)" ]] && command -v pytest >/dev/null 2>&1; then
     if pytest -q >/dev/null 2>&1; then report PASS "[test-runner] pytest (coverage gate from pyproject)"; else report FAIL "[test-runner] pytest" "(run: pytest)"; fi
+    CORE_COVERAGE_MODULES='src/workers/*,src/staff/*,src/agents/handlers/refund.py,src/infrastructure/action_repository.py,src/infrastructure/payments_adapter.py,src/domain/language.py,src/domain/phone.py,src/domain/confirmation.py,src/observability/masking.py,src/config/settings.py'
+    if command -v coverage >/dev/null 2>&1 && file_exists .coverage; then
+      if coverage report --include="$CORE_COVERAGE_MODULES" --fail-under=85 >/dev/null 2>&1; then report PASS "[test-runner] core money and identity coverage >= 85%"; else report FAIL "[test-runner] core money and identity coverage below 85%" "(run: coverage report --include=\"$CORE_COVERAGE_MODULES\" --fail-under=85)"; fi
+    else
+      report SKIP "[test-runner] coverage CLI or .coverage missing for core coverage gate"
+    fi
   else
     report SKIP "[test-runner] no test files yet (documentation phase)"
   fi
