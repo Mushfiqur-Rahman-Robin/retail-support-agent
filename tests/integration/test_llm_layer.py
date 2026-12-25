@@ -474,7 +474,10 @@ class TestEmbeddingsAdapter:
 
         def handler(request: httpx.Request) -> httpx.Response:
             assert "batchEmbedContents" in str(request.url)
-            assert request.headers["x-goog-api-key"] == "integration-placeholder-key"
+            assert (
+                request.headers["x-goog-api-key"]
+                == settings.gemini_api_key.get_secret_value()
+            )
             return httpx.Response(
                 200,
                 json={
