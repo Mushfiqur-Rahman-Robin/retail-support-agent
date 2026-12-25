@@ -6,7 +6,7 @@
 #
 set -euo pipefail
 
-ENV_FILE="${1:-.env.production}"
+ENV_FILE="${1:-.env}"
 if [[ ! -f "${ENV_FILE}" ]]; then
     echo "[check-env] ${ENV_FILE} not found" >&2
     exit 1
@@ -18,7 +18,6 @@ REQUIRED_KEYS=(
     POSTGRES_DB
     REDIS_URL
     DEFAULT_LLM_PROVIDER
-    OPENROUTER_API_KEY
     OPENROUTER_MODEL
     GEMINI_API_KEY
     GEMINI_MODEL
@@ -36,6 +35,15 @@ for key in "${REQUIRED_KEYS[@]}"; do
         missing=1
     fi
 done
+
+# Either the primary OpenRouter key or the fallback credential satisfies the
+# provider requirement; both are accepted, neither value is ever printed.
+if grep -qE "^OPENROUTER_(FALLBACK_)?API_KEY=..*" "${ENV_FILE}"; then
+    echo "[check-env] OPENROUTER API credential: present"
+else
+    echo "[check-env] OPENROUTER API credential: MISSING (set OPENROUTER_API_KEY or OPENROUTER_FALLBACK_API_KEY)"
+    missing=1
+fi
 
 if [[ "${missing}" -ne 0 ]]; then
     echo "[check-env] FAIL: fill the missing keys in ${ENV_FILE} (values never printed)" >&2

@@ -138,6 +138,7 @@ class Settings(BaseSettings):
     # --- LLM layer (model agnostic per U-01, ED-07) -------------------------
     default_llm_provider: LlmProvider
     openrouter_api_key: SecretStr = SecretStr("")
+    openrouter_fallback_api_key: SecretStr = SecretStr("")
     openrouter_model: str = ""
     openrouter_base_url: str = ""
     gemini_api_key: SecretStr = SecretStr("")
@@ -324,10 +325,10 @@ class Settings(BaseSettings):
             LlmProvider.OPENROUTER,
             LlmProvider.GEMINI,
         }:
-            if not self.openrouter_api_key.get_secret_value():
+            if not self.openrouter_api_key_values:
                 raise ValueError(
-                    "OPENROUTER_API_KEY is required for the OpenRouter "
-                    "primary/fallback pair (ED-07)"
+                    "OPENROUTER_API_KEY (or OPENROUTER_FALLBACK_API_KEY) is "
+                    "required for the OpenRouter primary/fallback pair (ED-07, ED-55)"
                 )
             if not self.openrouter_model:
                 raise ValueError(
@@ -414,6 +415,22 @@ class Settings(BaseSettings):
     def staff_users(self) -> tuple[StaffUserSpec, ...]:
         """The parsed staff identities, typed and startup validated (ED-25)."""
         return self._staff_users
+
+    @property
+    def openrouter_api_key_values(self) -> tuple[str, ...]:
+        """Return the configured OpenRouter keys in fallback rotation order.
+
+        The primary key is tried first. When it is empty or rejected for an
+        authentication or quota reason the optional fallback credential from
+        OPENROUTER_FALLBACK_API_KEY is used without changing the provider or
+        model identity (ED-55).
+        """
+        keys: list[str] = []
+        for secret in (self.openrouter_api_key, self.openrouter_fallback_api_key):
+            value = secret.get_secret_value()
+            if value and value not in keys:
+                keys.append(value)
+        return tuple(keys)
 
     @property
     def resolved_openrouter_base_url(self) -> str:

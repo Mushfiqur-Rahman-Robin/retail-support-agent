@@ -10,7 +10,7 @@ Tick only with evidence (file, commit, or test path). Every task maps to exactly
 
 ## Day 1: foundations and data
 
-- [x] **CFG-1** Config module: typed settings for every key in SPEC Section 18, no env reads elsewhere (t-v1-config). Evidence: src/config/settings.py, tests/unit/test_config.py 51 passed, ED-41.
+- [x] **CFG-1** Config module: typed settings for every key in SPEC Section 18, no env reads elsewhere (t-v1-config). Evidence: src/config/settings.py, tests/unit/test_config.py 53 passed, ED-41, ED-55.
 - [x] **DATA-1** Schema and migrations: all SPEC Section 6 tables with constraints, tenant scoping, audit append only, outbox and autovacuum parameters (t-v1-data-layer). Evidence: src/alembic/versions/0001_initial_schema.py, tests/integration/test_constraints.py, tests/integration/test_migrations.py.
 - [x] **SEED-1** Seed copy, provenance note, ingestion pipeline, cleaning report with verified counts (185 raw rows, 1 exact duplicate, 1 negative total, 1 impossible date, 27 raw missing-status rows) (t-v1-seed-ingestion). Evidence: data/seed, data/seed-provenance note in RUNBOOK Section 12, docs/reports/data-cleaning-report.md, tests/unit/test_ingestion.py 31 passed, ED-40 amendment.
 - [x] **WEB-1** Webhook: validation, dedup with collision rejection, conversation ordering with reorder window and seq reset, identity normalization, contentless pre-screen (t-v1-webhook-intake). Evidence: src/api/main.py, src/agents/supervisor.py, src/infrastructure/intake_repository.py, tests/integration/test_webhook.py 25 passed, tests/unit/test_intake.py 30 passed.
@@ -32,7 +32,7 @@ Tick only with evidence (file, commit, or test path). Every task maps to exactly
 
 - [x] **EVL-1** Evaluation suite: 39 cases over HTTP, failure seam, report generation (t-v1-eval). Evidence: src/eval, docs/reports/eval-report.md (39/39, avg cost USD 0.000000 in the final provider quota fallback run, p95 5759.5 ms), tests/unit/test_eval.py 20 passed, ED-44.
 - [x] **LOD-1** Load test: Locust scenarios with duplicates, out-of-order mix, approval race, invariant checks, report (t-v1-load). Evidence: load/, docs/reports/load-test-report.md (50 users, 3279 requests, p95 4100 ms, p99 5600 ms, 18.0% duplicates, 10.4% late out-of-order, all invariants PASS), ED-47, ED-49, ED-50.
-- [ ] **REL-1** Release: CI v2 eval gate, image publish, live deploy, rollback drill (t-v1-release).
+- [ ] **REL-1** Release: CI v2 eval gate, image publish, live deploy, rollback drill (t-v1-release). Blocked on owner gates: VPS host, DNS, TLS, repository OpenRouter secret and live deploy and rollback drill.
 - [x] **CMP-1** Companion deliverables: SCALING.md, CODE_REVIEW.md, TEAM_PLAN.md, RELEASE_NOTES.md, POSTMORTEM.md (t-v1-companion). Evidence: docs/SCALING.md, docs/CODE_REVIEW.md, docs/TEAM_PLAN.md, docs/RELEASE_NOTES.md, docs/POSTMORTEM.md, docs/VIDEO_SCRIPT.md.
 - [x] **RDM-1** README verified on a fresh clone under 10 minutes, demo page polish, video script (t-v1-readme-demo). Evidence: fresh clone commit 6380e3b, 50 second quickstart, pytest 506 passed 1 skipped, eval 39/39, redteam 15/15, load exit 0 (3279 requests, p95 4100 ms, p99 5600 ms), mkdocs strict pass, docs/VIDEO_SCRIPT.md.
 

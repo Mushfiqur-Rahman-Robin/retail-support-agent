@@ -963,14 +963,14 @@ What the final delivery must contain:
 
 | Item | Owner | Status |
 |---|---|---|
-| Git repository with commit history, README that runs it in under 10 minutes | Engineering (README), product owner (review) | Pending |
-| Live URL stays up after delivery | Product owner hosts, engineering provides deploy and rollback | Pending |
-| Evaluation and load test reports | Engineering | Pending |
-| Companion deliverables (SCALING, CODE_REVIEW, TEAM_PLAN, RELEASE_NOTES, POSTMORTEM) | Engineering | Pending |
-| Walkthrough video of 5 minutes or less showing the running system and one failure case | Product owner records, engineering provides the demo script | Pending |
-| Ability to explain and change every part of the work | Engineering (README, docs depth, walkthrough readiness), product owner attests | Pending |
-| AI tooling disclosure (docs/AI_TOOLING.md) | Engineering drafts, product owner reviews | Pending |
-| No keys or real personal data committed | Engineering, verified by scan and history check | Pending |
+| Git repository with commit history, README that runs it in under 10 minutes | Engineering (README), product owner (review) | Done, fresh clone verified on 2026-12-25 and docs refreshed 2026-12-26 |
+| Live URL stays up after delivery | Product owner hosts, engineering provides deploy and rollback | Pending owner gate: VPS, DNS, TLS and repository secrets |
+| Evaluation and load test reports | Engineering | Done, committed under docs/reports/ |
+| Companion deliverables (SCALING, CODE_REVIEW, TEAM_PLAN, RELEASE_NOTES, POSTMORTEM) | Engineering | Done |
+| Walkthrough video of 5 minutes or less showing the running system and one failure case | Product owner records, engineering provides the demo script | Pending owner action, script committed at docs/VIDEO_SCRIPT.md |
+| Ability to explain and change every part of the work | Engineering (README, docs depth, walkthrough readiness), product owner attests | Engineering docs complete, owner walkthrough pending |
+| AI tooling disclosure (docs/AI_TOOLING.md) | Engineering drafts, product owner reviews | Draft complete through 2026-12-26, owner review pending |
+| No keys or real personal data committed | Engineering, verified by scan and history check | Done for tracked files, one U-19 history phrase rewrite remains an owner gate |
 
 The walkthrough video file is authored by the product owner outside the repository documentation set. The AI tooling disclosure lives in the repository at docs/AI_TOOLING.md.
 

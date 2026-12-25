@@ -40,6 +40,7 @@ COMPOSE_DEV_DEFAULTS: dict[str, str] = {
     # involved (the same placeholders CI exports).
     "DEFAULT_LLM_PROVIDER": "openrouter",
     "OPENROUTER_API_KEY": "integration-placeholder-key",
+    "OPENROUTER_FALLBACK_API_KEY": "integration-placeholder-key",
     "OPENROUTER_MODEL": "google/gemini-2.5-flash-lite",
     "GEMINI_API_KEY": "integration-placeholder-key",
     "GEMINI_MODEL": "gemini-3.1-flash-lite",
@@ -233,6 +234,22 @@ def applied_schema() -> None:
     """Apply migrations once per session, honestly skipped without the stack."""
     for key, value in COMPOSE_DEV_DEFAULTS.items():
         os.environ.setdefault(key, value)
+    # Provider tests must stay hermetic even when the developer shell or the
+    # repository .env holds real credentials. Force inert placeholders and
+    # clear optional provider keys for the whole integration session.
+    for key in (
+        "OPENROUTER_API_KEY",
+        "OPENROUTER_FALLBACK_API_KEY",
+        "GEMINI_API_KEY",
+    ):
+        os.environ[key] = "integration-placeholder-key"
+    for key in (
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "VISION_API_KEY",
+        "ASR_API_KEY",
+    ):
+        os.environ[key] = ""
     get_settings.cache_clear()
     repository_root = Path(__file__).resolve().parents[2]
     alembic_config = Config(str(repository_root / "alembic.ini"))

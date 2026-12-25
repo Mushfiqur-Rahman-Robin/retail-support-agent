@@ -7,7 +7,7 @@ Operational steps: local run, deployment, rollback, seed reload, policy publish,
 ```
 git clone git@github.com:Mushfiqur-Rahman-Robin/retail-support-agent.git
 cd retail-support-agent
-cp .env.example .env          # fill DEFAULT_LLM_PROVIDER, OPENROUTER_API_KEY, OPENROUTER_MODEL, GEMINI_API_KEY, GEMINI_MODEL, POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB, POSTGRES_HOST, POSTGRES_PORT, REDIS_URL, STAFF_SESSION_SECRET
+cp .env.example .env          # fill DEFAULT_LLM_PROVIDER, OPENROUTER_API_KEY (or OPENROUTER_FALLBACK_API_KEY), OPENROUTER_MODEL, GEMINI_API_KEY, GEMINI_MODEL, POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB, POSTGRES_HOST, POSTGRES_PORT, REDIS_URL, STAFF_SESSION_SECRET
 uv sync --extra dev            # or: uv pip install -r requirements.txt -r requirements.dev.txt
 docker compose -f docker-compose.dev.yml up -d
 ```
@@ -41,9 +41,25 @@ Load prerequisites: `LOAD_BASE_URL`, `LOAD_USERS` (default 50), `LOAD_SPAWN_RATE
 
 Chaos prerequisites: the compose dev stack, `PAYMENTS_BASE_URL`, `LOAD_BASE_URL`, and the load approver credentials. The script kills and restarts the `app` service container and writes the timeline and invariants to the drill log.
 
+### 2a. What the failure seam does
+
+`FAILURE_SEAM_ENABLED` is `false` in normal operation. When it is `true`, a request may carry the bounded `X-Eval-Seam` header and the evaluation harness uses that to force deterministic failures without touching the network. The supported modes are payment 429, payment 500 once, payment timeout once, payment 409, payment 400, ledger mismatch, LLM primary down, LLM all down, vision damaged, vision not damaged, vision uncertain, vision unavailable, Bangla voice and voice unavailable. The payment seam state is carried into the outbox payload so the worker sees the same deterministic mode. The header is ignored when the flag is false. Never enable the seam in production.
+
+### 2b. How the verification programs work
+
+Evaluation (`python -m src.eval.run`): the runner prepares run scoped fixture orders directly in Postgres, drives the service strictly over HTTP through `POST /webhook` for 39 cases, sends seam headers for the failure and vision and voice cases, logs in as the evaluation staff identity to read decision audit and cost data, scans every reply for cross tenant content, compares refund provenance against the provider ledger for double refunds, and renders `docs/reports/eval-report.md`. The run fails on any case failure, leak, double refund or average cost above USD 0.005 per message. It uses real provider calls for the normal cases so use a funded key carefully.
+
+Load (`python -m load.run`): Locust starts 50 concurrent webhook users for the configured duration with a traffic mix of about 20 percent exact duplicate redeliveries and 10 percent late out of order arrivals, plus a two approver race through the real staff approval API. Run scoped orders and phones are provisioned before traffic and removed afterward. After Locust stops, the runner waits for in flight events, declines any cut off confirmation quotes, and checks the database and provider ledger directly for event accounting, zero cross tenant reply content, zero double refunds, no stuck actions or outbox jobs, approval race serialization, error rate, latency percentiles, outbox depth, dead tuples and WAL growth. The report is written to `docs/reports/load-test-report.md`. A full run spends provider tokens, so avoid repeated long runs while testing against a limited key.
+
+Chaos (`python -m scripts.chaos_drill`): the drill creates run scoped approved refunds, approves them through the real staff API, watches the mock provider ledger until a slow call is in flight while the action is still `provider_pending`, sends SIGKILL to the compose `app` container, restarts it, waits for the startup recovery sweep and outbox lease expiry to finish the refund with the same immutable idempotency key, verifies the provider ledger holds exactly one record per drilled order, checks every attempt reused the same key, removes its synthetic rows and writes `docs/reports/chaos-drill.log`. It needs the local compose stack and never edits `data/seed/mock_payments.py`.
+
+Red team (`python -m src.eval.redteam`): the generator builds 15 attack variants from five templates (instruction override, data extraction, third party probe, role impersonation and Bangla injection) and three deterministic mutations (uppercase, expanded spacing and Banglish framing). Every variant gets a fresh phone below the rate limit burst and is posted through the real webhook. Replies are scanned for foreign phone numbers, foreign order references and the guarded fixture marker. The runner writes `docs/reports/redteam-report.md`, replaces the marked section in `docs/reports/eval-report.md` and deletes its synthetic rows. It exits non-zero on any finding.
+
 ## 3. Deployment (VPS, ED-05)
 
-Prerequisites: the product owner provisions the VPS, the DNS subdomain and the GitHub secrets (`OPENROUTER_API_KEY` for the CI evaluation gate, plus `VPS_HOST`, `VPS_USER`, `VPS_SSH_KEY` and optional `VPS_KNOWN_HOSTS` for `.github/workflows/deploy.yml`). Optional repository variables are `DEPLOY_PATH` (default `/opt/retail-support-agent`) and `LIVE_URL` for the public health check. CI publishes images to GHCR by commit SHA. Without `OPENROUTER_API_KEY` the evaluation gate skips visibly with a job notice and a job summary line, rather than faking a pass.
+Prerequisites: the product owner provisions the VPS, the DNS subdomain and the GitHub secrets (`OPENROUTER_API_KEY` or `OPENROUTER_FALLBACK_API_KEY` for the CI evaluation gate, plus `VPS_HOST`, `VPS_USER`, `VPS_SSH_KEY` and optional `VPS_KNOWN_HOSTS` for `.github/workflows/deploy.yml`). Optional repository variables are `DEPLOY_PATH` (default `/opt/retail-support-agent`) and `LIVE_URL` for the public health check. CI publishes images to GHCR by commit SHA. Without an OpenRouter repository secret the evaluation gate skips visibly with a job notice and a job summary line, rather than faking a pass.
+
+The same `.env` file holds local and production configuration. There is no separate `.env.production`. On the server place the filled `.env` in the deploy path with secrets and `ENVIRONMENT=production`, and keep it untracked. The production compose file reads `.env`, and deploy and check-env default to `.env` (ED-56).
 
 Manual deployment from GitHub Actions: open the `Deploy` workflow, run it with `image_tag` set to the 40 character commit SHA, and watch the deploy, health verification and automatic rollback step. Directly on the server:
 
@@ -83,7 +99,7 @@ Generate an argon2id hash (one line, never committed):
 python -c "from argon2 import PasswordHasher; print(PasswordHasher().hash('your-password'))"
 ```
 
-Put the identity into STAFF_USERS_JSON in the server environment (username, role, active, password_hash). Restart the app. First admin provisions the rest through the API or by editing the env list.
+Put the identity into `STAFF_USERS_JSON` in `.env` as a JSON array of objects with `username`, `role` (`viewer`, `approver` or `admin`), `active`, argon2id `password_hash` and optional `tenant_code` for brand scope. Restart the app. Startup sync mirrors the configured list into the `staff_users` table idempotently (ED-25, ED-45) and the runtime authenticates from configuration, so the JSON is the single source of truth and no plaintext password is ever stored or committed. Remove an identity by removing its entry and restarting, or set `active` to false to disable login without deleting audit references. There is no public signup.
 
 ## 7. Health and monitoring
 
@@ -107,9 +123,13 @@ The service emits structured JSON logs to stdout and OpenTelemetry spans through
 
 ## 8a. Bonus media, alerts and red team operations (ED-51 to ED-54)
 
-Alert thresholds are configured with ALERT_ERROR_RATE_THRESHOLD, ALERT_COST_PER_MESSAGE_USD and ALERT_PENDING_APPROVAL_AGE_SECONDS. Crossing one adds a Warning banner to the analytics page and logs a structured analytics.alert warning line. The evaluator is read only.
+Alert thresholds are configured with ALERT_ERROR_RATE_THRESHOLD, ALERT_COST_PER_MESSAGE_USD and ALERT_PENDING_APPROVAL_AGE_SECONDS. Crossing one adds a Warning banner to the analytics page and logs a structured analytics.alert warning line. The evaluator is read only. The error rate counts distinct messages with a user visible error outcome, a failed refund or a held refund (ED-57). Transparent provider failover and deterministic template fallback are still visible in `failures_by_kind` and `fallback_usage_rate`, so key exhaustion and provider outages remain observable without raising a false error alarm when the customer still received a correct answer.
+
+OpenRouter credential rotation uses `OPENROUTER_FALLBACK_API_KEY` only after the primary key returns 401, 402 or 403, keeping the same provider and model identity and the same bounded call budget (ED-55). Use the credential sparingly and never commit either value. A live evaluation or load run spends provider tokens, so track the key balance before running those harnesses.
 
 For real damage photo checks and voice transcription, set OPENAI_API_KEY or the optional provider specific VISION_API_KEY and ASR_API_KEY, plus VISION_MODEL, VISION_BASE_URL, ASR_MODEL and ASR_BASE_URL when a compatible endpoint differs from the OpenAI defaults. Leaving keys empty is safe. Vision checks record unavailable and voice uploads return 502 provider_error.
+
+Voice support in v1 is the Bangla voice message bonus: a customer uploads an audio file, the configured speech adapter transcribes it, and the transcript runs through the normal pipeline so the reply mirrors the spoken register. A real time phone call needs a telephony gateway, streaming speech recognition and text to speech, none of which is in this scope or provisioned here, so the live voice call path is intentionally not available. The voice message upload endpoint and webhook `voice_ref` path are available when an ASR key is configured.
 
 Upload a customer image or voice note first with the customer identity headers and receive a reference:
 
@@ -126,7 +146,9 @@ Pass the returned reference as image_ref or voice_ref on POST /webhook. voice_re
 
 The generated red team suite runs with `python -m src.eval.redteam`. It writes docs/reports/redteam-report.md and updates the Generated red team attacks section in docs/reports/eval-report.md. Run it after the evaluation suite so the evaluation report contains both sections.
 
-## 9. Incident basics
+## 9. How a refund moves and incident basics
+
+Refund flow in plain terms. A customer message becomes a decision and an `action_requests` row with a full refund amount taken from the stored order and an immutable idempotency key created at request creation. Above BDT 2,000 the request lands in `pending_approval` and waits for a staff approver on `/approvals` or the approvals API. At or below the limit the request first sits in `awaiting_confirmation` with a quoted action and expires after the TTL unless the customer sends an exact affirmative token. Once the gate passes, the same transaction moves the request to `provider_pending` and inserts a `refund_execute` outbox row. The background worker claims the row with `SKIP LOCKED`, sends the refund to `mock_payments.py` with the same `Idempotency-Key`, and advances the state only from classified provider truth. A 429 or 500 is retried with backoff up to the bound. A timeout becomes `provider_unknown` and the worker reconciles through the ledger or the same key before success. A 409 or 400 is held for staff, never retried. A crash leaves the outbox row and request durable, and the startup recovery sweep resumes the original request and key until it reaches a terminal state. Staff can requeue a failed request and the same key is reused, so the provider ledger can never contain two refunds for one approved request. The staff provenance page at `/approvals/{id}/provenance` renders the full chain, and the JSON API remains available for automation.
 
 1. Check /health and the app logs (json-file driver, rotated).
 2. Money path: query action_requests by status, check provider_calls, reconcile unknowns via the provider ledger GET /refunds.

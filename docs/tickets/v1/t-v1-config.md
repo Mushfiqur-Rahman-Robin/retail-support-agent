@@ -15,8 +15,8 @@ One typed settings module that reads the environment once. Feature code never to
 - [x] Every SPEC Section 18 key present with its default, required keys marked required, plus the ED-41 and ED-43 extension keys (APP_REVISION, OTEL_EXPORTER_OTLP_HEADERS) and the derived fast and deep LLM timeouts. (tests/unit/test_config.py::TestDefaults, ::TestRequiredKeysFailFast, ::TestProviderSelectionAndTimeouts)
 - [x] Parsed staff list model (STAFF_USERS_JSON) with argon2 hash fields (ED-25). (src/config/settings.py::StaffUserSpec, tests/unit/test_config.py::TestStaffUsersJson)
 - [x] Pricing table model for LLM providers with verified_date (ED-07). (src/config/pricing.py, rates verified against the published provider pricing on 2026-12-25, tests/unit/test_config.py::TestPricing)
-- [x] .env.example updated to match the final key set exactly, placeholders inert. (verified key for key by tests/unit/test_config.py::TestEnvExampleAlignment, no edit needed, the committed template already matched)
-- [x] Tests: required-key failure messages, defaults, staff list parsing, pricing math. (tests/unit/test_config.py, 51 passed)
+- [x] .env.example updated to match the final key set exactly, placeholders inert. (verified key for key by tests/unit/test_config.py::TestEnvExampleAlignment, OpenRouter fallback key placeholder added with ED-55, single .env convention noted with ED-56)
+- [x] Tests: required-key failure messages, defaults, staff list parsing, pricing math. (tests/unit/test_config.py, 53 passed)
 
 ## Out of scope
 - Reading the config into feature modules (each module's ticket).
@@ -26,7 +26,7 @@ One typed settings module that reads the environment once. Feature code never to
 - Empty REDIS_URL in tests: cache layer disabled mode (EC-F-07 path).
 
 ## Verification
-- [x] pytest tests/unit/test_config.py green. (51 passed, 2026-12-25)
+- [x] pytest tests/unit/test_config.py green. (53 passed, 2026-12-26)
 - [x] Importing settings twice returns the same object (cached). (tests/unit/test_config.py::TestCachedSettings::test_get_settings_returns_the_same_object)
 
 ## Definition of Done

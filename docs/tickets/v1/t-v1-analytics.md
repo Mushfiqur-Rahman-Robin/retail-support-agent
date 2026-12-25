@@ -13,10 +13,11 @@ Complete audit and KPI wiring for every path, the staff analytics page and summa
 
 - [x] Audit writes on every decision, money transition, staff action, login, policy publish (same transaction). Evidence: src/agents/supervisor.py, src/infrastructure/audit_repository.py, staff and policy audit tests
 - [x] Provenance endpoints: GET /api/v1/refunds/{id}/provenance, GET /api/v1/decisions/{id}/audit (viewer+). Evidence: src/api/analytics_routes.py, src/observability/analytics.py, tests/integration/test_analytics.py::TestProvenanceAndDecisionAudit
+- [x] Human readable refund provenance page at /approvals/{id}/provenance for viewer+ with tenant scoping and audited not found behavior, keeping the JSON API for automation (ED-58). Evidence: src/api/page_routes.py provenance_page, frontend/templates/provenance.html, frontend/templates/approvals.html provenance links, tests/integration/test_analytics.py::TestProvenanceAndDecisionAudit::test_provenance_page_renders_the_chain_and_is_scoped
 - [x] Analytics summary API: per tenant and total aggregates per SPEC 15.3 (latency percentiles, cost, spend by model, monthly projection, failures, approvals with age, cache hit rate, fallback usage). Evidence: src/api/analytics_routes.py, src/observability/analytics.py, tests/integration/test_analytics.py::TestAnalyticsSummary. global ingestion report is restricted to group-scope staff, brand-scoped staff receive 403 on the API and no global rows on the page
 - [x] Per customer drilldown (admin). Evidence: src/observability/analytics.py, tests/integration/test_analytics.py::TestCustomerDrilldown
 - [x] Analytics page (Jinja2): per brand cards and total, ingestion report only for group-scope staff, no alerting in v1 (ED-14). Evidence: frontend/templates/analytics.html, src/api/page_routes.py, tests/integration/test_analytics.py::TestAnalyticsPage
-- [x] Tests: aggregates math on seeded KPI rows, percentile correctness, role gates, provenance completeness for a refund chain. Evidence: tests/integration/test_analytics.py (9 tests)
+- [x] Tests: aggregates math on seeded KPI rows, percentile correctness, role gates, provenance completeness for a refund chain. Evidence: tests/integration/test_analytics.py (13 tests)
 
 ## Out of scope
 - Alerts (bonus, ED-14). Grafana (ED-12).

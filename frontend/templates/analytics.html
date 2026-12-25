@@ -1,41 +1,146 @@
 {% extends "base.html" %}
 {% block content %}
-<section class="card">
-  <h1>Analytics</h1>
-  <p class="muted">
-    Signed in as {{ principal.username }} ({{ principal.role.value }}).
-    Window {{ summary.window }}.
-  </p>
-  {% if summary.total.alerts %}
-  <div class="alert-banner" role="alert">
+<div class="page-header page-header--split">
+  <div>
+    <p class="eyebrow">Operations</p>
+    <h1>Analytics</h1>
+    <p class="page-subtitle">Signed in as {{ principal.username }} ({{ principal.role.value }}). Window {{ summary.window }}.</p>
+  </div>
+  <div class="header-actions">
+    <nav class="segmented" aria-label="Analytics window">
+      <a class="segment{% if window == '24h' %} is-active{% endif %}" href="/analytics?window=24h"{% if window == '24h' %} aria-current="page"{% endif %}>24h</a>
+      <a class="segment{% if window == '7d' %} is-active{% endif %}" href="/analytics?window=7d"{% if window == '7d' %} aria-current="page"{% endif %}>7d</a>
+      <a class="segment{% if window == '30m' %} is-active{% endif %}" href="/analytics?window=30m"{% if window == '30m' %} aria-current="page"{% endif %}>30m</a>
+    </nav>
+    <a class="btn btn-secondary" href="/approvals">Approvals</a>
+  </div>
+</div>
+
+{% if summary.total.alerts %}
+<div class="alert-banner alert-banner--top" role="alert">
+  <span class="alert-icon" aria-hidden="true">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 8v5m0 3.2h.01M10.3 4.8 3.6 17.2A1.8 1.8 0 0 0 5.2 20h13.6a1.8 1.8 0 0 0 1.6-2.8L13.7 4.8a2 2 0 0 0-3.4 0Z" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  </span>
+  <div class="alert-copy">
     <strong>Warning</strong>
+    <span class="alert-sub">One or more thresholds need attention.</span>
+  </div>
+  <div class="alert-pills">
     {% for alert in summary.total.alerts %}
     <span class="alert-item" data-alert-code="{{ alert.code }}">{{ alert.message }}</span>
     {% endfor %}
   </div>
-  {% endif %}
-  <div class="cards">
-    <article class="metric-card{% if summary.total.alerts %} has-alerts{% endif %}">
-      <h2>Total</h2>
-      <p><strong>{{ summary.total.messages }}</strong> messages</p>
-      <p>p50 {{ summary.total.p50_ms }} ms · p95 {{ summary.total.p95_ms }} ms · p99 {{ summary.total.p99_ms }} ms</p>
-      <p>Cost ${{ summary.total.cost_usd }} · monthly projection ${{ summary.total.monthly_projection_usd }}</p>
-      <p>Cache hit rate {{ summary.total.cache_hit_rate }} · fallback usage {{ summary.total.fallback_usage_rate }}</p>
-      <p>Pending approvals: {{ summary.total.pending_approvals.count }} (oldest {{ summary.total.pending_approvals.oldest_age_seconds }}s)</p>
-      <p>Failures:
-        {% for kind, count in summary.total.failures_by_kind.items() %}
-          <span class="badge">{{ kind }}: {{ count }}</span>
+</div>
+{% endif %}
+
+<div class="stat-grid stat-grid--five">
+  <article class="stat-card{% if summary.total.alerts %} has-alerts{% endif %}">
+    <span class="stat-label">Messages</span>
+    <strong class="stat-value">{{ summary.total.messages }}</strong>
+    <span class="stat-hint">p50 {{ summary.total.p50_ms }} ms · p95 {{ summary.total.p95_ms }} ms</span>
+  </article>
+  <article class="stat-card">
+    <span class="stat-label">Spend</span>
+    <strong class="stat-value">${{ summary.total.cost_usd }}</strong>
+    <span class="stat-hint">avg ${{ summary.total.average_cost_per_message_usd }} / message</span>
+  </article>
+  <article class="stat-card">
+    <span class="stat-label">Error rate</span>
+    <strong class="stat-value">{{ "%.2f"|format(summary.total.error_rate * 100) }}%</strong>
+    <span class="stat-hint">User-visible errors only</span>
+  </article>
+  <article class="stat-card">
+    <span class="stat-label">Cache hit rate</span>
+    <strong class="stat-value">{{ "%.1f"|format(summary.total.cache_hit_rate * 100) }}%</strong>
+    <span class="stat-hint">Fallback usage {{ "%.1f"|format(summary.total.fallback_usage_rate * 100) }}%</span>
+  </article>
+  <article class="stat-card{% if summary.total.pending_approvals.count %} stat-card--warning{% endif %}">
+    <span class="stat-label">Pending approvals</span>
+    <strong class="stat-value">{{ summary.total.pending_approvals.count }}</strong>
+    <span class="stat-hint">oldest {{ summary.total.pending_approvals.oldest_age_seconds }}s</span>
+  </article>
+</div>
+
+<section class="card">
+  <div class="card-header">
+    <div>
+      <h2>Brand performance</h2>
+      <p class="muted">Latency, cost, failures and refund outcomes per brand and in total.</p>
+    </div>
+    <span class="badge badge--neutral">Window {{ summary.window }}</span>
+  </div>
+
+  <div class="metric-grid">
+    <article class="metric-card metric-card--total{% if summary.total.alerts %} has-alerts{% endif %}">
+      <div class="metric-head">
+        <div>
+          <span class="eyebrow">{% if principal.tenant_code %}Brand scope{% else %}All brands{% endif %}</span>
+          <h3>{% if principal.tenant_code %}{{ principal.tenant_code }} total{% else %}Total{% endif %}</h3>
+        </div>
+        <span class="brand-dot brand-dot--total" aria-hidden="true"></span>
+      </div>
+      {% if summary.total.alerts %}
+      <div class="alert-banner" role="alert">
+        <strong>Warning</strong>
+        {% for alert in summary.total.alerts %}
+        <span class="alert-item" data-alert-code="{{ alert.code }}">{{ alert.message }}</span>
         {% endfor %}
-      </p>
-      <p>Refund outcomes:
-        {% for status, count in summary.total.refund_outcomes.items() %}
-          <span class="badge">{{ status }}: {{ count }}</span>
-        {% endfor %}
-      </p>
+      </div>
+      {% endif %}
+      <div class="metric-stats">
+        <div><span>Messages</span><strong>{{ summary.total.messages }}</strong></div>
+        <div><span>Error rate</span><strong>{{ "%.2f"|format(summary.total.error_rate * 100) }}%</strong></div>
+        <div><span>Spend</span><strong>${{ summary.total.cost_usd }}</strong></div>
+        <div><span>Monthly projection</span><strong>${{ summary.total.monthly_projection_usd }}</strong></div>
+      </div>
+      <div class="latency-row">
+        <span class="latency-chip">p50 {{ summary.total.p50_ms }} ms</span>
+        <span class="latency-chip">p95 {{ summary.total.p95_ms }} ms</span>
+        <span class="latency-chip">p99 {{ summary.total.p99_ms }} ms</span>
+      </div>
+      <div class="meter-group">
+        <div class="meter-row"><span>Cache hit rate</span><strong>{{ "%.1f"|format(summary.total.cache_hit_rate * 100) }}%</strong></div>
+        <div class="meter"><span style="width: {{ [summary.total.cache_hit_rate * 100, 100]|min }}%"></span></div>
+        <div class="meter-row"><span>Fallback usage</span><strong>{{ "%.1f"|format(summary.total.fallback_usage_rate * 100) }}%</strong></div>
+        <div class="meter meter--muted"><span style="width: {{ [summary.total.fallback_usage_rate * 100, 100]|min }}%"></span></div>
+      </div>
+      <div class="badge-block">
+        <span class="detail-label">Failures by kind</span>
+        <div class="badge-row">
+          {% for kind, count in summary.total.failures_by_kind.items() %}
+          {% if count %}
+          <span class="badge{% if kind in ['error', 'refund_failed', 'refund_held'] %} badge--danger{% else %} badge--neutral{% endif %}">{{ kind }}: {{ count }}</span>
+          {% endif %}
+          {% endfor %}
+          {% if not summary.total.failures_by_kind.values()|select|list %}
+          <span class="badge badge--success">No failures</span>
+          {% endif %}
+        </div>
+      </div>
+      <div class="badge-block">
+        <span class="detail-label">Refund outcomes</span>
+        <div class="badge-row">
+          {% for status, count in summary.total.refund_outcomes.items() %}
+          {% if count %}
+          <span class="badge badge--neutral">{{ status }}: {{ count }}</span>
+          {% endif %}
+          {% endfor %}
+          {% if not summary.total.refund_outcomes.values()|select|list %}
+          <span class="muted small">No refund requests in this window.</span>
+          {% endif %}
+        </div>
+      </div>
     </article>
+
     {% for brand, metrics in summary.brands.items() %}
-    <article class="metric-card{% if metrics.alerts %} has-alerts{% endif %}">
-      <h2>{{ brand }}</h2>
+    <article class="metric-card metric-card--{{ brand }}{% if metrics.alerts %} has-alerts{% endif %}">
+      <div class="metric-head">
+        <div>
+          <span class="eyebrow">Brand</span>
+          <h3>{{ brand }}</h3>
+        </div>
+        <span class="brand-dot brand-dot--{{ brand }}" aria-hidden="true"></span>
+      </div>
       {% if metrics.alerts %}
       <div class="alert-banner" role="alert">
         <strong>Warning</strong>
@@ -44,100 +149,157 @@
         {% endfor %}
       </div>
       {% endif %}
-      <p><strong>{{ metrics.messages }}</strong> messages</p>
-      <p>p50 {{ metrics.p50_ms }} ms · p95 {{ metrics.p95_ms }} ms · p99 {{ metrics.p99_ms }} ms</p>
-      <p>Cost ${{ metrics.cost_usd }} · avg ${{ metrics.average_cost_per_message_usd }} · monthly projection ${{ metrics.monthly_projection_usd }}</p>
-      <p>Cache hit rate {{ metrics.cache_hit_rate }} · fallback usage {{ metrics.fallback_usage_rate }}</p>
-      <p>Pending approvals: {{ metrics.pending_approvals.count }} (oldest {{ metrics.pending_approvals.oldest_age_seconds }}s)</p>
+      <div class="metric-stats">
+        <div><span>Messages</span><strong>{{ metrics.messages }}</strong></div>
+        <div><span>Error rate</span><strong>{{ "%.2f"|format(metrics.error_rate * 100) }}%</strong></div>
+        <div><span>Spend</span><strong>${{ metrics.cost_usd }}</strong></div>
+        <div><span>Monthly projection</span><strong>${{ metrics.monthly_projection_usd }}</strong></div>
+      </div>
+      <div class="latency-row">
+        <span class="latency-chip">p50 {{ metrics.p50_ms }} ms</span>
+        <span class="latency-chip">p95 {{ metrics.p95_ms }} ms</span>
+        <span class="latency-chip">p99 {{ metrics.p99_ms }} ms</span>
+      </div>
+      <div class="meter-group">
+        <div class="meter-row"><span>Cache hit rate</span><strong>{{ "%.1f"|format(metrics.cache_hit_rate * 100) }}%</strong></div>
+        <div class="meter"><span style="width: {{ [metrics.cache_hit_rate * 100, 100]|min }}%"></span></div>
+        <div class="meter-row"><span>Fallback usage</span><strong>{{ "%.1f"|format(metrics.fallback_usage_rate * 100) }}%</strong></div>
+        <div class="meter meter--muted"><span style="width: {{ [metrics.fallback_usage_rate * 100, 100]|min }}%"></span></div>
+      </div>
       {% if metrics.spend_by_model %}
-      <p>Spend by model:
-        {% for model, cost in metrics.spend_by_model.items() %}
-          <span class="badge">{{ model }}: ${{ cost }}</span>
-        {% endfor %}
-      </p>
+      <div class="badge-block">
+        <span class="detail-label">Spend by model</span>
+        <div class="badge-row">
+          {% for model, cost in metrics.spend_by_model.items() %}
+          <span class="badge badge--neutral">{{ model }}: ${{ cost }}</span>
+          {% endfor %}
+        </div>
+      </div>
       {% endif %}
-      <p>Failures:
-        {% for kind, count in metrics.failures_by_kind.items() %}
-          <span class="badge">{{ kind }}: {{ count }}</span>
-        {% endfor %}
-      </p>
-      <p>Refund outcomes:
-        {% for status, count in metrics.refund_outcomes.items() %}
-          <span class="badge">{{ status }}: {{ count }}</span>
-        {% endfor %}
-      </p>
+      <div class="badge-block">
+        <span class="detail-label">Failures by kind</span>
+        <div class="badge-row">
+          {% for kind, count in metrics.failures_by_kind.items() %}
+          {% if count %}
+          <span class="badge{% if kind in ['error', 'refund_failed', 'refund_held'] %} badge--danger{% else %} badge--neutral{% endif %}">{{ kind }}: {{ count }}</span>
+          {% endif %}
+          {% endfor %}
+          {% if not metrics.failures_by_kind.values()|select|list %}
+          <span class="badge badge--success">No failures</span>
+          {% endif %}
+        </div>
+      </div>
+      <div class="badge-block">
+        <span class="detail-label">Refund outcomes</span>
+        <div class="badge-row">
+          {% for status, count in metrics.refund_outcomes.items() %}
+          {% if count %}
+          <span class="badge badge--neutral">{{ status }}: {{ count }}</span>
+          {% endif %}
+          {% endfor %}
+          {% if not metrics.refund_outcomes.values()|select|list %}
+          <span class="muted small">No refund requests in this window.</span>
+          {% endif %}
+        </div>
+      </div>
     </article>
     {% endfor %}
   </div>
 </section>
 
 <section class="card">
-  <h2>Pending approvals</h2>
+  <div class="card-header">
+    <div>
+      <h2>Pending approvals</h2>
+      <p class="muted">Oldest first. Open the approvals page to decide.</p>
+    </div>
+    <a class="btn btn-sm btn-secondary" href="/approvals">Review queue</a>
+  </div>
   {% if summary.total.pending_approvals["items"] %}
-  <table class="table">
-    <thead><tr><th>Tenant</th><th>Order</th><th>Amount BDT</th><th>Reason</th><th>Age</th></tr></thead>
-    <tbody>
-      {% for item in summary.total.pending_approvals["items"] %}
-      <tr>
-        <td>{{ item.tenant_code }}</td>
-        <td>{{ item.order_id }}</td>
-        <td>{{ item.amount_bdt }}</td>
-        <td>{{ item.reason }}</td>
-        <td>{{ item.age_seconds }}s</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead><tr><th>Tenant</th><th>Order</th><th>Amount</th><th>Reason</th><th>Age</th></tr></thead>
+      <tbody>
+        {% for item in summary.total.pending_approvals["items"] %}
+        <tr>
+          <td data-label="Tenant"><span class="badge badge--brand">{{ item.tenant_code }}</span></td>
+          <td data-label="Order"><strong class="order-ref">{{ item.order_id }}</strong></td>
+          <td data-label="Amount"><strong class="amount">৳{{ "{:,}".format(item.amount_bdt) }}</strong></td>
+          <td data-label="Reason">{{ item.reason }}</td>
+          <td data-label="Age"><span class="age" data-seconds="{{ item.age_seconds }}">{{ item.age_seconds }}s</span></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
   {% else %}
-  <p>No pending approvals in scope.</p>
+  <div class="empty-state compact">
+    <strong>No pending approvals in scope</strong>
+    <p>The queue is clear for this window and role.</p>
+  </div>
   {% endif %}
 </section>
 
 <section class="card">
-  <h2>Ingestion report</h2>
+  <div class="card-header">
+    <div>
+      <h2>Ingestion report</h2>
+      <p class="muted">Deterministic seed cleaning summary and row level evidence.</p>
+    </div>
+  </div>
   {% if not ingestion %}
   <p class="muted">Ingestion report is available to group scope staff.</p>
   {% elif ingestion.latest %}
-  <p>
-    Run #{{ ingestion.latest.id }} · {{ ingestion.latest.filename }} ·
-    fixed {{ ingestion.latest.fixed }} · rejected {{ ingestion.latest.rejected }} ·
-    undecided {{ ingestion.latest.undecided }} · raw {{ ingestion.latest.raw_rows }}
-  </p>
-  <details>
-    <summary>Fixed changes ({{ ingestion.fixed_changes|length }})</summary>
-    <table class="table">
-      <thead><tr><th>Row</th><th>Tenant</th><th>Order</th><th>Change</th></tr></thead>
-      <tbody>
-        {% for item in ingestion.fixed_changes %}
-        <tr><td>{{ item.row }}</td><td>{{ item.tenant }}</td><td>{{ item.order }}</td><td>{{ item.change }}</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </details>
-  <details>
-    <summary>Rejected rows ({{ ingestion.rejected_rows|length }})</summary>
-    <table class="table">
-      <thead><tr><th>Row</th><th>Tenant</th><th>Order</th><th>Reason</th><th>Changes</th></tr></thead>
-      <tbody>
-        {% for item in ingestion.rejected_rows %}
-        <tr><td>{{ item.row }}</td><td>{{ item.tenant }}</td><td>{{ item.order }}</td><td>{{ item.reason }}</td><td>{{ item.recorded_changes }}</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </details>
-  <details>
-    <summary>Quarantined rows ({{ ingestion.quarantined_rows|length }})</summary>
-    <table class="table">
-      <thead><tr><th>Row</th><th>Tenant</th><th>Order</th><th>Reason</th><th>Stored</th><th>Changes</th></tr></thead>
-      <tbody>
-        {% for item in ingestion.quarantined_rows %}
-        <tr><td>{{ item.row }}</td><td>{{ item.tenant }}</td><td>{{ item.order }}</td><td>{{ item.reason }}</td><td>{{ item.stored }}</td><td>{{ item.recorded_changes }}</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </details>
+  <div class="metric-stats metric-stats--four">
+    <div><span>Run</span><strong>#{{ ingestion.latest.id }}</strong></div>
+    <div><span>Raw rows</span><strong>{{ ingestion.latest.raw_rows }}</strong></div>
+    <div><span>Fixed</span><strong>{{ ingestion.latest.fixed }}</strong></div>
+    <div><span>Rejected · undecided</span><strong>{{ ingestion.latest.rejected }} · {{ ingestion.latest.undecided }}</strong></div>
+  </div>
+  <p class="muted small">Source {{ ingestion.latest.filename }} · sha256 <span class="mono">{{ ingestion.latest.sha256[:16] }}…</span> · accounting verified</p>
+  <div class="details-stack">
+    <details open>
+      <summary>Fixed changes ({{ ingestion.fixed_changes|length }})</summary>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th>Row</th><th>Tenant</th><th>Order</th><th>Change</th></tr></thead>
+          <tbody>
+            {% for item in ingestion.fixed_changes %}
+            <tr><td>{{ item.row }}</td><td>{{ item.tenant }}</td><td>{{ item.order }}</td><td>{{ item.change }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </details>
+    <details>
+      <summary>Rejected rows ({{ ingestion.rejected_rows|length }})</summary>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th>Row</th><th>Tenant</th><th>Order</th><th>Reason</th><th>Changes</th></tr></thead>
+          <tbody>
+            {% for item in ingestion.rejected_rows %}
+            <tr><td>{{ item.row }}</td><td>{{ item.tenant }}</td><td>{{ item.order }}</td><td>{{ item.reason }}</td><td>{{ item.recorded_changes }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </details>
+    <details>
+      <summary>Quarantined rows ({{ ingestion.quarantined_rows|length }})</summary>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th>Row</th><th>Tenant</th><th>Order</th><th>Reason</th><th>Stored</th><th>Changes</th></tr></thead>
+          <tbody>
+            {% for item in ingestion.quarantined_rows %}
+            <tr><td>{{ item.row }}</td><td>{{ item.tenant }}</td><td>{{ item.order }}</td><td>{{ item.reason }}</td><td>{{ item.stored }}</td><td>{{ item.recorded_changes }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </details>
+  </div>
   {% else %}
-  <p>No ingestion runs recorded yet.</p>
+  <p class="muted">No ingestion runs recorded yet.</p>
   {% endif %}
 </section>
 {% endblock %}

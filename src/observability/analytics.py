@@ -108,11 +108,6 @@ ERROR_EVENT_COUNT_SQL = text(
     FROM scoped s
     WHERE s.outcome = 'error'
        OR EXISTS (
-           SELECT 1 FROM decisions d
-           JOIN llm_usage u ON u.decision_id = d.id
-           WHERE d.event_id = s.event_id AND u.outcome <> 'succeeded'
-       )
-       OR EXISTS (
            SELECT 1 FROM action_requests a
            WHERE a.requesting_event_id = s.event_id AND a.status = 'failed'
        )
@@ -457,7 +452,7 @@ class IngestionReportResponse(BaseModel):
 
 
 def parse_window(window: str) -> timedelta:
-    """Parse a window like 24h, 7d or 30m into a timedelta."""
+    """Parse a window like 24h, 7d or 30m into a bounded timedelta."""
     match = WINDOW_PATTERN.fullmatch(window.strip())
     if match is None:
         raise ValueError("window must look like 30m, 24h or 7d")
@@ -465,11 +460,14 @@ def parse_window(window: str) -> timedelta:
     if amount <= 0:
         raise ValueError("window must be positive")
     unit = match.group(2)
-    if unit == "m":
-        return timedelta(minutes=amount)
-    if unit == "h":
-        return timedelta(hours=amount)
-    return timedelta(days=amount)
+    try:
+        if unit == "m":
+            return timedelta(minutes=amount)
+        if unit == "h":
+            return timedelta(hours=amount)
+        return timedelta(days=amount)
+    except OverflowError as error:
+        raise ValueError("window is too large") from error
 
 
 def _row_mapping(row: Any) -> dict[str, object]:  # noqa: ANN401
@@ -648,7 +646,8 @@ async def get_analytics_summary(
     settings: Settings,
 ) -> AnalyticsSummary:
     """Compute per brand and total metrics for the requested window."""
-    delta = parse_window(window)
+    normalized_window = window.strip()
+    delta = parse_window(normalized_window)
     now = datetime.now(UTC)
     since = now - delta
     since_7d = now - timedelta(days=7)
@@ -678,7 +677,7 @@ async def get_analytics_summary(
             alert_scope="total" if tenant_scope is None else None,
         )
     return AnalyticsSummary(
-        window=window,
+        window=normalized_window,
         generated_at=now,
         brands=brands,
         total=total,
@@ -694,7 +693,8 @@ async def get_customer_analytics(
     settings: Settings,
 ) -> CustomerAnalytics:
     """Compute the admin customer drilldown for one normalized phone."""
-    delta = parse_window(window)
+    normalized_window = window.strip()
+    delta = parse_window(normalized_window)
     now = datetime.now(UTC)
     since = now - delta
     since_7d = now - timedelta(days=7)
@@ -752,7 +752,7 @@ async def get_customer_analytics(
         ]
     return CustomerAnalytics(
         phone_e164=phone_e164,
-        window=window,
+        window=normalized_window,
         generated_at=now,
         brands=brands,
         total=total,
