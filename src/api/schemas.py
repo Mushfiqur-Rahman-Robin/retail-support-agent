@@ -5,7 +5,7 @@ rejected for being present), every required field is typed, and the
 normalization happens in the supervisor pipeline, not in the schema.
 """
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
 MAX_EVENT_ID_CHARS: int = 64
 """The event id length cap (SPEC Section 4.1)."""
@@ -14,12 +14,12 @@ MAX_EVENT_ID_CHARS: int = 64
 class WebhookEventIn(BaseModel):
     """One inbound event object; extras ride along without breaking intake."""
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="allow", strict=True)
 
     event_id: str = Field(min_length=1, max_length=MAX_EVENT_ID_CHARS)
     tenant: str = Field(min_length=1)
     from_: str = Field(min_length=1, alias="from")
-    seq: int = Field(gt=0)
+    seq: StrictInt = Field(gt=0)
     sent_at: str = Field(min_length=1)
     text: str = Field(min_length=1)
 

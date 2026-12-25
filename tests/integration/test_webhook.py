@@ -66,6 +66,89 @@ def _run_phone(prefix: str = "16") -> str:
     return f"+880{prefix}{RUN_SUFFIX}"
 
 
+def _query_rows(
+    statement: str, parameters: dict[str, object]
+) -> list[tuple[object, ...]]:
+    """Run one read only query on the dev database from a sync test."""
+    import asyncio
+
+    from sqlalchemy import text as sql_text
+
+    from src.config import get_settings
+    from src.infrastructure.database import build_database_url
+
+    async def run() -> list[tuple[object, ...]]:
+        engine = create_async_engine(build_database_url(get_settings()))
+        try:
+            async with engine.connect() as connection:
+                rows = await connection.execute(sql_text(statement), parameters)
+                return [tuple(row) for row in rows.fetchall()]
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(run())
+
+
+async def _query_rows_async(
+    statement: str, parameters: dict[str, object]
+) -> list[tuple[object, ...]]:
+    """Run one read only query on the dev database from an async test."""
+    from sqlalchemy import text as sql_text
+
+    from src.config import get_settings
+    from src.infrastructure.database import build_database_url
+
+    engine = create_async_engine(build_database_url(get_settings()))
+    try:
+        async with engine.connect() as connection:
+            rows = await connection.execute(sql_text(statement), parameters)
+            return [tuple(row) for row in rows.fetchall()]
+    finally:
+        await engine.dispose()
+
+
+async def _last_seq_async(phone: str) -> int:
+    rows = await _query_rows_async(
+        "SELECT last_seq FROM conversations "
+        "WHERE tenant_code = 'aurora' AND phone_e164 = :phone",
+        {"phone": phone},
+    )
+    return 0 if not rows else int(str(rows[0][0]))
+
+
+async def _event_decision_async(event_id: str) -> tuple[str, str, str]:
+    rows = await _query_rows_async(
+        "SELECT d.outcome, d.intent, d.steps::text FROM decisions d "
+        "JOIN events e ON e.id = d.event_id "
+        "WHERE e.tenant_code = 'aurora' AND e.event_id = :event_id "
+        "ORDER BY d.id DESC LIMIT 1",
+        {"event_id": event_id},
+    )
+    assert rows, f"no decision row for {event_id}"
+    return str(rows[0][0]), str(rows[0][1]), str(rows[0][2])
+
+
+def _last_seq(phone: str) -> int:
+    rows = _query_rows(
+        "SELECT last_seq FROM conversations "
+        "WHERE tenant_code = 'aurora' AND phone_e164 = :phone",
+        {"phone": phone},
+    )
+    return 0 if not rows else int(str(rows[0][0]))
+
+
+def _event_decision(event_id: str) -> tuple[str, str, str]:
+    rows = _query_rows(
+        "SELECT d.outcome, d.intent, d.steps::text FROM decisions d "
+        "JOIN events e ON e.id = d.event_id "
+        "WHERE e.tenant_code = 'aurora' AND e.event_id = :event_id "
+        "ORDER BY d.id DESC LIMIT 1",
+        {"event_id": event_id},
+    )
+    assert rows, f"no decision row for {event_id}"
+    return str(rows[0][0]), str(rows[0][1]), str(rows[0][2])
+
+
 class TestWebhookContract:
     def test_processed_reply_carries_the_spec_shape(self, client: TestClient) -> None:
         payload = _event("w-intake-ok", 1, "hello, can you help me please")
@@ -147,6 +230,28 @@ class TestWebhookContract:
         assert response.status_code == 413
         assert response.json()["error"] == "payload_too_large"
 
+    def test_non_strict_sequence_is_rejected(self, client: TestClient) -> None:
+        payload = _event("w-intake-seq-type", 1, "hello")
+        payload["seq"] = "1"
+        response = client.post("/webhook", json=payload)
+        assert response.status_code == 400
+        assert response.json()["error"] == "validation_failed"
+
+    def test_collision_keeps_original_event_status(self, client: TestClient) -> None:
+        payload = _event("w-collision-status", 1, "please check my order status")
+        first = _post(client, payload)
+        colliding = dict(payload)
+        colliding["text"] = "changed content"
+        response = client.post("/webhook", json=colliding)
+        assert response.status_code == 400
+        statuses = _query_rows(
+            "SELECT status FROM events WHERE tenant_code = 'aurora' "
+            "AND event_id = :event_id",
+            {"event_id": str(payload["event_id"])},
+        )
+        assert statuses == [("processed",)]
+        assert _post(client, payload)["reply"] == first["reply"]
+
     async def test_shared_token_enabled_rejects_without_it(
         self, offline_llm: OfflineLlmClient
     ) -> None:
@@ -216,6 +321,25 @@ class TestLanguageMirroring:
         assert body["language"] == "en"
         assert body["actions"] == []
         assert isinstance(body["reply"], str) and body["reply"].strip()
+
+    def test_mixed_text_uses_the_language_classifier(
+        self, client: TestClient, offline_llm: OfflineLlmClient
+    ) -> None:
+        from src.agents.supervisor import LanguageClassification
+
+        offline_llm.structured_results.append(
+            LanguageClassification(language="banglish", confidence=0.92)
+        )
+        body = _post(
+            client,
+            _event(
+                "w-intake-mixed",
+                1,
+                "hello my order আ",
+                phone="+8801711000009",
+            ),
+        )
+        assert body["language"] == "banglish"
 
 
 class TestOrdering:
@@ -335,21 +459,117 @@ class TestOrdering:
     def test_late_arrival_answers_from_state_without_effects(
         self, client: TestClient
     ) -> None:
-        _post(client, _event("w-late-one", 1, "first message", phone="+8801711000006"))
+        phone = "+8801711000006"
+        _post(client, _event("w-late-one", 1, "first message", phone=phone))
         late = _post(
             client,
-            _event("w-late-oneb", 1, "late duplicate seq", phone="+8801711000006"),
+            _event("w-late-oneb", 1, "late duplicate seq", phone=phone),
         )
         assert late["status"] == "processed"
         assert late["duplicate"] is False
+        assert late["actions"] == []
+        outcome, _intent, steps = _event_decision(str(late["event_id"]))
+        assert outcome == "late_replay"
+        assert "late_arrival" in steps
 
-    async def test_seq_reset_reopens_the_counter(self, client: TestClient) -> None:
-        _post(client, _event("w-reset-a", 1, "first message", phone="+8801711000007"))
-        _post(client, _event("w-reset-b", 2, "second message", phone="+8801711000007"))
-        reset = _event("w-reset-c", 1, "reset message", phone="+8801711000007")
+    def test_late_arrival_lookup_replays_current_state_not_placeholder(
+        self, client: TestClient, offline_llm: OfflineLlmClient
+    ) -> None:
+        from src.agents.intent import IntentExtraction
+
+        phone = "+8801716252221"
+        next_seq = _last_seq(phone) + 1
+        _post(
+            client,
+            _event("w-late-state-first", next_seq, "hello there", phone=phone),
+        )
+        offline_llm.structured_results.append(
+            IntentExtraction(intent="order_status", order_refs=["ORD-1000"])
+        )
+        late = _post(
+            client,
+            _event(
+                "w-late-state-second",
+                next_seq,
+                "status of ORD-1000",
+                phone=phone,
+            ),
+        )
+        assert late["status"] == "processed"
+        assert late["duplicate"] is False
+        reply = str(late["reply"]).lower()
+        assert "ord-1000" in reply
+        assert "shipped" in reply
+        assert _last_seq(phone) == next_seq
+        outcome, _intent, steps = _event_decision(str(late["event_id"]))
+        assert outcome == "late_replay"
+        assert "late_arrival" in steps
+
+    async def test_window_lapse_claims_and_keeps_seq_monotonic(
+        self, offline_llm: OfflineLlmClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import asyncio
+
+        import httpx
+
+        from src.api.main import create_app
+        from src.config import get_settings
+
+        phone = _run_phone("15")
+        monkeypatch.setenv("REORDER_WINDOW_SECONDS", "0")
+        get_settings.cache_clear()
+        try:
+            application = create_app()
+            async with application.router.lifespan_context(application):
+                application.state.llm_client = offline_llm
+                transport = httpx.ASGITransport(app=application)
+                async with httpx.AsyncClient(
+                    transport=transport, base_url="http://test"
+                ) as async_client:
+                    late_lapse = await asyncio.wait_for(
+                        async_client.post(
+                            "/webhook",
+                            json=_event(
+                                "w-lapse-2", 2, "second arrives first", phone=phone
+                            ),
+                        ),
+                        timeout=10,
+                    )
+                    assert late_lapse.status_code == 200, late_lapse.text
+                    assert late_lapse.json()["status"] == "processed"
+                    lower_seq = await asyncio.wait_for(
+                        async_client.post(
+                            "/webhook",
+                            json=_event(
+                                "w-lapse-1", 1, "first arrives after lapse", phone=phone
+                            ),
+                        ),
+                        timeout=10,
+                    )
+                    assert lower_seq.status_code == 200, lower_seq.text
+            _outcome, _intent, steps = await _event_decision_async(
+                f"w-lapse-2-{RUN_SUFFIX}"
+            )
+            assert "window_lapsed" in steps
+            assert (await _event_decision_async(f"w-lapse-1-{RUN_SUFFIX}"))[
+                0
+            ] == "late_replay"
+            assert await _last_seq_async(phone) == 2
+        finally:
+            monkeypatch.delenv("REORDER_WINDOW_SECONDS", raising=False)
+            get_settings.cache_clear()
+
+    def test_seq_reset_reopens_the_counter(self, client: TestClient) -> None:
+        phone = "+8801711000007"
+        _post(client, _event("w-reset-a", 1, "first message", phone=phone))
+        _post(client, _event("w-reset-b", 2, "second message", phone=phone))
+        reset = _event("w-reset-c", 1, "reset message", phone=phone)
         reset["sent_at"] = "2026-12-22T10:00:00+06:00"
         body = _post(client, reset)
         assert body["status"] == "processed"
+        _outcome, _intent, steps = _event_decision(str(reset["event_id"]))
+        assert "seq_reset" in steps
+        assert _last_seq(phone) == 1
 
 
 class TestConversationClaim:
@@ -386,3 +606,9 @@ class TestHealthAndVersion:
         response = client.get("/version")
         assert response.status_code == 200
         assert "revision" in response.json()
+
+    def test_security_headers_are_set_on_responses(self, client: TestClient) -> None:
+        response = client.get("/health")
+        assert response.headers["x-content-type-options"] == "nosniff"
+        assert response.headers["x-frame-options"] == "DENY"
+        assert response.headers["referrer-policy"] == "no-referrer"

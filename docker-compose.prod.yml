@@ -106,8 +106,8 @@ services:
       REDIS_URL: redis://redis:6379/0
       PAYMENTS_BASE_URL: http://mock-payments:9000
       # /health reports the exact deployed revision (deploy.sh sets this,
-      # never .env.production).
-      BUILD_SHA: ${IMAGE_TAG}
+      # never .env.production; ED-41 APP_REVISION key).
+      APP_REVISION: ${IMAGE_TAG}
     ports:
       - "127.0.0.1:18000:8000"
     depends_on:

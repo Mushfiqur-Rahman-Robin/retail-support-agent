@@ -8,8 +8,9 @@ message budget guard (FR-25), and every call records an llm_usage row with
 Decimal cost from the pricing table (ED-07, ED-23).
 """
 
+from contextvars import ContextVar
 from decimal import Decimal
-from typing import Protocol, TypeVar
+from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
@@ -22,11 +23,12 @@ from src.domain.ports import (
     CompletionPort,
     CompletionResult,
     InvalidOutputError,
+    OutputModelT,
     ProviderError,
     ProviderTimeoutError,
     TokenBudgetExceededError,
 )
-from src.llm.prompts import LoadedPrompt
+from src.llm.prompts import LoadedPrompt, load_prompt
 
 
 class UsageRecorder(Protocol):
@@ -44,13 +46,10 @@ class UsageRecorder(Protocol):
         ...
 
 
-OutputModelT = TypeVar("OutputModelT", bound=BaseModel)
-
-
 class BudgetState(BaseModel):
     """The running token count for one message pipeline (FR-25)."""
 
-    model_config = ConfigDict(extra="forbid", frozen=False)
+    model_config = ConfigDict(extra="forbid")
 
     tokens_used: int = 0
 
@@ -60,7 +59,12 @@ class BudgetState(BaseModel):
 
 
 class LlmClient:
-    """The completion chain the agents call (primary, fallback, templates)."""
+    """The completion chain the agents call (primary, fallback, templates).
+
+    The per message budget lives in a ContextVar rather than an instance
+    attribute: the app shares one client across concurrent requests, and each
+    request task must own an independent token budget (FR-25).
+    """
 
     def __init__(
         self,
@@ -69,25 +73,41 @@ class LlmClient:
         settings: Settings,
         usage_recorder: UsageRecorder | None = None,
     ) -> None:
-        """Wire the chain: primary, fallback, the budget state and the recorder."""
+        """Wire the chain: primary, fallback and the usage recorder."""
         self._primary = primary
         self._fallback = fallback
         self._settings = settings
         self._usage_recorder = usage_recorder
-        self._budget = BudgetState()
+        self._budget: ContextVar[BudgetState | None] = ContextVar(
+            f"llm_budget_{id(self)}", default=None
+        )
+
+    @property
+    def primary_provider(self) -> str:
+        """The configured primary provider identifier."""
+        return self._primary.provider
 
     def reset_budget(self) -> None:
-        """Reset the per message budget at pipeline start (FR-25)."""
-        self._budget = BudgetState()
+        """Reset this task's per message budget at pipeline start (FR-25)."""
+        self._budget.set(BudgetState())
+
+    def _current_budget(self) -> BudgetState:
+        """Return this task's budget, creating it on first direct use."""
+        budget = self._budget.get()
+        if budget is None:
+            budget = BudgetState()
+            self._budget.set(budget)
+        return budget
 
     async def complete_structured(
         self,
-        prompt: LoadedPrompt,
+        prompt_id: str,
+        prompt_version: str,
         messages: tuple[ChatMessage, ...],
         output_model: type[OutputModelT],
         max_output_tokens: int = 500,
-        timeout_s: float = 12.0,
-        decision_id: int | None = None,
+        timeout_s: float | None = None,
+        instruction_suffix: str = "",
     ) -> tuple[OutputModelT, CompletionResult]:
         """Complete with a strict schema: primary, fallback, one repair, fail closed.
 
@@ -95,15 +115,18 @@ class LlmClient:
         error once (EC-F-04); a second failure raises InvalidOutputError and
         the caller degrades to templates.
         """
+        prompt = load_prompt(prompt_id, prompt_version)
+        timeout = self._resolve_timeout(timeout_s)
         schema = output_model.model_json_schema()
+        prompt_messages = self._prepend_prompt(prompt, messages, instruction_suffix)
         result = await self._complete_with_chain(
-            prompt, messages, max_output_tokens, timeout_s, schema, decision_id
+            prompt, prompt_messages, max_output_tokens, timeout, schema
         )
         parsed = self._parse_output(result.text, output_model)
         if parsed is not None:
             return parsed, result
         repair_messages = (
-            *messages,
+            *prompt_messages,
             ChatMessage(role="user", content=result.text),
             ChatMessage(
                 role="user",
@@ -114,7 +137,7 @@ class LlmClient:
             ),
         )
         repair_result = await self._complete_with_chain(
-            prompt, repair_messages, max_output_tokens, timeout_s, schema, decision_id
+            prompt, repair_messages, max_output_tokens, timeout, schema
         )
         repaired = self._parse_output(repair_result.text, output_model)
         if repaired is not None:
@@ -125,17 +148,42 @@ class LlmClient:
 
     async def complete_text(
         self,
-        prompt: LoadedPrompt,
+        prompt_id: str,
+        prompt_version: str,
         messages: tuple[ChatMessage, ...],
         max_output_tokens: int = 500,
-        timeout_s: float = 12.0,
-        decision_id: int | None = None,
+        timeout_s: float | None = None,
+        instruction_suffix: str = "",
     ) -> tuple[str, CompletionResult]:
         """Complete a plain text prompt through the same chain."""
+        prompt = load_prompt(prompt_id, prompt_version)
+        timeout = self._resolve_timeout(timeout_s)
+        prompt_messages = self._prepend_prompt(prompt, messages, instruction_suffix)
         result = await self._complete_with_chain(
-            prompt, messages, max_output_tokens, timeout_s, None, decision_id
+            prompt, prompt_messages, max_output_tokens, timeout, None
         )
         return result.text, result
+
+    def _prepend_prompt(
+        self,
+        prompt: LoadedPrompt,
+        messages: tuple[ChatMessage, ...],
+        instruction_suffix: str,
+    ) -> tuple[ChatMessage, ...]:
+        """Bind the versioned prompt content as the leading system message."""
+        system_content = prompt.content
+        if instruction_suffix:
+            system_content = f"{system_content}\n\n{instruction_suffix}"
+        return (
+            ChatMessage(role="system", content=system_content),
+            *messages,
+        )
+
+    def _resolve_timeout(self, timeout_s: float | None) -> float:
+        """Use the caller's derived timeout or the configured deep timeout."""
+        if timeout_s is None:
+            return self._settings.deep_llm_timeout_s
+        return timeout_s
 
     def _parse_output(
         self, text: str, output_model: type[OutputModelT]
@@ -153,7 +201,6 @@ class LlmClient:
         max_output_tokens: int,
         timeout_s: float,
         output_schema: dict[str, object] | None,
-        decision_id: int | None,
     ) -> CompletionResult:
         """Run primary then fallback, then fail typed (FR-18)."""
         try:
@@ -164,7 +211,6 @@ class LlmClient:
                 max_output_tokens,
                 timeout_s,
                 output_schema,
-                decision_id,
             )
         except (ProviderError, ProviderTimeoutError):
             pass
@@ -176,7 +222,6 @@ class LlmClient:
                 max_output_tokens,
                 timeout_s,
                 output_schema,
-                decision_id,
             )
         except (ProviderError, ProviderTimeoutError) as error:
             raise AllProvidersDownError(
@@ -191,10 +236,10 @@ class LlmClient:
         max_output_tokens: int,
         timeout_s: float,
         output_schema: dict[str, object] | None,
-        decision_id: int | None,
     ) -> CompletionResult:
         """Run one adapter with the budget guard and the usage recording."""
-        if self._budget.would_breach(self._settings, max_output_tokens):
+        budget = self._current_budget()
+        if budget.would_breach(self._settings, max_output_tokens):
             raise TokenBudgetExceededError(
                 "pipeline token budget breached, degrade to templates (FR-25)"
             )
@@ -205,17 +250,15 @@ class LlmClient:
             timeout_s=timeout_s,
             output_schema=output_schema,
         )
-        self._budget.tokens_used += result.prompt_tokens + result.completion_tokens
-        if self._budget.tokens_used > self._settings.token_budget_per_message:
+        budget.tokens_used += result.prompt_tokens + result.completion_tokens
+        await self._record(result, prompt.version)
+        if budget.tokens_used > self._settings.token_budget_per_message:
             raise TokenBudgetExceededError(
                 "pipeline token budget breached, degrade to templates (FR-25)"
             )
-        await self._record(result, prompt.version, decision_id)
         return result
 
-    async def _record(
-        self, result: CompletionResult, prompt_version: str, decision_id: int | None
-    ) -> None:
+    async def _record(self, result: CompletionResult, prompt_version: str) -> None:
         """Record the usage row with Decimal cost (ED-23)."""
         if self._usage_recorder is None:
             return
@@ -232,5 +275,5 @@ class LlmClient:
             result.completion_tokens,
         )
         await self._usage_recorder.record_usage(
-            result, prompt_version, round_usd_cost(cost), "succeeded", decision_id
+            result, prompt_version, round_usd_cost(cost), "succeeded"
         )

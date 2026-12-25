@@ -473,3 +473,43 @@ class TestEnvExampleAlignment:
         }
         field_keys = {field_name.upper() for field_name in Settings.model_fields}
         assert field_keys == documented_keys
+
+
+# ---------------------------------------------------------------------------
+# Provider selection and derived timeouts (M2, M3)
+# ---------------------------------------------------------------------------
+
+
+class TestProviderSelectionAndTimeouts:
+    def test_unimplemented_provider_with_key_fails_clear(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("DEFAULT_LLM_PROVIDER", "openai")
+        monkeypatch.setenv("OPENAI_API_KEY", "unit-test-openai-key")
+        with pytest.raises(ValidationError) as error_info:
+            Settings(_env_file=None)
+        assert "no adapter in v1" in str(error_info.value)
+
+    def test_gemini_default_requires_openrouter_fallback_pair(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("DEFAULT_LLM_PROVIDER", "gemini")
+        monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+        with pytest.raises(ValidationError) as error_info:
+            Settings(_env_file=None)
+        assert "OPENROUTER_API_KEY" in str(error_info.value)
+
+    def test_agent_timeouts_derive_from_the_llm_timeout_base(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        settings = Settings(_env_file=None)
+        assert settings.fast_llm_timeout_s == 5.0
+        assert settings.deep_llm_timeout_s == 12.0
+        monkeypatch.setenv("LLM_CALL_TIMEOUT_S", "20")
+        slower = Settings(_env_file=None)
+        assert slower.fast_llm_timeout_s == 5.0
+        assert slower.deep_llm_timeout_s == 20.0
+        monkeypatch.setenv("LLM_CALL_TIMEOUT_S", "3")
+        faster = Settings(_env_file=None)
+        assert faster.fast_llm_timeout_s == 3.0
+        assert faster.deep_llm_timeout_s == 3.0

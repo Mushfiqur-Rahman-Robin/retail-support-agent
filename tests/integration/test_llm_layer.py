@@ -1,10 +1,11 @@
-"""LLM layer tests: chain, repair, cost math, budget, seams (LLM-1).
+"""LLM layer tests: chain, repair, cost math, budget, embeddings (LLM-1).
 
 Fake httpx transports drive the adapters deterministically; the real
 provider smoke test is marked integration and only runs when a key exists.
 No test ever imports a provider SDK (ED-21).
 """
 
+import asyncio
 import json
 import os
 from decimal import Decimal
@@ -13,11 +14,19 @@ import httpx
 import pytest
 from pydantic import BaseModel, ConfigDict
 
+from src.composition import build_provider_pair
 from src.config import Settings
+from src.domain.ports import (
+    AllProvidersDownError,
+    ChatMessage,
+    InvalidOutputError,
+    ProviderTimeoutError,
+    TokenBudgetExceededError,
+)
 from src.llm.client import LlmClient
+from src.llm.embeddings_adapter import GeminiEmbeddingsAdapter
 from src.llm.gemini_adapter import GeminiAdapter
 from src.llm.openrouter_adapter import OpenRouterAdapter
-from src.llm.prompts import load_prompt
 from src.llm.provider_schemas import OpenRouterCompletionResponse
 
 pytestmark = pytest.mark.integration
@@ -101,6 +110,7 @@ class _RecordingUsage:
         outcome: str,
         decision_id: int | None = None,
     ) -> None:
+        _ = decision_id
         self.rows.append((result.model, prompt_version, cost_usd, outcome))  # type: ignore[attr-defined]
 
 
@@ -117,15 +127,10 @@ class TestFallbackChain:
             GeminiAdapter(settings, client),
             settings,
         )
-        prompt = load_prompt("lang-detector", "v1")
-        from src.domain.ports import ChatMessage
-
         parsed, result = await chain.complete_structured(
-            prompt,
-            (
-                ChatMessage(role="system", content=prompt.content),
-                ChatMessage(role="user", content="hi"),
-            ),
+            "lang-detector",
+            "v1",
+            (ChatMessage(role="user", content="hi"),),
             _Rating,
         )
         assert parsed.score == 7
@@ -133,8 +138,6 @@ class TestFallbackChain:
         await client.aclose()
 
     async def test_both_providers_down_raises_typed_error(self) -> None:
-        from src.domain.ports import AllProvidersDownError, ChatMessage
-
         settings = _settings()
         transport = _transport(
             [httpx.Response(500, json={"error": "down"})],
@@ -146,14 +149,11 @@ class TestFallbackChain:
             GeminiAdapter(settings, client),
             settings,
         )
-        prompt = load_prompt("lang-detector", "v1")
         with pytest.raises(AllProvidersDownError):
             await chain.complete_structured(
-                prompt,
-                (
-                    ChatMessage(role="system", content=prompt.content),
-                    ChatMessage(role="user", content="hi"),
-                ),
+                "lang-detector",
+                "v1",
+                (ChatMessage(role="user", content="hi"),),
                 _Rating,
             )
         await client.aclose()
@@ -185,23 +185,16 @@ class TestStructuredOutputRepair:
             GeminiAdapter(settings, client),
             settings,
         )
-        prompt = load_prompt("lang-detector", "v1")
-        from src.domain.ports import ChatMessage
-
         parsed, _ = await chain.complete_structured(
-            prompt,
-            (
-                ChatMessage(role="system", content=prompt.content),
-                ChatMessage(role="user", content="hi"),
-            ),
+            "lang-detector",
+            "v1",
+            (ChatMessage(role="user", content="hi"),),
             _Rating,
         )
         assert parsed.score == 3
         await client.aclose()
 
     async def test_double_failure_raises_invalid_output(self) -> None:
-        from src.domain.ports import ChatMessage, InvalidOutputError
-
         settings = _settings()
         transport = _transport([_json_response("nope"), _json_response("still nope")])
         client = httpx.AsyncClient(transport=transport)
@@ -210,14 +203,11 @@ class TestStructuredOutputRepair:
             GeminiAdapter(settings, client),
             settings,
         )
-        prompt = load_prompt("lang-detector", "v1")
         with pytest.raises(InvalidOutputError):
             await chain.complete_structured(
-                prompt,
-                (
-                    ChatMessage(role="system", content=prompt.content),
-                    ChatMessage(role="user", content="hi"),
-                ),
+                "lang-detector",
+                "v1",
+                (ChatMessage(role="user", content="hi"),),
                 _Rating,
             )
         await client.aclose()
@@ -237,15 +227,10 @@ class TestCostAccounting:
             settings,
             recorder,
         )
-        prompt = load_prompt("lang-detector", "v1")
-        from src.domain.ports import ChatMessage
-
         await chain.complete_structured(
-            prompt,
-            (
-                ChatMessage(role="system", content=prompt.content),
-                ChatMessage(role="user", content="hi"),
-            ),
+            "lang-detector",
+            "v1",
+            (ChatMessage(role="user", content="hi"),),
             _Rating,
         )
         assert len(recorder.rows) == 1
@@ -259,8 +244,6 @@ class TestCostAccounting:
 
 class TestTokenBudget:
     async def test_budget_breach_degrades_typed(self) -> None:
-        from src.domain.ports import ChatMessage, TokenBudgetExceededError
-
         settings = _settings()
         transport = _transport([_json_response("ok", prompt_tokens=4000)])
         client = httpx.AsyncClient(transport=transport)
@@ -269,16 +252,58 @@ class TestTokenBudget:
             GeminiAdapter(settings, client),
             settings,
         )
-        prompt = load_prompt("lang-detector", "v1")
         with pytest.raises(TokenBudgetExceededError):
             await chain.complete_structured(
-                prompt,
-                (
-                    ChatMessage(role="system", content=prompt.content),
-                    ChatMessage(role="user", content="hi"),
-                ),
+                "lang-detector",
+                "v1",
+                (ChatMessage(role="user", content="hi"),),
                 _Rating,
             )
+        await client.aclose()
+
+    async def test_per_message_budget_is_isolated_between_concurrent_tasks(
+        self,
+    ) -> None:
+        settings = _settings()
+        transport = _transport(
+            [
+                _json_response('{"score": 1}', prompt_tokens=3000),
+                _json_response('{"score": 2}', prompt_tokens=3000),
+            ]
+        )
+        client = httpx.AsyncClient(transport=transport)
+        chain = LlmClient(
+            OpenRouterAdapter(settings, client),
+            GeminiAdapter(settings, client),
+            settings,
+        )
+
+        async def run_one() -> int:
+            chain.reset_budget()
+            parsed, _ = await chain.complete_structured(
+                "lang-detector",
+                "v1",
+                (ChatMessage(role="user", content="hi"),),
+                _Rating,
+            )
+            return parsed.score
+
+        results = await asyncio.gather(run_one(), run_one())
+        assert sorted(results) == [1, 2]
+        await client.aclose()
+
+
+class TestProviderSelection:
+    async def test_provider_pair_follows_configured_default(self) -> None:
+        client = httpx.AsyncClient()
+        settings_openrouter = _settings()
+        primary, fallback = build_provider_pair(settings_openrouter, client)
+        assert isinstance(primary, OpenRouterAdapter)
+        assert isinstance(fallback, GeminiAdapter)
+        settings_gemini = Settings(_env_file=None, default_llm_provider="gemini")
+        primary_gemini, fallback_gemini = build_provider_pair(settings_gemini, client)
+        assert isinstance(primary_gemini, GeminiAdapter)
+        assert isinstance(fallback_gemini, OpenRouterAdapter)
         await client.aclose()
 
 
@@ -293,6 +318,75 @@ class TestProviderSchemaParsing:
         assert body.choices[0].message.content == "ok"
 
 
+class TestEmbeddingsAdapter:
+    async def test_embeddings_parse_values_and_prompt_tokens(self) -> None:
+        settings = _settings()
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            assert "batchEmbedContents" in str(request.url)
+            assert request.headers["x-goog-api-key"] == "integration-placeholder-key"
+            return httpx.Response(
+                200,
+                json={
+                    "embeddings": [{"values": [0.1, 0.2, 0.3]}],
+                    "usageMetadata": {"promptTokenCount": 7},
+                },
+            )
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        adapter = GeminiEmbeddingsAdapter(settings, client)
+        result = await adapter.embed(("hello",))
+        assert result.vectors == ((0.1, 0.2, 0.3),)
+        assert result.prompt_tokens == 7
+        assert result.provider == "gemini"
+        assert result.model == "gemini-embedding-001"
+        await client.aclose()
+
+    async def test_embeddings_retry_retryable_status_then_succeed(self) -> None:
+        settings = _settings()
+        responses = [
+            httpx.Response(429, json={"error": "rate limited"}),
+            httpx.Response(
+                200,
+                json={"embeddings": [{"values": [0.5]}], "usageMetadata": {}},
+            ),
+        ]
+        calls = 0
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal calls
+            _ = request
+            calls += 1
+            return responses.pop(0)
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        adapter = GeminiEmbeddingsAdapter(settings, client)
+        result = await adapter.embed(("hello",))
+        assert result.vectors == ((0.5,),)
+        assert calls == 2
+        await client.aclose()
+
+    async def test_embeddings_timeout_raises_typed_error(self) -> None:
+        settings = _settings()
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            _ = request
+            raise httpx.ReadTimeout("slow")
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        adapter = GeminiEmbeddingsAdapter(settings, client)
+        with pytest.raises(ProviderTimeoutError):
+            await adapter.embed(("hello",))
+        await client.aclose()
+
+    async def test_embeddings_reject_unimplemented_provider(self) -> None:
+        settings = Settings(_env_file=None, embedding_provider="openai")
+        client = httpx.AsyncClient()
+        with pytest.raises(ValueError, match="EMBEDDING_PROVIDER"):
+            GeminiEmbeddingsAdapter(settings, client)
+        await client.aclose()
+
+
 class TestRealProviderSmoke:
     async def test_real_openrouter_call_when_key_exists(self) -> None:
         """The ticket's real-provider smoke test, skipped honestly without a key."""
@@ -305,15 +399,9 @@ class TestRealProviderSmoke:
         settings = Settings(_env_file=None)
         async with httpx.AsyncClient() as client:
             adapter = OpenRouterAdapter(settings, client)
-            from src.domain.ports import ChatMessage
-
-            prompt = load_prompt("lang-detector", "v1")
             result = await adapter.complete(
-                (
-                    ChatMessage(role="system", content=prompt.content),
-                    ChatMessage(role="user", content="amar order ta kothay?"),
-                ),
-                prompt.prompt_id,
+                (ChatMessage(role="user", content="amar order ta kothay?"),),
+                "lang-detector",
                 max_output_tokens=50,
                 timeout_s=10.0,
             )

@@ -100,16 +100,18 @@ class OfflineLlmClient:
 
     async def complete_structured(
         self,
-        prompt: object,
+        prompt_id: str,
+        prompt_version: str,
         messages: tuple[ChatMessage, ...],
         output_model: type[OutputModelT],
         max_output_tokens: int = 500,
         timeout_s: float = 12.0,
-        decision_id: int | None = None,
+        instruction_suffix: str = "",
     ) -> tuple[OutputModelT, CompletionResult]:
         """Return the next scripted result, or fail closed when none."""
         from src.domain.ports import AllProvidersDownError
 
+        _ = prompt_version, messages, max_output_tokens, timeout_s, instruction_suffix
         if self.structured_results:
             scripted = self.structured_results.pop(0)
             result = CompletionResult(
@@ -119,7 +121,7 @@ class OfflineLlmClient:
                 cached_tokens=0,
                 provider="offline",
                 model="offline",
-                prompt_id=prompt.prompt_id,  # type: ignore[attr-defined]
+                prompt_id=prompt_id,
                 latency_ms=1,
             )
             return output_model.model_validate(scripted.model_dump()), result
@@ -127,15 +129,17 @@ class OfflineLlmClient:
 
     async def complete_text(
         self,
-        prompt: object,
+        prompt_id: str,
+        prompt_version: str,
         messages: tuple[ChatMessage, ...],
         max_output_tokens: int = 500,
         timeout_s: float = 12.0,
-        decision_id: int | None = None,
+        instruction_suffix: str = "",
     ) -> tuple[str, CompletionResult]:
         """Return the next scripted text, or fail closed when none."""
         from src.domain.ports import AllProvidersDownError
 
+        _ = prompt_version, messages, max_output_tokens, timeout_s, instruction_suffix
         if self.text_results:
             scripted = self.text_results.pop(0)
             result = CompletionResult(
@@ -145,7 +149,7 @@ class OfflineLlmClient:
                 cached_tokens=0,
                 provider="offline",
                 model="offline",
-                prompt_id=prompt.prompt_id,  # type: ignore[attr-defined]
+                prompt_id=prompt_id,
                 latency_ms=1,
             )
             return scripted, result

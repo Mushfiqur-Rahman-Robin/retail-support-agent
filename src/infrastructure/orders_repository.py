@@ -29,12 +29,8 @@ LIST_ORDERS_SQL = text(
     FROM orders
     WHERE tenant_code = :tenant_code AND phone_e164 = :phone_e164
     ORDER BY order_date DESC, order_id
-    LIMIT :limit
     """
 )
-
-AMBIGUITY_LIST_LIMIT: int = 5
-"""How many own orders an ambiguous reference may list (EC-A-09)."""
 
 
 class OwnedOrder:
@@ -100,7 +96,6 @@ class OrdersRepository:
             {
                 "tenant_code": tenant_code,
                 "phone_e164": phone_e164,
-                "limit": AMBIGUITY_LIST_LIMIT,
             },
         )
         return [OwnedOrder(row) for row in rows.fetchall()]

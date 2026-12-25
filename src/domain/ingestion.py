@@ -7,6 +7,7 @@ the raw row count exactly (AC-05.1). The bucket assignment rules, including
 the choices SPEC leaves open, are recorded in ED-40.
 """
 
+import json
 import re
 from datetime import date
 from enum import StrEnum
@@ -76,6 +77,7 @@ class CleaningReason(StrEnum):
     MISSING_ITEM = "missing_item"
     NON_INTEGRAL_UNIT_PRICE = "non_integral_unit_price"
     INCONSISTENT_UNIT_PRICE = "inconsistent_unit_price"
+    CONFLICTING_PAYLOAD = "conflicting_payload"
 
 
 class QualityFlags(BaseModel):
@@ -85,14 +87,22 @@ class QualityFlags(BaseModel):
 
     changes: tuple[CleaningChange, ...] = ()
     quarantine_reason: CleaningReason | None = None
+    additional_reasons: tuple[CleaningReason, ...] = ()
+    conflict_payloads: tuple[dict[str, str], ...] = ()
 
-    def as_database_payload(self) -> dict[str, str | tuple[str, ...]]:
+    def as_database_payload(self) -> dict[str, object]:
         """Serialize to the orders.quality_flags jsonb shape."""
-        payload: dict[str, str | tuple[str, ...]] = {}
+        payload: dict[str, object] = {}
         if self.changes:
             payload["changes"] = tuple(change.value for change in self.changes)
         if self.quarantine_reason is not None:
             payload["quarantine_reason"] = self.quarantine_reason.value
+        if self.additional_reasons:
+            payload["additional_reasons"] = tuple(
+                reason.value for reason in self.additional_reasons
+            )
+        if self.conflict_payloads:
+            payload["conflict_payloads"] = list(self.conflict_payloads)
         return payload
 
 
@@ -127,6 +137,7 @@ class RowDecision(BaseModel):
     outcome: CleaningOutcome
     changes: tuple[CleaningChange, ...] = ()
     reason: CleaningReason | None = None
+    reasons: tuple[CleaningReason, ...] = ()
     order: CleanedOrder | None = None
 
 
@@ -217,7 +228,7 @@ def _clean_one_row(row_number: int, raw_row: dict[str, str]) -> RowDecision:
         )
 
     def decided(
-        quarantine_reason: CleaningReason | None,
+        reasons: list[CleaningReason],
         payment_method: PaymentMethod,
         is_storable: bool,
         phone_e164: str,
@@ -226,6 +237,7 @@ def _clean_one_row(row_number: int, raw_row: dict[str, str]) -> RowDecision:
         order_date: date,
         status: OrderStatus,
     ) -> RowDecision:
+        primary_reason = reasons[0] if reasons else None
         cleaned_order: CleanedOrder | None = None
         if is_storable:
             cleaned_order = CleanedOrder(
@@ -239,17 +251,20 @@ def _clean_one_row(row_number: int, raw_row: dict[str, str]) -> RowDecision:
                 status=status,
                 payment_method=payment_method,
                 quality_flags=QualityFlags(
-                    changes=tuple(changes), quarantine_reason=quarantine_reason
+                    changes=tuple(changes),
+                    quarantine_reason=primary_reason,
+                    additional_reasons=tuple(reasons[1:]),
                 ),
             )
-        if quarantine_reason is not None:
+        if primary_reason is not None:
             return RowDecision(
                 row_number=row_number,
                 tenant_code=tenant_code,
                 order_id=order_id,
                 outcome=CleaningOutcome.QUARANTINED,
                 changes=tuple(changes),
-                reason=quarantine_reason,
+                reason=primary_reason,
+                reasons=tuple(reasons),
                 order=cleaned_order,
             )
         return RowDecision(
@@ -299,6 +314,8 @@ def _clean_one_row(row_number: int, raw_row: dict[str, str]) -> RowDecision:
     if not raw_status:
         quarantine_reasons.append(CleaningReason.MISSING_STATUS)
         changes.append(CleaningChange.MISSING_STATUS_LOADED_AS_UNKNOWN)
+    elif raw_status.lower() == OrderStatus.UNKNOWN.value:
+        quarantine_reasons.append(CleaningReason.UNKNOWN_STATUS_VALUE)
     else:
         try:
             status = OrderStatus(raw_status.lower())
@@ -320,9 +337,8 @@ def _clean_one_row(row_number: int, raw_row: dict[str, str]) -> RowDecision:
     if not item:
         quarantine_reasons.append(CleaningReason.MISSING_ITEM)
 
-    quarantine_reason = quarantine_reasons[0] if quarantine_reasons else None
     return decided(
-        quarantine_reason,
+        quarantine_reasons,
         payment_method,
         is_storable,
         phone_e164,
@@ -365,12 +381,13 @@ def _enforce_unit_price_consistency(decisions: list[RowDecision]) -> None:
     The item group is (tenant, lowercased item). Without a recorded price
     change history no member of a disagreeing group is trustworthy, so every
     member quarantines (ED-40). Only loaded rows with integral unit prices
-    participate.
+    participate. Payload conflict rows are excluded: their evidence is kept
+    intact in the stored quarantine row.
     """
     prices_by_item: dict[tuple[str, str], set[int]] = {}
     for decision in decisions:
         order = decision.order
-        if order is None:
+        if order is None or decision.reason is CleaningReason.CONFLICTING_PAYLOAD:
             continue
         unit_price = order.total_bdt // order.qty
         prices_by_item.setdefault((order.tenant_code, order.item.lower()), set()).add(
@@ -378,16 +395,83 @@ def _enforce_unit_price_consistency(decisions: list[RowDecision]) -> None:
         )
     for decision in decisions:
         order = decision.order
-        if order is None:
+        if order is None or decision.reason is CleaningReason.CONFLICTING_PAYLOAD:
             continue
         unit_price = order.total_bdt // order.qty
         item_prices = prices_by_item[(order.tenant_code, order.item.lower())]
         if len(item_prices) > 1:
+            reasons = decision.reasons or (
+                (decision.reason,) if decision.reason is not None else ()
+            )
+            all_reasons = (*reasons, CleaningReason.INCONSISTENT_UNIT_PRICE)
+            primary_reason = (
+                decision.reason
+                if decision.reason is not None
+                else CleaningReason.INCONSISTENT_UNIT_PRICE
+            )
             decisions[decision.row_number - 1] = decision.model_copy(
                 update={
                     "outcome": CleaningOutcome.QUARANTINED,
-                    "reason": CleaningReason.INCONSISTENT_UNIT_PRICE,
+                    "reason": primary_reason,
+                    "reasons": all_reasons,
                     "order": None,
+                }
+            )
+
+
+def _quarantine_conflicting_payloads(decisions: list[RowDecision]) -> None:
+    """Quarantine same tenant and order id rows with differing payloads.
+
+    EC-D-08 requires the conflicting rows to be quarantined with both
+    payloads recorded. The first row is stored as a fail closed quarantine
+    record carrying every conflicting payload in quality_flags, and every
+    row in the conflict lands in the undecided bucket.
+    """
+    grouped: dict[tuple[str, str], list[tuple[RowDecision, CleanedOrder]]] = {}
+    for decision in decisions:
+        order = decision.order
+        if order is None:
+            continue
+        key = (order.tenant_code, order.order_id)
+        grouped.setdefault(key, []).append((decision, order))
+    for members in grouped.values():
+        if len(members) < 2:
+            continue
+        payloads: list[dict[str, str]] = []
+        keys: set[str] = set()
+        for _member, order in members:
+            payload = {
+                key: str(value)
+                for key, value in order.model_dump(
+                    mode="json", exclude={"quality_flags"}
+                ).items()
+            }
+            payloads.append(payload)
+            keys.add(json.dumps(payload, sort_keys=True))
+        if len(keys) < 2:
+            continue
+        for index, (member, order) in enumerate(members):
+            updated_order = order
+            if index == 0:
+                quality_flags = order.quality_flags.model_copy(
+                    update={
+                        "quarantine_reason": CleaningReason.CONFLICTING_PAYLOAD,
+                        "additional_reasons": (),
+                        "conflict_payloads": tuple(payloads),
+                    }
+                )
+                updated_order = order.model_copy(
+                    update={
+                        "status": OrderStatus.UNKNOWN,
+                        "quality_flags": quality_flags,
+                    }
+                )
+            decisions[member.row_number - 1] = member.model_copy(
+                update={
+                    "outcome": CleaningOutcome.QUARANTINED,
+                    "reason": CleaningReason.CONFLICTING_PAYLOAD,
+                    "reasons": (CleaningReason.CONFLICTING_PAYLOAD,),
+                    "order": updated_order if index == 0 else None,
                 }
             )
 
@@ -403,6 +487,7 @@ def clean_orders(raw_rows: list[dict[str, str]], source_sha256: str) -> Ingestio
         for row_number, raw_row in enumerate(raw_rows, start=1)
     ]
     _dedupe_exact_rows(decisions, raw_rows)
+    _quarantine_conflicting_payloads(decisions)
     _enforce_unit_price_consistency(decisions)
     fixed_count = sum(
         1 for decision in decisions if decision.outcome is CleaningOutcome.ACCEPTED
@@ -421,6 +506,14 @@ def clean_orders(raw_rows: list[dict[str, str]], source_sha256: str) -> Ingestio
         undecided_count=undecided_count,
         decisions=tuple(decisions),
     )
+
+
+def _render_reasons(decision: RowDecision) -> str:
+    """Render every fired reason deterministically for the report."""
+    reasons = decision.reasons or (
+        (decision.reason,) if decision.reason is not None else ()
+    )
+    return ", ".join(reason.value for reason in reasons)
 
 
 def render_report_markdown(report: IngestionReport) -> str:
@@ -465,7 +558,7 @@ def render_report_markdown(report: IngestionReport) -> str:
             recorded = ", ".join(change.value for change in decision.changes) or "none"
             lines.append(
                 f"| {decision.row_number} | {decision.tenant_code} | "
-                f"{decision.order_id} | {decision.reason.value if decision.reason else ''} "
+                f"{decision.order_id} | {_render_reasons(decision)} "
                 f"| {recorded} |"
             )
     lines.append("")
@@ -479,7 +572,7 @@ def render_report_markdown(report: IngestionReport) -> str:
             recorded = ", ".join(change.value for change in decision.changes) or "none"
             lines.append(
                 f"| {decision.row_number} | {decision.tenant_code} | "
-                f"{decision.order_id} | {decision.reason.value if decision.reason else ''} "
+                f"{decision.order_id} | {_render_reasons(decision)} "
                 f"| {stored} | {recorded} |"
             )
     lines.append("")

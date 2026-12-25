@@ -55,6 +55,14 @@ INSERT_CONVERSATION_SQL = text(
 UPDATE_CONVERSATION_SEQ_SQL = text(
     """
     UPDATE conversations
+    SET last_seq = GREATEST(last_seq, :seq), last_event_at = now()
+    WHERE tenant_code = :tenant_code AND phone_e164 = :phone_e164
+    """
+)
+
+RESET_CONVERSATION_SEQ_SQL = text(
+    """
+    UPDATE conversations
     SET last_seq = :seq, last_event_at = now()
     WHERE tenant_code = :tenant_code AND phone_e164 = :phone_e164
     """
@@ -273,9 +281,22 @@ class IntakeRepository:
     async def advance_conversation(
         self, tenant_code: str, phone_e164: str, seq: int
     ) -> None:
-        """Record the processed seq on the conversation row."""
+        """Record the processed seq on the conversation row (never regress)."""
         await self._connection.execute(
             UPDATE_CONVERSATION_SEQ_SQL,
+            {
+                "tenant_code": tenant_code,
+                "phone_e164": phone_e164,
+                "seq": seq,
+            },
+        )
+
+    async def reset_conversation_seq(
+        self, tenant_code: str, phone_e164: str, seq: int
+    ) -> None:
+        """Reset the conversation counter after an audited seq reset (EC-M-18)."""
+        await self._connection.execute(
+            RESET_CONVERSATION_SEQ_SQL,
             {
                 "tenant_code": tenant_code,
                 "phone_e164": phone_e164,
