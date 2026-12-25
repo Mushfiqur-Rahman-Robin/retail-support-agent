@@ -105,6 +105,74 @@ def cleanup_test_fixture_orders() -> Iterator[None]:
                         "(SELECT id FROM events WHERE event_id LIKE 'stf-%'))"
                     )
                 )
+
+                await connection.execute(
+                    sql_text(
+                        "DELETE FROM kpi_messages WHERE event_id IN ("
+                        "SELECT id FROM events WHERE event_id LIKE 'anl-%')"
+                    )
+                )
+                await connection.execute(
+                    sql_text(
+                        "DELETE FROM outbox WHERE payload->>'action_request_id' IN ("
+                        "SELECT id::text FROM action_requests "
+                        "WHERE requesting_event_id IN ("
+                        "SELECT id FROM events WHERE event_id LIKE 'anl-%'))"
+                    )
+                )
+                await connection.execute(
+                    sql_text(
+                        "DELETE FROM approvals WHERE action_request_id IN ("
+                        "SELECT id FROM action_requests WHERE requesting_event_id IN ("
+                        "SELECT id FROM events WHERE event_id LIKE 'anl-%'))"
+                    )
+                )
+                await connection.execute(
+                    sql_text(
+                        "DELETE FROM provider_calls WHERE action_request_id IN ("
+                        "SELECT id FROM action_requests WHERE requesting_event_id IN ("
+                        "SELECT id FROM events WHERE event_id LIKE 'anl-%'))"
+                    )
+                )
+                await connection.execute(
+                    sql_text(
+                        "DELETE FROM llm_usage WHERE decision_id IN ("
+                        "SELECT id FROM decisions WHERE event_id IN ("
+                        "SELECT id FROM events WHERE event_id LIKE 'anl-%'))"
+                    )
+                )
+                await connection.execute(
+                    sql_text(
+                        "DELETE FROM audit_events WHERE event_id IN ("
+                        "SELECT id FROM events WHERE event_id LIKE 'anl-%') "
+                        "OR decision_id IN (SELECT id FROM decisions WHERE event_id IN ("
+                        "SELECT id FROM events WHERE event_id LIKE 'anl-%')) "
+                        "OR action_request_id IN (SELECT id FROM action_requests "
+                        "WHERE requesting_event_id IN ("
+                        "SELECT id FROM events WHERE event_id LIKE 'anl-%'))"
+                    )
+                )
+                await connection.execute(
+                    sql_text(
+                        "DELETE FROM action_requests WHERE requesting_event_id IN ("
+                        "SELECT id FROM events WHERE event_id LIKE 'anl-%')"
+                    )
+                )
+                await connection.execute(
+                    sql_text(
+                        "DELETE FROM handovers WHERE requesting_event_id IN ("
+                        "SELECT id FROM events WHERE event_id LIKE 'anl-%')"
+                    )
+                )
+                await connection.execute(
+                    sql_text(
+                        "DELETE FROM decisions WHERE event_id IN ("
+                        "SELECT id FROM events WHERE event_id LIKE 'anl-%')"
+                    )
+                )
+                await connection.execute(
+                    sql_text("DELETE FROM events WHERE event_id LIKE 'anl-%'")
+                )
                 await connection.execute(
                     sql_text(
                         "DELETE FROM approvals WHERE action_request_id IN ("
