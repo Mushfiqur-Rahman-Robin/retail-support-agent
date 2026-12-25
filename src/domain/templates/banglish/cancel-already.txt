@@ -1,0 +1,1 @@
+Order {order_id} ({item}) age theke batil kora ache.

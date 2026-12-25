@@ -1,0 +1,1 @@
+The delivery address for order {order_id} has been updated to: {address}.

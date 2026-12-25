@@ -1,0 +1,1 @@
+A refund for order {order_id} is not covered by our policy: {reason}.

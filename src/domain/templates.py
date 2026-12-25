@@ -25,6 +25,22 @@ TEMPLATE_KINDS: tuple[str, ...] = (
     "privacy-refusal",
     "warranty-statement",
     "rate-limited",
+    "cancel-confirmed",
+    "cancel-already",
+    "cancel-refused",
+    "address-updated",
+    "address-unchanged",
+    "address-refused",
+    "address-missing",
+    "quote-lapsed",
+    "refund-pending-approval",
+    "refund-confirmed",
+    "refund-status",
+    "refund-refused",
+    "policy-return-window",
+    "policy-return-window-generic",
+    "policy-delivery",
+    "policy-cancellation",
 )
 
 TEMPLATES_ROOT: Path = Path(__file__).resolve().parent / "templates"
@@ -38,16 +54,21 @@ def _load_template(kind: str, language: str) -> str:
         return template_file.read().strip()
 
 
-def render_template(kind: str, language: Language, action_summary: str = "") -> str:
-    """Render one template in the requested register.
+def render_template(
+    kind: str,
+    language: Language,
+    action_summary: str = "",
+    **values: str,
+) -> str:
+    """Render one template in the requested register with named values.
 
-    Only the confirmation quote carries content: the action summary is
-    interpolated into its placeholder. Unknown kinds or registers fail
-    loudly instead of returning a silent empty reply.
+    The confirmation quote carries the action summary and the action and
+    policy templates carry named placeholders. Unknown kinds or registers
+    fail loudly instead of returning a silent empty reply.
     """
     if kind not in TEMPLATE_KINDS:
         raise ValueError(f"unknown template kind: {kind}")
     template = _load_template(kind, language.value)
-    if "{action_summary}" in template:
-        return template.format(action_summary=action_summary)
+    if "{" in template:
+        return template.format(action_summary=action_summary, **values)
     return template

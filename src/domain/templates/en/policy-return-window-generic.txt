@@ -1,0 +1,1 @@
+{window_sentence} Sale items have {sale_days} days and other items have {regular_days} days, counted from the order date because we do not have a delivery date on file.

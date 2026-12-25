@@ -8,10 +8,28 @@ and surrounding whitespace so a capitalized reply still confirms, while
 anything else (yes please, yesss, ok) does not.
 """
 
+from datetime import datetime
+
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.domain.language import Language
 from src.domain.templates import render_template
+
+NEGATIVE_TOKENS: tuple[str, ...] = (
+    "no",
+    "n",
+    "na",
+    "nope",
+    "cancel",
+    "cancel it",
+    "don't",
+    "dont",
+    "do not",
+    "stop",
+    "না",
+    "না।",
+)
+"""Deterministic decline tokens for a quoted action (EC-A-14, EV-39)."""
 
 
 class PendingQuote(BaseModel):
@@ -24,6 +42,22 @@ class PendingQuote(BaseModel):
     item: str
     amount_bdt: int | None = Field(default=None, ge=0)
     idempotency_key: str = Field(min_length=1)
+    action_request_id: str | None = None
+
+
+class PendingQuoteState(BaseModel):
+    """The raw pending quote row including its expiry timestamp."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    quote: PendingQuote | None = None
+    expires_at: datetime | None = None
+
+    def is_expired(self, now: datetime) -> bool:
+        """Whether the stored quote has lapsed at the supplied time."""
+        if self.quote is None:
+            return False
+        return self.expires_at is not None and self.expires_at <= now
 
 
 CONFIRMATION_SUMMARIES: dict[Language, str] = {
@@ -61,3 +95,11 @@ def is_affirmative(text: str, affirmative_tokens: tuple[str, ...]) -> bool:
     """
     candidate = text.strip().casefold()
     return any(candidate == token.casefold() for token in affirmative_tokens)
+
+
+def is_decline(text: str) -> bool:
+    """Whether the message is an explicit deterministic decline (EC-A-14)."""
+    candidate = text.strip().casefold().rstrip(".!?।")
+    if candidate in {token.casefold().rstrip(".!?।") for token in NEGATIVE_TOKENS}:
+        return True
+    return candidate.startswith(("no ", "don't ", "do not ", "না "))

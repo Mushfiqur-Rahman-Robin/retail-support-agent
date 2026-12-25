@@ -9,7 +9,7 @@ the committed result (FR-02).
 
 import json
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy import Row, text
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -71,12 +71,13 @@ RESET_CONVERSATION_SEQ_SQL = text(
 INSERT_DECISION_SQL = text(
     """
     INSERT INTO decisions (event_id, tenant_code, intent, language,
-                           language_confidence, prompt_versions, steps,
-                           guardrail_in, guardrail_out, outcome, reply)
+                           language_confidence, policy_version_id,
+                           prompt_versions, steps, guardrail_in,
+                           guardrail_out, outcome, reply)
     VALUES (:event_id, :tenant_code, :intent, :language,
-            :language_confidence, CAST(:prompt_versions AS jsonb),
-            CAST(:steps AS jsonb), :guardrail_in, :guardrail_out, :outcome,
-            :reply)
+            :language_confidence, :policy_version_id,
+            CAST(:prompt_versions AS jsonb), CAST(:steps AS jsonb),
+            :guardrail_in, :guardrail_out, :outcome, :reply)
     RETURNING id
     """
 )
@@ -84,11 +85,25 @@ INSERT_DECISION_SQL = text(
 SELECT_DECISION_FOR_EVENT_SQL = text(
     """
     SELECT d.id, d.intent, d.language, d.language_confidence, d.guardrail_in,
-           d.guardrail_out, d.outcome, d.reply
+           d.guardrail_out, d.outcome, d.reply, d.steps,
+           pv.effective_from AS policy_effective_from, e.tenant_code
     FROM decisions d
     JOIN events e ON e.id = d.event_id
+    LEFT JOIN policy_versions pv ON pv.id = d.policy_version_id
     WHERE e.tenant_code = :tenant_code AND e.event_id = :event_id
     ORDER BY d.id
+    LIMIT 1
+    """
+)
+
+SELECT_LAST_DECISION_STEPS_SQL = text(
+    """
+    SELECT d.steps
+    FROM decisions d
+    JOIN events e ON e.id = d.event_id
+    WHERE e.tenant_code = :tenant_code
+      AND e.from_phone_e164 = :phone_e164
+    ORDER BY d.id DESC
     LIMIT 1
     """
 )
@@ -183,6 +198,7 @@ class StoredDecision:
     """One stored decision row, typed for the replay path."""
 
     __slots__ = (
+        "actions",
         "guardrail_in",
         "guardrail_out",
         "id",
@@ -190,6 +206,7 @@ class StoredDecision:
         "language",
         "language_confidence",
         "outcome",
+        "policy_version",
         "reply",
     )
 
@@ -205,6 +222,32 @@ class StoredDecision:
         )
         self.outcome = str(row.outcome)
         self.reply = str(row.reply)
+        self.policy_version = (
+            None
+            if row.policy_effective_from is None
+            else f"{row.tenant_code}-{row.policy_effective_from.isoformat()}"
+        )
+        self.actions = _extract_actions_from_steps(row.steps)
+
+
+def _extract_actions_from_steps(steps_raw: object) -> list[dict[str, object]]:
+    """Read the stored action summaries from decision steps for replay."""
+    if not isinstance(steps_raw, list):
+        return []
+    for raw_step in cast(list[object], steps_raw):
+        if not isinstance(raw_step, dict):
+            continue
+        step = cast(dict[str, object], raw_step)
+        if step.get("station") != "actions":
+            continue
+        raw_actions = step.get("actions")
+        if isinstance(raw_actions, list):
+            return [
+                cast(dict[str, object], item)
+                for item in cast(list[object], raw_actions)
+                if isinstance(item, dict)
+            ]
+    return []
 
 
 class IntakeRepository:
@@ -316,6 +359,8 @@ class IntakeRepository:
         guardrail_in: str,
         outcome: str,
         reply: str,
+        policy_version_id: int | None = None,
+        guardrail_out: str | None = None,
     ) -> int:
         """Write the decision audit record and return its id (FR-19)."""
         rows = await self._connection.execute(
@@ -326,15 +371,39 @@ class IntakeRepository:
                 "intent": intent,
                 "language": language,
                 "language_confidence": language_confidence,
+                "policy_version_id": policy_version_id,
                 "prompt_versions": json.dumps(prompt_versions),
                 "steps": json.dumps(steps),
                 "guardrail_in": guardrail_in,
-                "guardrail_out": None,
+                "guardrail_out": guardrail_out,
                 "outcome": outcome,
                 "reply": reply,
             },
         )
         return int(rows.scalar_one())
+
+    async def get_last_referenced_order_refs(
+        self, tenant_code: str, phone_e164: str
+    ) -> list[str]:
+        """Read the latest decision's order references for follow-up context."""
+        rows = await self._connection.execute(
+            SELECT_LAST_DECISION_STEPS_SQL,
+            {"tenant_code": tenant_code, "phone_e164": phone_e164},
+        )
+        row = rows.first()
+        if row is None or not isinstance(row[0], list):
+            return []
+        refs: list[str] = []
+        for raw_step in cast(list[object], row[0]):
+            if not isinstance(raw_step, dict):
+                continue
+            step = cast(dict[str, object], raw_step)
+            if step.get("station") != "intent":
+                continue
+            step_refs = step.get("order_refs")
+            if isinstance(step_refs, list):
+                refs.extend(str(ref) for ref in cast(list[object], step_refs))
+        return refs
 
     async def get_decision_for_event(
         self, tenant_code: str, event_id: str
@@ -430,8 +499,25 @@ class IntakeRepository:
             tz=UTC
         ):
             return None
-        loaded: dict[str, object] = json.loads(pending_action)
-        return loaded
+        return _decode_json_dict(pending_action)
+
+    async def get_pending_quote_state(
+        self, tenant_code: str, phone_e164: str
+    ) -> tuple[dict[str, object] | None, datetime | None]:
+        """Read the raw pending quote and expiry, including an expired row."""
+        rows = await self._connection.execute(
+            SELECT_PENDING_QUOTE_SQL,
+            {"tenant_code": tenant_code, "phone_e164": phone_e164},
+        )
+        row = rows.first()
+        if row is None or row[0] is None:
+            return None, None
+        loaded = _decode_json_dict(cast(object, row[0]))
+        if loaded is None:
+            return None, None
+        raw_expires = cast(object, row[1])
+        expires_at = None if raw_expires is None else cast(datetime, raw_expires)
+        return loaded, expires_at
 
     async def mark_event_status(
         self, tenant_code: str, event_id: str, status: str
@@ -460,6 +546,17 @@ class IntakeRepository:
                 "payload": json.dumps(details),
             },
         )
+
+
+def _decode_json_dict(raw: object) -> dict[str, object] | None:
+    """Decode a JSON object coming from a jsonb driver value or string."""
+    if isinstance(raw, dict):
+        return cast(dict[str, object], raw)
+    if isinstance(raw, str):
+        loaded = cast(object, json.loads(raw))
+        if isinstance(loaded, dict):
+            return cast(dict[str, object], loaded)
+    return None
 
 
 def is_event_collision(

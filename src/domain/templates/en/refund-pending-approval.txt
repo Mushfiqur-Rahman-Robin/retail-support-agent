@@ -1,0 +1,1 @@
+Your refund request for order {order_id} ({item}) for {amount_bdt} BDT has been recorded and is pending staff approval. The refund will go to {refund_method}.

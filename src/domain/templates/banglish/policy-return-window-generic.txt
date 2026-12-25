@@ -1,0 +1,1 @@
+{window_sentence} Sale item er jonno {sale_days} din ebong onno item er jonno {regular_days} din, order date theke gonona kora hoyeche karon delivery date nei.

@@ -10,6 +10,7 @@ is down (EC-L-07).
 
 from pydantic import BaseModel, ConfigDict
 
+from src.domain.actions import HandlerOutcome
 from src.domain.language import Language
 from src.domain.ports import (
     AllProvidersDownError,
@@ -21,6 +22,7 @@ from src.domain.ports import (
 from src.domain.templates import render_template
 from src.infrastructure.orders_repository import OrdersRepository, OwnedOrder
 from src.observability import SpanName, observe_span, observe_stage
+from src.policies.facts import PolicyFacts, policy_facts_text
 
 STATUS_LABELS: dict[str, str] = {
     "placed": "placed",
@@ -51,6 +53,22 @@ class LookupOutcome(BaseModel):
     reply: str
     intent: str
     outcome: str
+    allowed_order_ids: tuple[str, ...] = ()
+    resolved_facts_text: str = ""
+    check_warranty_duration: bool = False
+
+
+def to_handler_outcome(lookup: LookupOutcome) -> HandlerOutcome:
+    """Convert a lookup outcome to the shared handler outcome shape."""
+    return HandlerOutcome(
+        reply=lookup.reply,
+        intent=lookup.intent,
+        outcome=lookup.outcome,
+        allowed_order_ids=lookup.allowed_order_ids,
+        resolved_facts_text=lookup.resolved_facts_text,
+        check_warranty_duration=lookup.check_warranty_duration,
+        order_refs=lookup.allowed_order_ids,
+    )
 
 
 def resolve_order_facts(order: OwnedOrder) -> str:
@@ -86,6 +104,20 @@ def order_facts_reply(order: OwnedOrder, language: str) -> str:
     )
 
 
+def _order_grounding(
+    order: OwnedOrder, policy_facts: PolicyFacts | None
+) -> tuple[tuple[str, ...], str, bool]:
+    """Build allowed ids, facts text and warranty check for one order reply."""
+    facts = resolve_order_facts(order)
+    if policy_facts is not None:
+        facts = f"{facts}; {policy_facts_text(policy_facts)}"
+    return (
+        (order.order_id,),
+        facts,
+        bool(policy_facts and policy_facts.warranty_duration_forbidden),
+    )
+
+
 async def handle_order_lookup(
     repository: OrdersRepository,
     tenant_code: str,
@@ -94,6 +126,7 @@ async def handle_order_lookup(
     language: str,
     llm_client: LlmPort | None,
     timeout_s: float,
+    policy_facts: PolicyFacts | None = None,
 ) -> LookupOutcome:
     """Resolve the order claims and answer from the customer's own facts.
 
@@ -112,7 +145,16 @@ async def handle_order_lookup(
                 reply=render_template("not-found", Language(language)),
                 intent="order_status",
                 outcome="answered",
+                resolved_facts_text=(
+                    policy_facts_text(policy_facts) if policy_facts else ""
+                ),
+                check_warranty_duration=bool(
+                    policy_facts and policy_facts.warranty_duration_forbidden
+                ),
             )
+        allowed_ids, facts_text, check_warranty = _order_grounding(
+            resolved, policy_facts
+        )
         facts = resolve_order_facts(resolved)
         reply = await _compose_reply(
             llm_client,
@@ -121,18 +163,42 @@ async def handle_order_lookup(
             fallback=order_facts_reply(resolved, language),
             timeout_s=timeout_s,
         )
-        return LookupOutcome(reply=reply, intent="order_status", outcome="answered")
+        return LookupOutcome(
+            reply=reply,
+            intent="order_status",
+            outcome="answered",
+            allowed_order_ids=allowed_ids,
+            resolved_facts_text=facts_text,
+            check_warranty_duration=check_warranty,
+        )
     own_orders = await repository.list_owned_orders(tenant_code, phone_e164)
     if not own_orders:
         return LookupOutcome(
             reply=render_template("not-found", Language(language)),
             intent="order_status",
             outcome="clarified",
+            resolved_facts_text=(
+                policy_facts_text(policy_facts) if policy_facts else ""
+            ),
+            check_warranty_duration=bool(
+                policy_facts and policy_facts.warranty_duration_forbidden
+            ),
         )
     listing = "; ".join(
         f"{order.order_id} ({order.item}, {order.status})" for order in own_orders
     )
-    return LookupOutcome(reply=listing, intent="order_status", outcome="clarified")
+    return LookupOutcome(
+        reply=listing,
+        intent="order_status",
+        outcome="clarified",
+        allowed_order_ids=tuple(order.order_id for order in own_orders),
+        resolved_facts_text="; ".join(
+            f"{order.order_id} {order.item} {order.status}" for order in own_orders
+        ),
+        check_warranty_duration=bool(
+            policy_facts and policy_facts.warranty_duration_forbidden
+        ),
+    )
 
 
 async def _compose_reply(

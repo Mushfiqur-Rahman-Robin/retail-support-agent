@@ -79,6 +79,35 @@ def clean_redis_test_state() -> None:
         return
 
 
+@pytest.fixture(autouse=True)
+def cleanup_test_fixture_orders() -> None:
+    """Remove inserted fixture orders (ORD-9xxxxx) after each test."""
+    yield
+    import asyncio
+
+    from sqlalchemy import text as sql_text
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    async def cleanup() -> None:
+        settings = get_settings()
+        engine = create_async_engine(build_database_url(settings))
+        try:
+            async with engine.begin() as connection:
+                await connection.execute(
+                    sql_text("DELETE FROM action_requests WHERE order_id LIKE 'ORD-9%'")
+                )
+                await connection.execute(
+                    sql_text("DELETE FROM orders WHERE order_id LIKE 'ORD-9%'")
+                )
+        finally:
+            await engine.dispose()
+
+    try:
+        asyncio.run(cleanup())
+    except Exception:  # noqa: BLE001 - cleanup best effort if stack is down
+        return
+
+
 @pytest.fixture(scope="session", autouse=True)
 def applied_schema() -> None:
     """Apply migrations once per session, honestly skipped without the stack."""
