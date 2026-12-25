@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.api.deps import authenticate_request
 from src.api.errors import ApiError
+from src.config import get_settings
 from src.config.enums import StaffRole
 from src.domain.errors import InvalidPhoneError
 from src.domain.phone import normalize_bangladeshi_phone
@@ -45,6 +46,7 @@ def build_analytics_routes() -> APIRouter:
                 engine,
                 window=window,
                 tenant_scope=principal.tenant_code,
+                settings=get_settings(),
             )
         except ValueError as error:
             raise ApiError("validation_failed", [str(error)]) from None
@@ -69,6 +71,7 @@ def build_analytics_routes() -> APIRouter:
                 phone_e164=normalized_phone,
                 window=window,
                 tenant_scope=principal.tenant_code,
+                settings=get_settings(),
             )
         except ValueError as error:
             raise ApiError("validation_failed", [str(error)]) from None

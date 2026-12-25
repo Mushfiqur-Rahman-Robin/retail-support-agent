@@ -83,6 +83,7 @@ def build_page_routes() -> APIRouter:
             engine,
             window="24h",
             tenant_scope=principal.tenant_code,
+            settings=get_settings(),
         )
         ingestion = (
             await get_ingestion_reports(engine)

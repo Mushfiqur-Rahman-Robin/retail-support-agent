@@ -27,6 +27,12 @@ class FailureSeam(StrEnum):
     PAYMENTS_LEDGER_MISMATCH = "payments_ledger_mismatch"
     LLM_PRIMARY_DOWN = "llm_primary_down"
     LLM_ALL_DOWN = "llm_all_down"
+    VISION_DAMAGED = "vision_damaged"
+    VISION_NOT_DAMAGED = "vision_not_damaged"
+    VISION_UNCERTAIN = "vision_uncertain"
+    VISION_UNAVAILABLE = "vision_unavailable"
+    VOICE_BANGLA = "voice_bangla"
+    VOICE_UNAVAILABLE = "voice_unavailable"
 
 
 class PaymentSeamMode(StrEnum):
@@ -128,6 +134,21 @@ def parse_failure_seam(value: str | None) -> FailureSeam | None:
         return FailureSeam(value.strip())
     except ValueError as error:
         raise ValueError(f"unknown failure seam mode: {value!r}") from error
+
+
+def is_vision_seam(mode: FailureSeam | None) -> bool:
+    """Whether the active seam selects a deterministic vision result."""
+    return mode in {
+        FailureSeam.VISION_DAMAGED,
+        FailureSeam.VISION_NOT_DAMAGED,
+        FailureSeam.VISION_UNCERTAIN,
+        FailureSeam.VISION_UNAVAILABLE,
+    }
+
+
+def is_voice_seam(mode: FailureSeam | None) -> bool:
+    """Whether the active seam selects a deterministic voice transcript."""
+    return mode in {FailureSeam.VOICE_BANGLA, FailureSeam.VOICE_UNAVAILABLE}
 
 
 def is_payment_seam(mode: FailureSeam | None) -> bool:

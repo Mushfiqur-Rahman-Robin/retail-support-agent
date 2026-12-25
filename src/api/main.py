@@ -15,6 +15,7 @@ import re
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
+from dataclasses import replace
 from datetime import datetime
 from uuid import uuid4
 
@@ -42,6 +43,7 @@ from src.api.errors import (
     error_response,
     request_validation_error_handler,
 )
+from src.api.media_routes import build_media_routes
 from src.api.page_routes import FRONTEND_ROOT, build_page_routes
 from src.api.policy_routes import build_policy_routes
 from src.api.schemas import WebhookEventIn, WebhookReplyAction, WebhookResponse
@@ -52,8 +54,19 @@ from src.config import Settings, get_settings
 from src.domain.errors import InvalidPhoneError
 from src.domain.failure_seam import failure_seam_session, parse_failure_seam
 from src.domain.language import detect_language
+from src.domain.media import (
+    MediaKind,
+    MediaProviderError,
+    VisionAttachment,
+    VoiceAttachment,
+)
 from src.domain.phone import normalize_bangladeshi_phone
 from src.domain.templates import render_template
+from src.media.service import (
+    assess_image_upload,
+    load_media_content,
+    transcribe_voice_upload,
+)
 from src.observability import (
     SpanName,
     bind_request_context,
@@ -114,6 +127,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     app.state.login_rate_limiter = LoginRateLimiter(runtime.redis)
     app.state.session_revocation = SessionRevocationStore(runtime.redis)
     app.state.payments_client = runtime.payments_client
+    app.state.vision_client = runtime.vision_client
+    app.state.asr_client = runtime.asr_client
     await sync_staff_users(runtime.engine, settings)
     worker_task: asyncio.Task[None] | None = None
     if settings.worker_enabled:
@@ -170,6 +185,7 @@ def create_app() -> FastAPI:
     application.include_router(build_page_routes())
     application.include_router(build_policy_routes())
     application.include_router(build_analytics_routes())
+    application.include_router(build_media_routes())
     static_directory = FRONTEND_ROOT / "static"
     if static_directory.is_dir():
         application.mount(
@@ -324,13 +340,19 @@ def _normalize_envelope(event: WebhookEventIn) -> WebhookEnvelope:
         raise ApiError("validation_failed", ["sent_at must carry a UTC offset"])
     settings: Settings = get_settings()
     text_content = CONTROL_CHARS_PATTERN.sub("", event.text).strip()
-    if not text_content or len(text_content) > settings.webhook_text_max_chars:
+    if event.voice_ref is None:
+        if not text_content or len(text_content) > settings.webhook_text_max_chars:
+            raise ApiError(
+                "validation_failed",
+                [
+                    "text must be 1 to "
+                    f"{settings.webhook_text_max_chars} characters after trimming"
+                ],
+            )
+    elif text_content:
         raise ApiError(
             "validation_failed",
-            [
-                "text must be 1 to "
-                f"{settings.webhook_text_max_chars} characters after trimming"
-            ],
+            ["provide either text or voice_ref, not both"],
         )
     return WebhookEnvelope(
         event_id=event.event_id,
@@ -339,7 +361,95 @@ def _normalize_envelope(event: WebhookEventIn) -> WebhookEnvelope:
         seq=event.seq,
         sent_at=sent_at,
         text_content=text_content,
+        voice_ref=event.voice_ref,
+        image_ref=event.image_ref,
     )
+
+
+async def _resolve_media(
+    request: Request, settings: Settings, envelope: WebhookEnvelope
+) -> WebhookEnvelope:
+    """Transcribe voice and assess an uploaded image before the pipeline."""
+    engine: AsyncEngine = request.app.state.engine
+    if envelope.voice_ref is not None:
+        upload = await load_media_content(
+            engine,
+            reference=envelope.voice_ref,
+            tenant_code=envelope.tenant_code,
+            phone_e164=envelope.phone_e164,
+            kind=MediaKind.AUDIO,
+        )
+        if upload is None:
+            raise ApiError(
+                "not_found_in_scope",
+                ["voice reference not found for this customer"],
+            )
+        try:
+            transcript = await transcribe_voice_upload(
+                request.app.state.asr_client,
+                content=upload.content,
+                media_type=upload.media_type,
+                timeout_s=settings.deep_llm_timeout_s,
+            )
+        except MediaProviderError:
+            raise ApiError(
+                "provider_error", ["voice transcription unavailable"]
+            ) from None
+        text_content = CONTROL_CHARS_PATTERN.sub("", transcript.text).strip()
+        if not text_content or len(text_content) > settings.webhook_text_max_chars:
+            raise ApiError(
+                "validation_failed",
+                [
+                    "transcribed voice text must be 1 to "
+                    f"{settings.webhook_text_max_chars} characters"
+                ],
+            )
+        envelope = replace(
+            envelope,
+            text_content=text_content,
+            voice_ref=None,
+            voice=VoiceAttachment(
+                reference=upload.reference,
+                media_type=upload.media_type,
+                provider=transcript.provider,
+                model=transcript.model,
+                latency_ms=transcript.latency_ms,
+                characters=len(text_content),
+            ),
+        )
+    if envelope.image_ref is not None:
+        upload = await load_media_content(
+            engine,
+            reference=envelope.image_ref,
+            tenant_code=envelope.tenant_code,
+            phone_e164=envelope.phone_e164,
+            kind=MediaKind.IMAGE,
+        )
+        if upload is None:
+            raise ApiError(
+                "not_found_in_scope",
+                ["image reference not found for this customer"],
+            )
+        assessment = await assess_image_upload(
+            request.app.state.vision_client,
+            content=upload.content,
+            media_type=upload.media_type,
+            timeout_s=settings.fast_llm_timeout_s,
+        )
+        envelope = replace(
+            envelope,
+            image_ref=None,
+            image=VisionAttachment(
+                reference=upload.reference,
+                media_type=upload.media_type,
+                verdict=assessment.verdict,
+                reason=assessment.reason,
+                provider=assessment.provider,
+                model=assessment.model,
+                latency_ms=assessment.latency_ms,
+            ),
+        )
+    return envelope
 
 
 def _response_for(
@@ -416,6 +526,7 @@ async def webhook(request: Request) -> JSONResponse:
             raise ApiError("validation_failed", [str(error)]) from None
         try:
             with failure_seam_session(seam):
+                envelope = await _resolve_media(request, settings, envelope)
                 outcome = await process_delivery(
                     engine,
                     settings,

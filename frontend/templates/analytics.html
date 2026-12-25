@@ -6,8 +6,16 @@
     Signed in as {{ principal.username }} ({{ principal.role.value }}).
     Window {{ summary.window }}.
   </p>
+  {% if summary.total.alerts %}
+  <div class="alert-banner" role="alert">
+    <strong>Warning</strong>
+    {% for alert in summary.total.alerts %}
+    <span class="alert-item" data-alert-code="{{ alert.code }}">{{ alert.message }}</span>
+    {% endfor %}
+  </div>
+  {% endif %}
   <div class="cards">
-    <article class="metric-card">
+    <article class="metric-card{% if summary.total.alerts %} has-alerts{% endif %}">
       <h2>Total</h2>
       <p><strong>{{ summary.total.messages }}</strong> messages</p>
       <p>p50 {{ summary.total.p50_ms }} ms · p95 {{ summary.total.p95_ms }} ms · p99 {{ summary.total.p99_ms }} ms</p>
@@ -26,8 +34,16 @@
       </p>
     </article>
     {% for brand, metrics in summary.brands.items() %}
-    <article class="metric-card">
+    <article class="metric-card{% if metrics.alerts %} has-alerts{% endif %}">
       <h2>{{ brand }}</h2>
+      {% if metrics.alerts %}
+      <div class="alert-banner" role="alert">
+        <strong>Warning</strong>
+        {% for alert in metrics.alerts %}
+        <span class="alert-item" data-alert-code="{{ alert.code }}">{{ alert.message }}</span>
+        {% endfor %}
+      </div>
+      {% endif %}
       <p><strong>{{ metrics.messages }}</strong> messages</p>
       <p>p50 {{ metrics.p50_ms }} ms · p95 {{ metrics.p95_ms }} ms · p99 {{ metrics.p99_ms }} ms</p>
       <p>Cost ${{ metrics.cost_usd }} · avg ${{ metrics.average_cost_per_message_usd }} · monthly projection ${{ metrics.monthly_projection_usd }}</p>

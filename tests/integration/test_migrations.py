@@ -39,6 +39,7 @@ EXPECTED_TABLES: frozenset[str] = frozenset(
         "llm_usage",
         "kpi_messages",
         "outbox",
+        "media_uploads",
     }
 )
 
@@ -63,6 +64,8 @@ EXPECTED_ENUMS: frozenset[str] = frozenset(
         "handover_priority",
         "handover_state",
         "approval_decision",
+        "media_kind",
+        "vision_verdict",
     }
 )
 
@@ -186,6 +189,30 @@ async def _audit_trigger_guard_active(database_url: URL) -> bool:
         await engine.dispose()
 
 
+async def _bonus_media_schema_exists(database_url: URL) -> bool:
+    engine = create_async_engine(database_url)
+    try:
+        async with engine.connect() as connection:
+            rows = await connection.execute(
+                text(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_name = 'action_requests' "
+                    "AND column_name IN ('vision_verdict', 'vision_reason', "
+                    "'image_reference', 'image_media_type', 'vision_checked_at')"
+                )
+            )
+            columns = {str(row[0]) for row in rows.fetchall()}
+            table_rows = await connection.execute(
+                text(
+                    "SELECT table_name FROM information_schema.tables "
+                    "WHERE table_name = 'media_uploads'"
+                )
+            )
+            return len(columns) == 5 and table_rows.first() is not None
+    finally:
+        await engine.dispose()
+
+
 async def _staff_tenant_column_exists(database_url: URL) -> bool:
     engine = create_async_engine(database_url)
     try:
@@ -231,6 +258,7 @@ def test_upgrade_head_creates_the_full_schema_and_downgrade_clears_it(
                 assert "autovacuum_vacuum_scale_factor=0.02" in reloptions
             assert await _audit_trigger_guard_active(url) is True
             assert await _staff_tenant_column_exists(url) is True
+            assert await _bonus_media_schema_exists(url) is True
 
         asyncio.run(verify_upgraded())
 

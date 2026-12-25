@@ -38,6 +38,7 @@ def load_prompt(prompt_id: str, version: str = "v1") -> LoadedPrompt:
         "intent-extractor",
         "reply-composer",
         "guardrail-classifier",
+        "vision-item-check",
     )
     if prompt_id not in known_ids:
         raise ValueError(f"unknown prompt id: {prompt_id}")

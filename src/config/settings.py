@@ -30,7 +30,7 @@ from pydantic import (
 )
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from src.config.enums import Environment, LlmProvider, StaffRole
+from src.config.enums import Environment, LlmProvider, MediaProvider, StaffRole
 from src.config.pricing import find_pricing
 
 DEFAULT_ENV_FILE: str = ".env"
@@ -38,6 +38,9 @@ DEFAULT_ENV_FILE: str = ".env"
 
 DEFAULT_OPENROUTER_BASE_URL: str = "https://openrouter.ai/api/v1"
 """OpenRouter endpoint used when OPENROUTER_BASE_URL is not configured."""
+
+DEFAULT_OPENAI_BASE_URL: str = "https://api.openai.com/v1"
+"""OpenAI compatible endpoint used for vision and speech by default (ED-52, ED-53)."""
 
 DEFAULT_AFFIRMATIVE_TOKENS: tuple[str, ...] = ("yes", "y", "confirm")
 """Deterministic confirmation tokens (ED-26), the SPEC Section 18 default."""
@@ -201,6 +204,23 @@ class Settings(BaseSettings):
     staff_users_json: str = "[]"
     staff_session_secret: SecretStr
     staff_session_ttl_minutes: int = Field(default=240, ge=1)
+
+    # --- Bonus media adapters (ED-52, ED-53) -------------------------------
+    vision_provider: MediaProvider = MediaProvider.OPENAI_COMPATIBLE
+    vision_api_key: SecretStr = SecretStr("")
+    vision_model: str = "gpt-4o-mini"
+    vision_base_url: str = ""
+    vision_max_image_bytes: int = Field(default=2_000_000, ge=1)
+    asr_provider: MediaProvider = MediaProvider.OPENAI_COMPATIBLE
+    asr_api_key: SecretStr = SecretStr("")
+    asr_model: str = "whisper-1"
+    asr_base_url: str = ""
+    voice_max_audio_bytes: int = Field(default=2_000_000, ge=1)
+
+    # --- Bonus analytics alerts (ED-51) -------------------------------------
+    alert_error_rate_threshold: float = Field(default=0.05, ge=0, le=1)
+    alert_cost_per_message_usd: float = Field(default=0.005, ge=0)
+    alert_pending_approval_age_seconds: int = Field(default=3600, ge=1)
 
     # --- Observability (ED-36) ----------------------------------------------
     otel_exporter_otlp_endpoint: str = ""
@@ -401,6 +421,32 @@ class Settings(BaseSettings):
         if self.openrouter_base_url:
             return self.openrouter_base_url
         return DEFAULT_OPENROUTER_BASE_URL
+
+    @property
+    def resolved_vision_base_url(self) -> str:
+        """The configured vision endpoint or the documented default."""
+        return (self.vision_base_url or DEFAULT_OPENAI_BASE_URL).rstrip("/")
+
+    @property
+    def resolved_asr_base_url(self) -> str:
+        """The configured speech endpoint or the documented default."""
+        return (self.asr_base_url or DEFAULT_OPENAI_BASE_URL).rstrip("/")
+
+    @property
+    def effective_vision_api_key(self) -> str:
+        """Return the dedicated vision key or the shared OpenAI key."""
+        return (
+            self.vision_api_key.get_secret_value()
+            or self.openai_api_key.get_secret_value()
+        )
+
+    @property
+    def effective_asr_api_key(self) -> str:
+        """Return the dedicated ASR key or the shared OpenAI key."""
+        return (
+            self.asr_api_key.get_secret_value()
+            or self.openai_api_key.get_secret_value()
+        )
 
     @property
     def effective_banglish_lexicon(self) -> tuple[str, ...]:

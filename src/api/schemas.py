@@ -5,7 +5,7 @@ rejected for being present), every required field is typed, and the
 normalization happens in the supervisor pipeline, not in the schema.
 """
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
 
 MAX_EVENT_ID_CHARS: int = 64
 """The event id length cap (SPEC Section 4.1)."""
@@ -24,7 +24,19 @@ class WebhookEventIn(BaseModel):
     from_: str = Field(min_length=1, alias="from")
     seq: StrictInt = Field(gt=0)
     sent_at: str = Field(min_length=1)
-    text: str = Field(min_length=1)
+    text: str = Field(default="")
+    voice_ref: str | None = Field(default=None, min_length=1, max_length=64)
+    image_ref: str | None = Field(default=None, min_length=1, max_length=64)
+
+    @model_validator(mode="after")
+    def validate_content_source(self) -> "WebhookEventIn":
+        """Require text or one voice reference, never both (ED-53)."""
+        has_text = bool(self.text.strip())
+        if self.voice_ref is not None and has_text:
+            raise ValueError("provide either text or voice_ref, not both")
+        if self.voice_ref is None and not has_text:
+            raise ValueError("text or voice_ref is required")
+        return self
 
 
 class WebhookReplyAction(BaseModel):

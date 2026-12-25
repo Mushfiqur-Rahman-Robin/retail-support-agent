@@ -29,6 +29,7 @@ from src.domain.confirmation import (
     build_confirmation_quote,
 )
 from src.domain.language import Language
+from src.domain.media import VisionAttachment
 from src.domain.templates import render_template
 from src.infrastructure.action_repository import ActionRepository, ActionRequestRecord
 from src.infrastructure.audit_repository import AuditRepository
@@ -353,6 +354,7 @@ async def handle_refund_request(
     report_date: date,
     decision_date: date,
     settings: Settings,
+    vision_input: VisionAttachment | None = None,
 ) -> HandlerOutcome:
     """Evaluate, record and gate one refund request (FR-09, FR-12)."""
     if policy_facts is None:
@@ -501,6 +503,31 @@ async def handle_refund_request(
             "claim": _strip_claim_noise(claim_text),
         },
     )
+    if vision_input is not None:
+        await actions_repo.record_vision_assessment(
+            request.id,
+            verdict=vision_input.verdict.value,
+            reason=vision_input.reason,
+            image_reference=vision_input.reference,
+            media_type=vision_input.media_type,
+        )
+        await audit.record(
+            actor_type="system",
+            actor_id="vision_check",
+            action="vision_checked",
+            tenant_code=tenant_code,
+            event_id=event_db_id,
+            action_request_id=request.id,
+            payload={
+                "verdict": vision_input.verdict.value,
+                "reason": vision_input.reason,
+                "provider": vision_input.provider,
+                "model": vision_input.model,
+                "image_reference": vision_input.reference,
+                "media_type": vision_input.media_type,
+                "latency_ms": vision_input.latency_ms,
+            },
+        )
     refund_method = refund_method_description(
         order.payment_method, policy_facts, language
     )

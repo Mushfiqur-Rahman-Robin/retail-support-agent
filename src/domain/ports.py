@@ -11,6 +11,7 @@ from typing import Literal, Protocol, TypeVar, runtime_checkable
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.domain.errors import DomainError
+from src.domain.media import AsrTranscript, VisionAssessment
 
 DEFAULT_COMPLETION_MAX_TOKENS: int = 500
 """The composer's output cap (SPEC 8); callers override per agent."""
@@ -146,6 +147,36 @@ class EmbeddingPort(Protocol):
 
     async def embed(self, texts: tuple[str, ...]) -> EmbeddingResult:
         """Embed a batch of texts and return the typed result."""
+        ...
+
+
+@runtime_checkable
+class AsrPort(Protocol):
+    """The model-agnostic speech transcription port (ED-53)."""
+
+    async def transcribe(
+        self,
+        *,
+        content: bytes,
+        media_type: str,
+        timeout_s: float,
+    ) -> AsrTranscript:
+        """Transcribe one audio upload into text."""
+        ...
+
+
+@runtime_checkable
+class VisionPort(Protocol):
+    """The model-agnostic damage photo assessment port (ED-52)."""
+
+    async def assess(
+        self,
+        *,
+        content: bytes,
+        media_type: str,
+        timeout_s: float,
+    ) -> VisionAssessment:
+        """Assess one image upload and return a typed verdict."""
         ...
 
 

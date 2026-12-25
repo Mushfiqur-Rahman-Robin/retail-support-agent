@@ -25,6 +25,12 @@ class LlmProvider(StrEnum):
     ANTHROPIC = "anthropic"
 
 
+class MediaProvider(StrEnum):
+    """Media adapter choice for voice and vision (ED-52, ED-53)."""
+
+    OPENAI_COMPATIBLE = "openai_compatible"
+
+
 class StaffRole(StrEnum):
     """Staff authorization role, from SPEC Section 6 staff_users (ED-25)."""
 
