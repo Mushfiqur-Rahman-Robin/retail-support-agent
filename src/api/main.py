@@ -373,15 +373,10 @@ async def _resolve_media(
 ) -> WebhookEnvelope:
     """Replay exact media redeliveries and resolve new media before pipeline."""
     engine: AsyncEngine = request.app.state.engine
-    (
-        stored,
-        decision_exists,
-        stored_voice,
-        stored_image,
-    ) = await get_stored_event_media_state(
+    stored, stored_voice, stored_image = await get_stored_event_media_state(
         engine, envelope.tenant_code, envelope.event_id
     )
-    if stored is not None and decision_exists:
+    if stored is not None:
         same_media = (
             envelope.voice_ref == stored_voice and envelope.image_ref == stored_image
         )

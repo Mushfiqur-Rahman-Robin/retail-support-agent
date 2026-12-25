@@ -208,7 +208,19 @@ async def _bonus_media_schema_exists(database_url: URL) -> bool:
                     "WHERE table_name = 'media_uploads'"
                 )
             )
-            return len(columns) == 5 and table_rows.first() is not None
+            event_rows = await connection.execute(
+                text(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_name = 'events' AND column_name IN "
+                    "('voice_reference', 'image_reference')"
+                )
+            )
+            event_columns = {str(row[0]) for row in event_rows.fetchall()}
+            return (
+                len(columns) == 5
+                and table_rows.first() is not None
+                and len(event_columns) == 2
+            )
     finally:
         await engine.dispose()
 
