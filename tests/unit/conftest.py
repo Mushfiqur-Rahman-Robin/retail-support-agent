@@ -17,6 +17,7 @@ from src.config.settings import Settings, get_settings
 ENVIRONMENT_KEYS: tuple[str, ...] = (
     "ENVIRONMENT",
     "DEBUG",
+    "APP_REVISION",
     "DEFAULT_LLM_PROVIDER",
     "OPENROUTER_API_KEY",
     "OPENROUTER_MODEL",
@@ -62,6 +63,7 @@ ENVIRONMENT_KEYS: tuple[str, ...] = (
     "OUTBOX_PRUNE_INTERVAL_S",
     "OUTBOX_RETENTION_HOURS",
     "OTEL_EXPORTER_OTLP_ENDPOINT",
+    "OTEL_EXPORTER_OTLP_HEADERS",
 )
 
 BASE_ENVIRONMENT: dict[str, str] = {

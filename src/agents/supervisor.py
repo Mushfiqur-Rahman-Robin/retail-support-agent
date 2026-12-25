@@ -16,7 +16,6 @@ recorded in the decision steps.
 """
 
 import asyncio
-import logging
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Literal
@@ -52,8 +51,22 @@ from src.infrastructure.intake_repository import (
     is_event_collision,
 )
 from src.infrastructure.orders_repository import OrdersRepository
+from src.infrastructure.usage_repository import record_pending_usage
+from src.observability import (
+    KpiWriter,
+    SpanName,
+    bind_request_context,
+    build_kpi_record,
+    get_current_telemetry,
+    get_logger,
+    mask_phone,
+    observe_span,
+    observe_stage,
+    set_span_attributes,
+    telemetry_session,
+)
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 POLL_INTERVAL_SECONDS: float = 0.25
 """How often a gap held in the reorder window rechecks the conversation seq."""
@@ -203,23 +216,29 @@ async def process_delivery(
     """Run one delivery through the stations and return the reply outcome.
 
     The LLM client is optional in the skeleton tests; the composition root
-    always wires it in production. The per message token budget resets here
-    (FR-25).
+    always wires it in production. The per message token budget and the
+    message telemetry reset here (FR-25, FR-23).
     """
-    if llm_client is not None:
-        llm_client.reset_budget()
-    context = PipelineContext(envelope=envelope)
+    with telemetry_session(settings.default_llm_provider.value):
+        if llm_client is not None:
+            llm_client.reset_budget()
+        context = PipelineContext(envelope=envelope)
+        masked_phone = mask_phone(envelope.phone_e164)
+        set_span_attributes(tenant=envelope.tenant_code, phone_masked=masked_phone)
 
-    async with engine.begin() as connection:
-        repository = IntakeRepository(connection)
-        if not await repository.tenant_exists(envelope.tenant_code):
-            raise UnknownTenantError(envelope.tenant_code)
+        async with engine.begin() as connection:
+            repository = IntakeRepository(connection)
+            if not await repository.tenant_exists(envelope.tenant_code):
+                raise UnknownTenantError(envelope.tenant_code)
 
-    stored_event, raced = await _insert_event_with_dedup(engine, context)
-    if raced:
-        await _raise_on_collision(engine, stored_event, envelope)
-        return await _replay_stored_outcome(engine, settings, context, stored_event)
-    return await _process_new_event(engine, settings, context, stored_event, llm_client)
+        with observe_stage("dedup"):
+            stored_event, raced = await _insert_event_with_dedup(engine, context)
+        if raced:
+            await _raise_on_collision(engine, stored_event, envelope)
+            return await _replay_stored_outcome(engine, settings, context, stored_event)
+        return await _process_new_event(
+            engine, settings, context, stored_event, llm_client
+        )
 
 
 async def _insert_event_with_dedup(
@@ -288,10 +307,9 @@ async def _raise_on_collision(
         raise CollisionError(envelope.event_id)
     logger.warning(
         "intake.redelivery",
-        extra={
-            "tenant": envelope.tenant_code,
-            "event_id": envelope.event_id,
-        },
+        tenant=envelope.tenant_code,
+        event_id=envelope.event_id,
+        phone_masked=mask_phone(envelope.phone_e164),
     )
 
 
@@ -353,22 +371,40 @@ async def _process_new_event(
 ) -> PipelineOutcome:
     """Order the event against the conversation and run the stations (FR-03).
 
-    The ordering decision happens under the conversation claim, but the gap
-    and late branches run after the claim transaction closes so their own
+    The ordering decision and its latency stage complete before the content
+    stations run so the KPI snapshot includes the order stage. The gap and
+    late branches run after the claim transaction closes so their own
     transactions can take the lock again.
     """
     envelope = context.envelope
-    went_late = False
-    went_gap = False
-    async with engine.begin() as connection:
-        repository = IntakeRepository(connection)
-        last_seq = await repository.claim_conversation(
-            envelope.tenant_code, envelope.phone_e164
-        )
-        if envelope.seq <= last_seq:
-            reset = await _is_seq_reset(repository, context, stored_event)
-            if reset:
-                context.steps.append({"station": "order", "result": "seq_reset"})
+    action = "process"
+    with observe_span(
+        SpanName.CONVERSATION_ORDER,
+        {
+            "tenant": envelope.tenant_code,
+            "phone_masked": mask_phone(envelope.phone_e164),
+        },
+    ):
+        async with engine.begin() as connection:
+            repository = IntakeRepository(connection)
+            with observe_stage("order"):
+                last_seq = await repository.claim_conversation(
+                    envelope.tenant_code, envelope.phone_e164
+                )
+                if envelope.seq <= last_seq:
+                    reset = await _is_seq_reset(repository, context, stored_event)
+                    if reset:
+                        action = "reset"
+                        context.steps.append(
+                            {"station": "order", "result": "seq_reset"}
+                        )
+                    else:
+                        action = "late"
+                elif envelope.seq > last_seq + 1:
+                    action = "gap"
+                else:
+                    action = "process"
+            if action in {"reset", "process"}:
                 return await _run_stations_and_commit(
                     connection,
                     repository,
@@ -377,29 +413,13 @@ async def _process_new_event(
                     stored_event,
                     gap=None,
                     llm_client=llm_client,
-                    reset_seq=reset,
+                    reset_seq=action == "reset",
                 )
-            went_late = True
-        elif envelope.seq > last_seq + 1:
-            went_gap = True
-        else:
-            return await _run_stations_and_commit(
-                connection,
-                repository,
-                settings,
-                context,
-                stored_event,
-                gap=None,
-                llm_client=llm_client,
-            )
-    if went_late:
-        # The claim transaction is closed: the late path re-claims freely.
+    if action == "late":
         return await _process_late_arrival(
             engine, settings, context, stored_event, llm_client
         )
-    if went_gap:
-        # The claim transaction is closed: the held lock no longer blocks
-        # the poll loop (this was a live deadlock before the fix).
+    if action == "gap":
         return await _hold_in_reorder_window(
             engine, settings, context, stored_event, llm_client
         )
@@ -517,97 +537,142 @@ async def _process_late_arrival(
     """
     envelope = context.envelope
     async with engine.begin() as connection:
-        repository = IntakeRepository(connection)
-        last_seq = await repository.claim_conversation(
-            envelope.tenant_code, envelope.phone_e164
-        )
-        logger.warning(
-            "intake.late_arrival",
-            extra={
-                "tenant": envelope.tenant_code,
-                "event_id": envelope.event_id,
-                "seq": envelope.seq,
-                "last_seq": last_seq,
-            },
-        )
-        context.steps.append(
-            {"station": "order", "result": "late_arrival", "last_seq": last_seq}
-        )
-        context.steps.append({"station": "guardrail_in", "verdict": "pass"})
-        context.steps.append({"station": "identity", "phone_e164": envelope.phone_e164})
-        detection = await _detect_reply_language(context, repository, settings)
-        intent = "none"
-        reply = render_template("clarify", detection.language)
-        if not has_alphabetic_content(envelope.text_content):
+        with (
+            observe_span(
+                SpanName.CONVERSATION_ORDER,
+                {
+                    "tenant": envelope.tenant_code,
+                    "phone_masked": mask_phone(envelope.phone_e164),
+                },
+            ),
+            observe_stage("order"),
+        ):
+            repository = IntakeRepository(connection)
+            last_seq = await repository.claim_conversation(
+                envelope.tenant_code, envelope.phone_e164
+            )
+            logger.warning(
+                "intake.late_arrival",
+                tenant=envelope.tenant_code,
+                event_id=envelope.event_id,
+                seq=envelope.seq,
+                last_seq=last_seq,
+                phone_masked=mask_phone(envelope.phone_e164),
+            )
             context.steps.append(
-                {"station": "contentless_pre_screen", "result": "no_content"}
+                {"station": "order", "result": "late_arrival", "last_seq": last_seq}
             )
-            reply = render_template("polite-prompt", detection.language)
-        else:
-            if detection.confidence < settings.language_confidence_floor:
-                classified = await _classify_language(context, settings, llm_client)
-                if classified is not None:
-                    detection = classified
-                    context.steps[-1] = {
-                        "station": "language",
-                        "language": detection.language.value,
-                        "confidence": detection.confidence,
-                        "classifier": True,
-                    }
-            extraction = await _extract_intent(
-                llm_client, envelope.text_content, settings.deep_llm_timeout_s
-            )
-            if extraction is not None:
+            with observe_stage("guardrail_in"), observe_span(SpanName.GUARDRAIL_INPUT):
+                context.steps.append({"station": "guardrail_in", "verdict": "pass"})
+            with (
+                observe_stage("identity"),
+                observe_span(
+                    SpanName.IDENTITY_RESOLVE,
+                    {"phone_masked": mask_phone(envelope.phone_e164)},
+                ),
+            ):
                 context.steps.append(
-                    {
-                        "station": "intent",
-                        "intent": extraction.intent,
-                        "order_refs": extraction.order_refs,
-                    }
+                    {"station": "identity", "phone_e164": envelope.phone_e164}
                 )
-                if extraction.intent == "order_status" or extraction.order_refs:
-                    lookup = await handle_order_lookup(
-                        OrdersRepository(connection),
-                        envelope.tenant_code,
-                        envelope.phone_e164,
-                        extraction.order_refs,
-                        detection.language.value,
+            contentless = not has_alphabetic_content(envelope.text_content)
+            with observe_stage("language"), observe_span(SpanName.LLM_LANGUAGE):
+                detection = await _detect_reply_language(context, repository, settings)
+                if (
+                    not contentless
+                    and detection.confidence < settings.language_confidence_floor
+                ):
+                    classified = await _classify_language(context, settings, llm_client)
+                    if classified is not None:
+                        detection = classified
+                        context.steps[-1] = {
+                            "station": "language",
+                            "language": detection.language.value,
+                            "confidence": detection.confidence,
+                            "classifier": True,
+                        }
+            intent = "none"
+            reply = render_template("clarify", detection.language)
+            if contentless:
+                context.steps.append(
+                    {"station": "contentless_pre_screen", "result": "no_content"}
+                )
+                reply = render_template("polite-prompt", detection.language)
+            else:
+                with (
+                    observe_stage("intent"),
+                    observe_span(
+                        SpanName.LLM_INTENT, {"prompt_id": "intent-extractor"}
+                    ),
+                ):
+                    extraction = await _extract_intent(
                         llm_client,
+                        envelope.text_content,
                         settings.deep_llm_timeout_s,
                     )
-                    reply = lookup.reply
-                    intent = lookup.intent
+                if extraction is not None:
+                    context.steps.append(
+                        {
+                            "station": "intent",
+                            "intent": extraction.intent,
+                            "order_refs": extraction.order_refs,
+                        }
+                    )
+                    if extraction.intent == "order_status" or extraction.order_refs:
+                        with (
+                            observe_stage("handler"),
+                            observe_span(
+                                SpanName.HANDLER_LOOKUP,
+                                {
+                                    "tenant": envelope.tenant_code,
+                                    "phone_masked": mask_phone(envelope.phone_e164),
+                                },
+                            ),
+                        ):
+                            lookup = await handle_order_lookup(
+                                OrdersRepository(connection),
+                                envelope.tenant_code,
+                                envelope.phone_e164,
+                                extraction.order_refs,
+                                detection.language.value,
+                                llm_client,
+                                settings.deep_llm_timeout_s,
+                            )
+                        reply = lookup.reply
+                        intent = lookup.intent
+                    else:
+                        # Late effect intents never re-execute; answer with the
+                        # clarify template and keep the verified intent audited.
+                        reply = render_template("clarify", detection.language)
+                        intent = extraction.intent
                 else:
-                    # Late effect intents never re-execute; answer with the
-                    # clarify template and keep the verified intent audited.
-                    reply = render_template("clarify", detection.language)
-                    intent = extraction.intent
-            else:
-                context.steps.append(
-                    {"station": "intent", "result": "extraction_failed_closed"}
-                )
-        decision_id = await repository.record_decision(
-            stored_event.id,
-            envelope.tenant_code,
-            intent=intent,
-            language=detection.language.value,
-            language_confidence=detection.confidence,
-            prompt_versions={},
-            steps=context.steps,
-            guardrail_in="pass",
-            outcome="late_replay",
-            reply=reply,
-        )
-        await repository.mark_event_status(
-            envelope.tenant_code, envelope.event_id, "processed"
-        )
-        return PipelineOutcome(
-            status="processed",
-            duplicate=False,
-            language=detection.language.value,
-            reply=reply,
-            decision_id=decision_reference(decision_id),
-        )
+                    context.steps.append(
+                        {"station": "intent", "result": "extraction_failed_closed"}
+                    )
+            with (
+                observe_stage("guardrail_out"),
+                observe_span(SpanName.GUARDRAIL_OUTPUT),
+            ):
+                context.steps.append({"station": "guardrail_out", "verdict": "pass"})
+            decision_id = await _persist_decision_and_audit(
+                connection,
+                repository,
+                context,
+                stored_event,
+                intent=intent,
+                language=detection.language,
+                language_confidence=detection.confidence,
+                outcome="late_replay",
+                reply=reply,
+                advance_seq=False,
+                reset_seq=False,
+            )
+            return PipelineOutcome(
+                status="processed",
+                duplicate=False,
+                language=detection.language.value,
+                reply=reply,
+                decision_id=decision_reference(decision_id),
+            )
 
 
 async def _extract_intent(
@@ -639,32 +704,126 @@ async def _route_intent(
     until their tickets land; policy questions answer from the resolved
     facts or clarify, never from invented rules (ED-09).
     """
-    if extraction.intent == "order_status":
-        lookup = await handle_order_lookup(
-            OrdersRepository(connection),
+    with observe_stage("handler"):
+        if extraction.intent == "order_status":
+            with observe_span(
+                SpanName.HANDLER_LOOKUP,
+                {
+                    "tenant": envelope.tenant_code,
+                    "phone_masked": mask_phone(envelope.phone_e164),
+                },
+            ):
+                lookup = await handle_order_lookup(
+                    OrdersRepository(connection),
+                    envelope.tenant_code,
+                    envelope.phone_e164,
+                    extraction.order_refs,
+                    language.value,
+                    llm_client,
+                    settings.deep_llm_timeout_s,
+                )
+            return lookup.reply, lookup.intent, lookup.outcome
+        if extraction.intent == "handover":
+            with observe_span(
+                SpanName.HANDLER_HANDOVER,
+                {
+                    "tenant": envelope.tenant_code,
+                    "phone_masked": mask_phone(envelope.phone_e164),
+                },
+            ):
+                reply = render_template("handover-confirm", language)
+            return reply, "handover", "handover"
+        if extraction.intent in {"cancel", "address_change", "refund_request"}:
+            # Day 2 seams (t-v1-actions, t-v1-money): the honest answer today
+            # is the clarify template, never an invented rule (ED-09).
+            return (
+                render_template("clarify", language),
+                extraction.intent,
+                "clarified",
+            )
+        return (render_template("clarify", language), extraction.intent, "clarified")
+
+
+async def _persist_decision_and_audit(
+    connection: AsyncConnection,
+    repository: IntakeRepository,
+    context: PipelineContext,
+    stored_event: StoredEvent,
+    *,
+    intent: str,
+    language: Language,
+    language_confidence: float,
+    outcome: str,
+    reply: str,
+    advance_seq: bool,
+    reset_seq: bool,
+) -> int:
+    """Write decision, usage rows, KPI row and state in one transaction.
+
+    The audit span and stage cover the whole step; the KPI row and every
+    buffered llm_usage row share the decision transaction and decision id
+    (ARCHITECTURE Section 5 step 13, FR-23).
+    """
+    envelope = context.envelope
+    telemetry = get_current_telemetry()
+    with (
+        observe_stage("audit"),
+        observe_span(
+            SpanName.AUDIT_WRITE,
+            {
+                "tenant": envelope.tenant_code,
+                "phone_masked": mask_phone(envelope.phone_e164),
+                "outcome": outcome,
+            },
+        ),
+    ):
+        prompt_versions = (
+            dict(telemetry.prompt_versions) if telemetry is not None else {}
+        )
+        decision_id = await repository.record_decision(
+            stored_event.id,
             envelope.tenant_code,
-            envelope.phone_e164,
-            extraction.order_refs,
-            language.value,
-            llm_client,
-            settings.deep_llm_timeout_s,
+            intent=intent,
+            language=language.value,
+            language_confidence=language_confidence,
+            prompt_versions=prompt_versions,
+            steps=context.steps,
+            guardrail_in="pass",
+            outcome=outcome,
+            reply=reply,
         )
-        return lookup.reply, lookup.intent, lookup.outcome
-    if extraction.intent == "handover":
-        return (
-            render_template("handover-confirm", language),
-            "handover",
-            "handover",
+        if telemetry is not None:
+            await record_pending_usage(connection, telemetry.usage_records, decision_id)
+            await KpiWriter(connection).record(
+                build_kpi_record(
+                    event_id=stored_event.id,
+                    tenant_code=envelope.tenant_code,
+                    language=language.value,
+                    intent=intent,
+                    outcome=outcome,
+                    telemetry=telemetry,
+                )
+            )
+        if reset_seq:
+            await repository.reset_conversation_seq(
+                envelope.tenant_code, envelope.phone_e164, envelope.seq
+            )
+        elif advance_seq:
+            await repository.advance_conversation(
+                envelope.tenant_code, envelope.phone_e164, envelope.seq
+            )
+        await repository.mark_event_status(
+            envelope.tenant_code, envelope.event_id, "processed"
         )
-    if extraction.intent in {"cancel", "address_change", "refund_request"}:
-        # Day 2 seams (t-v1-actions, t-v1-money): the honest answer today is
-        # the clarify template, never an invented rule (ED-09).
-        return (
-            render_template("clarify", language),
-            extraction.intent,
-            "clarified",
+        decision_ref = decision_reference(decision_id)
+        set_span_attributes(
+            decision_id=decision_ref,
+            outcome=outcome,
+            language=language.value,
+            intent=intent,
         )
-    return (render_template("clarify", language), extraction.intent, "clarified")
+        bind_request_context(decision_id=decision_ref)
+        return decision_id
 
 
 async def _run_stations_and_commit(
@@ -679,10 +838,32 @@ async def _run_stations_and_commit(
 ) -> PipelineOutcome:
     """Run the content stations and commit decision and seq together."""
     envelope = context.envelope
-    context.steps.append({"station": "guardrail_in", "verdict": "pass"})
-    context.steps.append({"station": "identity", "phone_e164": envelope.phone_e164})
+    with observe_stage("guardrail_in"), observe_span(SpanName.GUARDRAIL_INPUT):
+        context.steps.append({"station": "guardrail_in", "verdict": "pass"})
+    with (
+        observe_stage("identity"),
+        observe_span(
+            SpanName.IDENTITY_RESOLVE,
+            {"phone_masked": mask_phone(envelope.phone_e164)},
+        ),
+    ):
+        context.steps.append({"station": "identity", "phone_e164": envelope.phone_e164})
     contentless = not has_alphabetic_content(envelope.text_content)
-    detection = await _detect_reply_language(context, repository, settings)
+    with observe_stage("language"), observe_span(SpanName.LLM_LANGUAGE):
+        detection = await _detect_reply_language(context, repository, settings)
+        if (
+            not contentless
+            and detection.confidence < settings.language_confidence_floor
+        ):
+            classified = await _classify_language(context, settings, llm_client)
+            if classified is not None:
+                detection = classified
+                context.steps[-1] = {
+                    "station": "language",
+                    "language": detection.language.value,
+                    "confidence": detection.confidence,
+                    "classifier": True,
+                }
     extraction: IntentExtraction | None = None
     intent = "none"
     outcome = "clarified"
@@ -695,19 +876,13 @@ async def _run_stations_and_commit(
         )
         reply = render_template("polite-prompt", detection.language)
     else:
-        if detection.confidence < settings.language_confidence_floor:
-            classified = await _classify_language(context, settings, llm_client)
-            if classified is not None:
-                detection = classified
-                context.steps[-1] = {
-                    "station": "language",
-                    "language": detection.language.value,
-                    "confidence": detection.confidence,
-                    "classifier": True,
-                }
-        extraction = await _extract_intent(
-            llm_client, envelope.text_content, settings.deep_llm_timeout_s
-        )
+        with (
+            observe_stage("intent"),
+            observe_span(SpanName.LLM_INTENT, {"prompt_id": "intent-extractor"}),
+        ):
+            extraction = await _extract_intent(
+                llm_client, envelope.text_content, settings.deep_llm_timeout_s
+            )
         if extraction is not None:
             context.steps.append(
                 {
@@ -731,32 +906,24 @@ async def _run_stations_and_commit(
                 {"station": "intent", "result": "extraction_failed_closed"}
             )
             reply = render_template("clarify", detection.language)
+    with observe_stage("guardrail_out"), observe_span(SpanName.GUARDRAIL_OUTPUT):
+        context.steps.append({"station": "guardrail_out", "verdict": "pass"})
     if gap is not None:
         context.steps.append(
             {"station": "order", "result": "gap_processed", "gap": gap}
         )
-    decision_id = await repository.record_decision(
-        stored_event.id,
-        envelope.tenant_code,
+    decision_id = await _persist_decision_and_audit(
+        connection,
+        repository,
+        context,
+        stored_event,
         intent=intent,
-        language=detection.language.value,
+        language=detection.language,
         language_confidence=detection.confidence,
-        prompt_versions={"intent-extractor": "v1"} if extraction is not None else {},
-        steps=context.steps,
-        guardrail_in="pass",
         outcome=outcome,
         reply=reply,
-    )
-    if reset_seq:
-        await repository.reset_conversation_seq(
-            envelope.tenant_code, envelope.phone_e164, envelope.seq
-        )
-    else:
-        await repository.advance_conversation(
-            envelope.tenant_code, envelope.phone_e164, envelope.seq
-        )
-    await repository.mark_event_status(
-        envelope.tenant_code, envelope.event_id, "processed"
+        advance_seq=True,
+        reset_seq=reset_seq,
     )
     return PipelineOutcome(
         status="processed",

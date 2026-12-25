@@ -7,6 +7,8 @@ machine readable code; no stack traces or internals ever leak.
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
+from src.observability import get_logger
+
 STABLE_ERROR_CODES: frozenset[str] = frozenset(
     {
         "validation_failed",
@@ -71,4 +73,7 @@ async def api_error_handler(request: Request, error: Exception) -> JSONResponse:
     _ = request
     if not isinstance(error, ApiError):
         raise error
+    get_logger(__name__).warning(
+        "api.request_rejected", error_code=error.code, detail_count=len(error.details)
+    )
     return error_response(error.code, error.details)

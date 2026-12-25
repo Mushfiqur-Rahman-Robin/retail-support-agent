@@ -87,6 +87,9 @@ Never hand edit schema or destroy volumes to fix migration drift. Stop and ask.
 3. `detect-secrets scan --baseline` rewrites the baseline file on every run (timestamp churn). Gate commands use the non-mutating hook form, and a deliberately regenerated baseline is committed once, not checkout reverted afterwards.
 4. A cancelled or killed request can leave an idle in transaction connection holding an uncommitted insert, which blocks every later delivery of that identity for as long as the zombie lives. build_engine sets idle_in_transaction_session_timeout 30s, and a hung local run is killed and its connections terminated before debugging continues.
 5. The gap hold blocks the HTTP response up to REORDER_WINDOW_SECONDS (default 30s), which exceeds the 10s reply budget. This is compliant with SPEC 4.3 (the budget bounds the normal path) but is a load test risk with 10 percent out-of-order traffic: revisit before the load gate, reply early from the hold or record the tension with the product owner.
+6. A structural wiring fix that crosses a documented boundary (composition root, provider selection, agent port) lands with a dated ED entry and an architecture boundary test, never as an unrecorded import exception.
+7. In-process migrations and tests run Alembic with disable_existing_loggers=False, otherwise fileConfig disables application loggers left over from earlier phases and later request logs vanish silently.
+8. Day 1 signoff requires synchronization of TASKS, the traceability matrix, README status, AI_TOOLING, CHANGELOG and ticket counts and claims against the actual gate output, including correcting overclaims instead of ticking around them.
 
 ## 7. Self-maintenance protocol
 

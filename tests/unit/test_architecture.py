@@ -1,0 +1,36 @@
+"""Architecture boundary tests for the Day 1 module rules."""
+
+import json
+from pathlib import Path
+
+from src.api.main import unhandled_error_handler
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class TestModuleBoundaries:
+    def test_agents_never_import_the_llm_package_or_api(self) -> None:
+        for path in (ROOT / "src" / "agents").rglob("*.py"):
+            text = path.read_text(encoding="utf-8")
+            assert "src.llm" not in text, path
+            assert "src.api" not in text, path
+
+    def test_api_never_imports_llm_package_or_infrastructure_internals(self) -> None:
+        for path in (ROOT / "src" / "api").rglob("*.py"):
+            text = path.read_text(encoding="utf-8")
+            assert "src.llm" not in text, path
+            assert "src.infrastructure" not in text, path
+
+    def test_prod_compose_injects_the_app_revision_key(self) -> None:
+        compose = (ROOT / "docker-compose.prod.yml").read_text(encoding="utf-8")
+        assert "APP_REVISION: ${IMAGE_TAG}" in compose
+        assert "BUILD_SHA" not in compose
+
+    async def test_unhandled_errors_return_the_stable_internal_envelope(self) -> None:
+        from starlette.requests import Request
+
+        request = Request({"type": "http", "headers": [], "method": "GET", "path": "/"})
+        response = await unhandled_error_handler(request, RuntimeError("boom"))
+        assert response.status_code == 500
+        payload = json.loads(bytes(response.body))
+        assert payload["error"] == "internal_error"

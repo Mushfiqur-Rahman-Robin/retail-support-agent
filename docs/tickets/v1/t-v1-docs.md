@@ -1,6 +1,6 @@
 # t-v1-docs: Documentation set (DOCS-1)
 
-Phase: Day 0 (current phase)
+Phase: Day 0 (complete, one owner gate open)
 
 ## Source
 - PRD: doc set commitment (Section 5.1), delivery outline Day 0 (Section 16)
@@ -25,9 +25,9 @@ Deliver the complete, internally consistent, grilled documentation set derived f
 - [x] AGENTS.md and CLAUDE.md identical (U-13), checked by the e2e gate. Evidence: files under docs/, commit e43796d and the grill-fix commits in this phase.
 - [x] README.md scaffolded for Day 0 state, updated per phase.
 - [x] mkdocs.yml with material theme and Mermaid superfences (U-12).
-- [x] AI_TOOLING.md kept current (U-20).
+- [x] AI_TOOLING.md kept current (U-20) through LLM-1, LOOK-1, OBS-1 and the Day 1 completion audit.
 - [x] Style gates: no em dashes, no en dashes, no semicolons in prose docs. Evidence: e2e gate PASS on all three checks.
-- [x] Public-ready scan: zero engagement references in files and history (U-19). Evidence: e2e gate PASS with the extended pattern.
+- [ ] Public-ready scan: zero engagement references in files and history (U-19). Tracked files pass the e2e gate, but git history still contains the phrase removed from docs/tickets/v1/README.md in ancestor commits aaf5547 and 0948da4. (owner gate: rewrite and force push need explicit product owner approval for the destructive history operation)
 
 ### Subticket 3 - Independent grills
 - [x] Three fresh review passes run (requirements alignment, cross document consistency, style and public readiness): 73 findings total, all applied in this phase's commits.

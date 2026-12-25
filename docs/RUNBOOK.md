@@ -79,7 +79,7 @@ Put the identity into STAFF_USERS_JSON in the server environment (username, role
 
 ## 7. Health and monitoring
 
-- GET /health: app, database, redis, provider reachability, revision.
+- GET /health reports app, database, Redis and revision (ED-41). Provider reachability is not probed on the health route because that would spend tokens on every probe. Provider failures surface through typed fallback behavior and the kpi_messages fallback_used flag.
 - Outbox and WAL checks (ED-34 product owner condition), run on a schedule:
 
 ```
@@ -93,9 +93,9 @@ SELECT pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), '0/0'));
 
 - Prune job runs every 10 minutes, retaining 24 hours of completed outbox rows.
 
-## 8. Logfire attach (ED-36)
+## 8. Logfire attach (ED-36, ED-43)
 
-Set LOGFIRE_TOKEN and OTEL_EXPORTER_OTLP_ENDPOINT to the Logfire region endpoint. The observability module attaches the structlog processor and OTLP exporter. Everything exported is masked (phones masked, message text omitted or truncated). Removing Logfire is deleting two env keys.
+Set OTEL_EXPORTER_OTLP_ENDPOINT to the OTLP base endpoint and, when the collector needs authentication, set OTEL_EXPORTER_OTLP_HEADERS to comma separated key=value entries such as Authorization=Bearer <logfire-write-token>. The observability module exports traces to <endpoint>/v1/traces and logs to <endpoint>/v1/logs, with no Logfire SDK installed. Phones are masked and message text is truncated or omitted in every export. Empty OTEL_EXPORTER_OTLP_ENDPOINT keeps spans as local no-ops while JSON logs still flow to stdout. Removing Logfire is clearing those two env keys.
 
 ## 9. Incident basics
 

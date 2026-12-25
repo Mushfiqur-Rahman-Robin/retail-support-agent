@@ -8,9 +8,10 @@ message budget guard (FR-25), and every call records an llm_usage row with
 Decimal cost from the pricing table (ED-07, ED-23).
 """
 
+import time
 from contextvars import ContextVar
 from decimal import Decimal
-from typing import Protocol
+from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
@@ -23,12 +24,14 @@ from src.domain.ports import (
     CompletionPort,
     CompletionResult,
     InvalidOutputError,
+    LlmUsageRecord,
     OutputModelT,
     ProviderError,
     ProviderTimeoutError,
     TokenBudgetExceededError,
 )
 from src.llm.prompts import LoadedPrompt, load_prompt
+from src.observability.telemetry import get_current_telemetry
 
 
 class UsageRecorder(Protocol):
@@ -125,6 +128,7 @@ class LlmClient:
         parsed = self._parse_output(result.text, output_model)
         if parsed is not None:
             return parsed, result
+        self._mark_invalid_output()
         repair_messages = (
             *prompt_messages,
             ChatMessage(role="user", content=result.text),
@@ -142,6 +146,7 @@ class LlmClient:
         repaired = self._parse_output(repair_result.text, output_model)
         if repaired is not None:
             return repaired, repair_result
+        self._mark_invalid_output()
         raise InvalidOutputError(
             f"structured output for {prompt.prompt_id} failed schema validation after one repair"
         )
@@ -184,6 +189,12 @@ class LlmClient:
         if timeout_s is None:
             return self._settings.deep_llm_timeout_s
         return timeout_s
+
+    def _mark_invalid_output(self) -> None:
+        """Record that the latest provider call failed schema validation."""
+        telemetry = get_current_telemetry()
+        if telemetry is not None:
+            telemetry.mark_last_outcome("invalid_output")
 
     def _parse_output(
         self, text: str, output_model: type[OutputModelT]
@@ -243,13 +254,21 @@ class LlmClient:
             raise TokenBudgetExceededError(
                 "pipeline token budget breached, degrade to templates (FR-25)"
             )
-        result = await adapter.complete(
-            messages,
-            prompt.prompt_id,
-            max_output_tokens=max_output_tokens,
-            timeout_s=timeout_s,
-            output_schema=output_schema,
-        )
+        started_ns = time.perf_counter_ns()
+        try:
+            result = await adapter.complete(
+                messages,
+                prompt.prompt_id,
+                max_output_tokens=max_output_tokens,
+                timeout_s=timeout_s,
+                output_schema=output_schema,
+            )
+        except ProviderTimeoutError:
+            self._record_failure(adapter, prompt, started_ns, "timeout")
+            raise
+        except ProviderError:
+            self._record_failure(adapter, prompt, started_ns, "failed")
+            raise
         budget.tokens_used += result.prompt_tokens + result.completion_tokens
         await self._record(result, prompt.version)
         if budget.tokens_used > self._settings.token_budget_per_message:
@@ -258,10 +277,36 @@ class LlmClient:
             )
         return result
 
+    def _record_failure(
+        self,
+        adapter: CompletionPort,
+        prompt: LoadedPrompt,
+        started_ns: int,
+        outcome: Literal["timeout", "failed"],
+    ) -> None:
+        """Buffer a failed provider call for the KPI and usage accounting."""
+        telemetry = get_current_telemetry()
+        if telemetry is None:
+            return
+        telemetry.record_usage(
+            LlmUsageRecord(
+                prompt_id=prompt.prompt_id,
+                prompt_version=prompt.version,
+                provider=adapter.provider,
+                model=adapter.model,
+                prompt_tokens=0,
+                completion_tokens=0,
+                cached_tokens=0,
+                cost_usd=Decimal("0"),
+                latency_ms=int((time.perf_counter_ns() - started_ns) / 1_000_000),
+                ttft_ms=None,
+                retry_count=0,
+                outcome=outcome,
+            )
+        )
+
     async def _record(self, result: CompletionResult, prompt_version: str) -> None:
         """Record the usage row with Decimal cost (ED-23)."""
-        if self._usage_recorder is None:
-            return
         provider = LlmProvider(result.provider)
         pricing = find_pricing(provider, result.model)
         if pricing is None:
@@ -274,6 +319,28 @@ class LlmClient:
             result.cached_tokens,
             result.completion_tokens,
         )
+        rounded_cost = round_usd_cost(cost)
+        telemetry = get_current_telemetry()
+        if telemetry is not None:
+            telemetry.record_usage(
+                LlmUsageRecord(
+                    prompt_id=result.prompt_id,
+                    prompt_version=prompt_version,
+                    provider=result.provider,
+                    model=result.model,
+                    prompt_tokens=result.prompt_tokens,
+                    completion_tokens=result.completion_tokens,
+                    cached_tokens=result.cached_tokens,
+                    cost_usd=rounded_cost,
+                    latency_ms=result.latency_ms,
+                    ttft_ms=result.ttft_ms,
+                    retry_count=result.retry_count,
+                    outcome="succeeded",
+                )
+            )
+            return
+        if self._usage_recorder is None:
+            return
         await self._usage_recorder.record_usage(
-            result, prompt_version, round_usd_cost(cost), "succeeded"
+            result, prompt_version, rounded_cost, "succeeded"
         )

@@ -71,6 +71,7 @@ class TestDefaults:
         assert settings.outbox_prune_interval_s == 600
         assert settings.outbox_retention_hours == 24
         assert settings.otel_exporter_otlp_endpoint == ""
+        assert settings.otel_exporter_otlp_headers.get_secret_value() == ""
 
     def test_environment_values_parse_from_env(self, make_settings: object) -> None:
         del make_settings

@@ -5,6 +5,7 @@ live in src/llm and are wired at composition time. Feature code never
 imports a provider SDK or a provider module directly (U-01).
 """
 
+from decimal import Decimal
 from typing import Literal, Protocol, TypeVar, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -53,6 +54,25 @@ class EmbeddingResult(BaseModel):
     provider: str
     model: str
     latency_ms: int = Field(ge=0)
+
+
+class LlmUsageRecord(BaseModel):
+    """One model call's typed usage facts, buffered before persistence."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    prompt_id: str = Field(min_length=1)
+    prompt_version: str = Field(min_length=1)
+    provider: str = Field(min_length=1)
+    model: str = Field(min_length=1)
+    prompt_tokens: int = Field(ge=0)
+    completion_tokens: int = Field(ge=0)
+    cached_tokens: int = Field(ge=0)
+    cost_usd: Decimal = Field(ge=Decimal("0"))
+    latency_ms: int = Field(ge=0)
+    ttft_ms: int | None = Field(default=None, ge=0)
+    retry_count: int = Field(default=0, ge=0)
+    outcome: Literal["succeeded", "failed", "timeout", "invalid_output"]
 
 
 @runtime_checkable

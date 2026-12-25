@@ -20,6 +20,7 @@ from src.domain.ports import (
 )
 from src.domain.templates import render_template
 from src.infrastructure.orders_repository import OrdersRepository, OwnedOrder
+from src.observability import SpanName, observe_span, observe_stage
 
 STATUS_LABELS: dict[str, str] = {
     "placed": "placed",
@@ -145,14 +146,21 @@ async def _compose_reply(
     if llm_client is None:
         return fallback
     try:
-        text, _ = await llm_client.complete_text(
-            "reply-composer",
-            "v1",
-            (ChatMessage(role="user", content=f"Resolved facts:\n{facts}"),),
-            max_output_tokens=500,
-            timeout_s=timeout_s,
-            instruction_suffix=f"Requested register: {language}",
-        )
+        with (
+            observe_stage("composer"),
+            observe_span(
+                SpanName.LLM_COMPOSER,
+                {"prompt_id": "reply-composer", "language": language},
+            ),
+        ):
+            text, _ = await llm_client.complete_text(
+                "reply-composer",
+                "v1",
+                (ChatMessage(role="user", content=f"Resolved facts:\n{facts}"),),
+                max_output_tokens=500,
+                timeout_s=timeout_s,
+                instruction_suffix=f"Requested register: {language}",
+            )
     except (
         AllProvidersDownError,
         InvalidOutputError,

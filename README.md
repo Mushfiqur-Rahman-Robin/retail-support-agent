@@ -2,7 +2,7 @@
 
 An AI support agent for a retail group with three brands: Aurora (fashion), ByteKart (electronics), GreenLeaf (grocery). Customers write in Bangla, English and Banglish. The agent answers from that brand's policy and that customer's orders only, takes safe actions (lookup, cancel, address change, refund request, handover), and moves money only through gated paths that can never double refund.
 
-Status: documentation phase. The full engineering documentation is under [docs/](docs/index.md). Application code lands after the doc set is approved.
+Status: Day 1 complete. The approved engineering documentation is under [docs/](docs/index.md). Day 1 delivered the typed config, full schema and migrations, seed ingestion and cleaning report, webhook intake with ordering and confirmation gate, LLM adapters with prompt store and usage cost accounting, order lookup and templates, and the observability layer (JSON logs, OTel spans, KPI rows, masking). Day 2 actions and money and Day 3 proof and release follow.
 
 ## How it stays safe
 
@@ -20,7 +20,7 @@ Requirements: Python 3.13, uv, Docker with compose.
 ```bash
 git clone git@github.com:Mushfiqur-Rahman-Robin/retail-support-agent.git
 cd retail-support-agent
-cp .env.example .env          # fill OPENROUTER_API_KEY (or GEMINI), POSTGRES_PASSWORD, STAFF_*
+cp .env.example .env          # fill DEFAULT_LLM_PROVIDER=openrouter, OPENROUTER_API_KEY, OPENROUTER_MODEL, GEMINI_API_KEY, GEMINI_MODEL, POSTGRES_PASSWORD, STAFF_SESSION_SECRET
 uv sync --extra dev
 docker compose -f docker-compose.dev.yml up -d
 ```
@@ -65,7 +65,7 @@ mkdocs serve    # local docs site
 
 ## Configuration
 
-All configuration is environment based, documented in `.env.example` and [SPEC Section 18](docs/SPEC.md). No secrets are ever committed. Placeholders are inert by design.
+All configuration is environment based, documented in `.env.example` and [SPEC Section 18](docs/SPEC.md), with the two recorded extensions APP_REVISION (ED-41) and OTEL_EXPORTER_OTLP_HEADERS (ED-43). No secrets are ever committed. Placeholders are inert by design. Observability exports nothing when OTEL_EXPORTER_OTLP_ENDPOINT is empty, while structured JSON logs still go to stdout.
 
 ## Repository layout
 
