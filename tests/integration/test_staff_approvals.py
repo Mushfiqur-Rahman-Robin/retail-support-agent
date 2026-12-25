@@ -21,7 +21,7 @@ from tests.integration.conftest import OfflineLlmClient
 pytestmark = pytest.mark.integration
 
 HASHER = PasswordHasher(time_cost=1, memory_cost=8192, parallelism=1)
-PASSWORD = "correct horse battery staple"  # noqa: S105 - test only placeholder
+PASSWORD = "correct horse battery staple"  # noqa: S105 - test only placeholder  # pragma: allowlist secret
 
 
 def _query(statement: str, params: dict[str, object]) -> list[tuple[object, ...]]:
@@ -163,7 +163,7 @@ class TestStaffAuthentication:
     def test_bad_password_and_unknown_user_401(self, staff_client: TestClient) -> None:
         bad = staff_client.post(
             "/api/v1/staff/session",
-            json={"username": "amina", "password": "wrong"},
+            json={"username": "amina", "password": "wrong"},  # pragma: allowlist secret
         )
         assert bad.status_code == 401
         assert bad.json()["error"] == "unauthorized"
@@ -178,12 +178,18 @@ class TestStaffAuthentication:
         for _ in range(5):
             response = staff_client.post(
                 "/api/v1/staff/session",
-                json={"username": username, "password": "wrong"},
+                json={
+                    "username": username,
+                    "password": "wrong",  # pragma: allowlist secret
+                },
             )
             assert response.status_code == 401
         limited = staff_client.post(
             "/api/v1/staff/session",
-            json={"username": username, "password": "wrong"},
+            json={
+                "username": username,
+                "password": "wrong",  # pragma: allowlist secret
+            },
         )
         assert limited.status_code == 429
         assert limited.json()["error"] == "rate_limited"
