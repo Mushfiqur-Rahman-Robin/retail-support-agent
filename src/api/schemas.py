@@ -10,6 +10,9 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt
 MAX_EVENT_ID_CHARS: int = 64
 """The event id length cap (SPEC Section 4.1)."""
 
+MAX_STAFF_NOTE_CHARS: int = 500
+"""Optional approval note cap keeps audit payloads bounded."""
+
 
 class WebhookEventIn(BaseModel):
     """One inbound event object; extras ride along without breaking intake."""
@@ -50,3 +53,20 @@ class WebhookResponse(BaseModel):
     actions: list[WebhookReplyAction] = []
     policy_version: str | None = None
     decision_id: str | None = None
+
+
+class StaffLoginIn(BaseModel):
+    """Staff login payload; credentials are never logged."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    username: str = Field(min_length=1, max_length=128)
+    password: str = Field(min_length=1, max_length=256)
+
+
+class ApprovalNoteIn(BaseModel):
+    """Optional note attached to an approval or rejection."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    note: str = Field(default="", max_length=MAX_STAFF_NOTE_CHARS)

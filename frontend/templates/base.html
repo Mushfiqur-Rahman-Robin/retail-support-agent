@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ title }} - Retail Support Agent</title>
+    <link rel="stylesheet" href="/static/style.css">
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="/">Retail Support Agent</a>
+      <nav>
+        <a href="/">Demo</a>
+        <a href="/approvals">Approvals</a>
+        <a href="/analytics">Analytics</a>
+        <a href="/login">Staff login</a>
+      </nav>
+    </header>
+    <main class="page">
+      {% block content %}{% endblock %}
+    </main>
+    <footer class="footer">Revision {{ revision }}</footer>
+    <script src="/static/app.js" defer></script>
+  </body>
+</html>

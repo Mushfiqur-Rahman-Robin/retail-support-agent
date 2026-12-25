@@ -93,6 +93,18 @@ class StaffUserSpec(BaseModel):
     role: StaffRole
     active: bool = True
     password_hash: SecretStr
+    tenant_code: str | None = Field(default=None, min_length=1)
+
+    @field_validator("tenant_code")
+    @classmethod
+    def normalize_tenant_code(cls, value: str | None) -> str | None:
+        """Normalize an optional brand scope for staff isolation (FR-04)."""
+        if value is None:
+            return None
+        normalized = value.strip().lower()
+        if not normalized:
+            raise ValueError("tenant_code must not be blank")
+        return normalized
 
     @field_validator("password_hash")
     @classmethod
@@ -388,6 +400,11 @@ class Settings(BaseSettings):
     def deep_llm_timeout_s(self) -> float:
         """Deep agent timeout: the configured LLM_CALL_TIMEOUT_S base."""
         return float(self.llm_call_timeout_s)
+
+    @property
+    def staff_users_by_username(self) -> dict[str, StaffUserSpec]:
+        """The parsed staff identities keyed by username for login lookup."""
+        return {user.username: user for user in self._staff_users}
 
 
 @lru_cache(maxsize=1)

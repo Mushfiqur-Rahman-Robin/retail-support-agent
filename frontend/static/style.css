@@ -1,0 +1,65 @@
+:root {
+  --bg: #f5f7fb;
+  --ink: #172033;
+  --muted: #596579;
+  --card: #ffffff;
+  --line: #d8deea;
+  --accent: #3154b8;
+  --danger: #a12828;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  background: var(--bg);
+  color: var(--ink);
+  line-height: 1.5;
+}
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.8rem 1.4rem;
+  background: #14204a;
+  color: #fff;
+}
+.topbar a { color: #fff; text-decoration: none; margin-left: 1rem; }
+.brand { font-weight: 700; margin-left: 0; }
+.page { max-width: 1100px; margin: 1.5rem auto; padding: 0 1rem; }
+.card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 1.2rem;
+  box-shadow: 0 1px 2px rgba(20, 32, 74, 0.05);
+}
+.narrow { max-width: 460px; margin: 2rem auto; }
+.form { display: grid; gap: 0.6rem; }
+.form.grid { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); align-items: end; }
+input, select, textarea, button {
+  font: inherit;
+  padding: 0.5rem 0.6rem;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+}
+button {
+  background: var(--accent);
+  color: #fff;
+  border: none;
+  cursor: pointer;
+}
+button.reject { background: var(--danger); margin-left: 0.4rem; }
+.table { width: 100%; border-collapse: collapse; margin-top: 1rem; }
+.table th, .table td { border-bottom: 1px solid var(--line); padding: 0.55rem; text-align: left; vertical-align: top; }
+.muted { color: var(--muted); }
+.error { color: var(--danger); }
+.result { margin-top: 1rem; padding: 1rem; background: #f9fafd; border: 1px solid var(--line); border-radius: 8px; display: none; }
+.result.visible { display: block; }
+.badge { display: inline-block; padding: 0.1rem 0.45rem; border-radius: 999px; background: #e8ecfb; color: var(--accent); font-size: 0.85rem; }
+.action-card { border: 1px solid var(--line); border-radius: 8px; padding: 0.7rem; margin-top: 0.6rem; background: #fff; }
+.footer { text-align: center; color: var(--muted); padding: 1rem; font-size: 0.85rem; }
+@media (max-width: 700px) {
+  .topbar { flex-direction: column; align-items: flex-start; }
+  .topbar a { margin-left: 0; margin-right: 0.8rem; }
+}
