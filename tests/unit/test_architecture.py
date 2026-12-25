@@ -26,6 +26,14 @@ class TestModuleBoundaries:
         assert "APP_REVISION: ${IMAGE_TAG}" in compose
         assert "BUILD_SHA" not in compose
 
+    def test_dev_compose_sets_the_seed_ingest_flag_and_uvicorn_app_exists(
+        self,
+    ) -> None:
+        compose = (ROOT / "docker-compose.dev.yml").read_text(encoding="utf-8")
+        assert "SEED_INGEST_ON_START: ${SEED_INGEST_ON_START:-true}" in compose
+        main_source = (ROOT / "src" / "api" / "main.py").read_text(encoding="utf-8")
+        assert "app = create_app()" in main_source
+
     async def test_unhandled_errors_return_the_stable_internal_envelope(self) -> None:
         from starlette.requests import Request
 

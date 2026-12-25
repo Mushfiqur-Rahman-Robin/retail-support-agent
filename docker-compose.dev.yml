@@ -75,6 +75,7 @@ services:
       REDIS_URL: redis://redis:6379/0
       PAYMENTS_BASE_URL: http://mock-payments:9000
       DEFAULT_LLM_PROVIDER: ${DEFAULT_LLM_PROVIDER:-openrouter}
+      SEED_INGEST_ON_START: ${SEED_INGEST_ON_START:-true}
     depends_on:
       postgres:
         condition: service_healthy

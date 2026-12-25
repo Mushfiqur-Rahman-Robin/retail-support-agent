@@ -43,6 +43,7 @@ Evidence: .github/workflows/cicd.yml.
 - [x] docker build attempted at the Day 0 state: fails on the missing alembic.ini exactly as documented (Day 1 inputs land with t-v1-data-layer and t-v1-seed-ingestion). Full green build is verified in the t-v1-data-layer gate.
 - [x] docker compose config validates both files (prod validated with placeholder envs, proving the :?required guards).
 - [x] CI v1 green on the pushed SHA. Evidence: GitHub Actions run 51664158238 on dev HEAD 817903a, all six jobs success (lint, types, security, tests with coverage gate, docs strict, image build and GHCR push).
+- [x] Local dev container smoke on the Day 1 completion tree: image builds, migrations and idempotent seeded ingestion run at startup, all four services become healthy, /health reports ok with database and Redis ok, /version reports the revision, and the security headers are present.
 
 ## Definition of Done
 - [x] All subticket checkboxes checked with evidence

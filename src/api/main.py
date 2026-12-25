@@ -340,3 +340,6 @@ async def webhook(request: Request) -> JSONResponse:
             return JSONResponse(
                 status_code=200, content=response.model_dump(mode="json")
             )
+
+
+app = create_app()

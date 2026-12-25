@@ -28,7 +28,7 @@ A byte identical copy of the invented sample data under data/seed/ with provenan
 
 ## Verification
 - [x] python -m src.cli.ingest produces the report with the verified counts. (185 raw, 157 fixed, 2 rejected, 26 undecided, 157 + 2 + 26 == 185, 182 order rows stored, verified live on 2026-12-25)
-- [x] pytest tests covering every rule green. (199 collected, 198 passed, 1 skipped real-provider smoke, coverage 90 percent or higher at the Day 1 completion run)
+- [x] pytest tests covering every rule green. (200 collected, 199 passed, 1 skipped real-provider smoke, coverage 90 percent or higher at the Day 1 completion run)
 - [x] Full gate battery green for this change: ruff lint and format, mypy strict, pyright strict, bandit, vulture, pip-audit, detect-secrets hook, mkdocs strict, e2e gate PASS 52 with the seed data checks now running. (run 2026-12-25)
 
 ## Definition of Done
