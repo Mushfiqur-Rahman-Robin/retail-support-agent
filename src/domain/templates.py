@@ -22,6 +22,8 @@ TEMPLATE_KINDS: tuple[str, ...] = (
     "clarify",
     "handover-confirm",
     "confirmation-quote",
+    "privacy-refusal",
+    "warranty-statement",
 )
 
 TEMPLATES_ROOT: Path = Path(__file__).resolve().parent / "templates"
