@@ -1,1 +1,1 @@
-Your refund for order {order_id} ({item}) of {amount_bdt} BDT is approved and is being processed. The refund will go to {refund_method}.
+Your full refund for order {order_id} ({item}) of {amount_bdt} BDT is approved and is being processed. The refund will go to {refund_method}.

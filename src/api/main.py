@@ -8,11 +8,12 @@ Routes touch only the supervisor, the config and the typed schemas, never
 infrastructure internals (ARCHITECTURE Section 4, ED-42).
 """
 
+import asyncio
 import hmac
 import json
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from datetime import datetime
 from uuid import uuid4
 
@@ -41,6 +42,7 @@ from src.cache import DedupMarker, SemanticCache, TokenBucketRateLimiter
 from src.composition import ApplicationRuntime, build_runtime, close_runtime
 from src.config import Settings, get_settings
 from src.domain.errors import InvalidPhoneError
+from src.domain.failure_seam import failure_seam_session, parse_failure_seam
 from src.domain.language import detect_language
 from src.domain.phone import normalize_bangladeshi_phone
 from src.domain.templates import render_template
@@ -58,6 +60,7 @@ from src.observability import (
 )
 from src.staff import LoginRateLimiter, SessionRevocationStore
 from src.staff.provisioning import sync_staff_users
+from src.workers import run_recovery_sweep, worker_loop
 
 logger = get_logger(__name__)
 
@@ -99,10 +102,22 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     )
     app.state.login_rate_limiter = LoginRateLimiter(runtime.redis)
     app.state.session_revocation = SessionRevocationStore(runtime.redis)
+    app.state.payments_client = runtime.payments_client
     await sync_staff_users(runtime.engine, settings)
+    worker_task: asyncio.Task[None] | None = None
+    if settings.worker_enabled:
+        await run_recovery_sweep(runtime.engine, settings)
+        worker_task = asyncio.create_task(
+            worker_loop(runtime.engine, settings, runtime.payments_client)
+        )
+        app.state.worker_task = worker_task
     try:
         yield
     finally:
+        if worker_task is not None:
+            worker_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await worker_task
         await close_runtime(runtime)
         shutdown_observability()
 
@@ -373,10 +388,25 @@ async def webhook(request: Request) -> JSONResponse:
         llm_client = request.app.state.llm_client
         dedup_marker: DedupMarker = request.app.state.dedup_marker
         semantic_cache = request.app.state.semantic_cache
+        seam_header = (
+            request.headers.get("x-eval-seam")
+            if settings.failure_seam_enabled
+            else None
+        )
         try:
-            outcome = await process_delivery(
-                engine, settings, envelope, llm_client, dedup_marker, semantic_cache
-            )
+            seam = parse_failure_seam(seam_header)
+        except ValueError as error:
+            raise ApiError("validation_failed", [str(error)]) from None
+        try:
+            with failure_seam_session(seam):
+                outcome = await process_delivery(
+                    engine,
+                    settings,
+                    envelope,
+                    llm_client,
+                    dedup_marker,
+                    semantic_cache,
+                )
         except UnknownTenantError:
             raise ApiError(
                 "unknown_tenant", [f"tenant {envelope.tenant_code} is not known"]

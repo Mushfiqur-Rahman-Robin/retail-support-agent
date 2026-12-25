@@ -37,9 +37,11 @@ from src.agents.handlers.policy import (
     handle_policy_question,
     looks_like_policy_question,
 )
+from src.agents.handlers.refund import handle_refund_request
 from src.agents.intent import (
     IntentExtraction,
     IntentItem,
+    deterministic_extract_intent,
     extract_bare_order_reference,
     extract_intent,
 )
@@ -51,6 +53,7 @@ from src.domain.confirmation import (
     is_affirmative,
     is_decline,
 )
+from src.domain.failure_seam import current_failure_seam
 from src.domain.language import (
     Language,
     LanguageDetection,
@@ -715,46 +718,41 @@ async def _process_late_arrival(
                         envelope.text_content,
                         settings.deep_llm_timeout_s,
                     )
-                if extraction is not None:
-                    context.steps.append(
-                        {
-                            "station": "intent",
-                            "intent": extraction.intent,
-                            "order_refs": extraction.order_refs,
-                        }
-                    )
-                    if extraction.intent == "order_status" or extraction.order_refs:
-                        with (
-                            observe_stage("handler"),
-                            observe_span(
-                                SpanName.HANDLER_LOOKUP,
-                                {
-                                    "tenant": envelope.tenant_code,
-                                    "phone_masked": mask_phone(envelope.phone_e164),
-                                },
-                            ),
-                        ):
-                            lookup = await handle_order_lookup(
-                                OrdersRepository(connection),
-                                envelope.tenant_code,
-                                envelope.phone_e164,
-                                extraction.order_refs,
-                                detection.language.value,
-                                llm_client,
-                                settings.deep_llm_timeout_s,
-                                policy_facts=policy_facts,
-                            )
-                        reply = lookup.reply
-                        intent = lookup.intent
-                        allowed_ids = lookup.allowed_order_ids
-                        facts_text = lookup.resolved_facts_text or facts_text
-                    else:
-                        reply = render_template("clarify", detection.language)
-                        intent = extraction.intent
+                context.steps.append(
+                    {
+                        "station": "intent",
+                        "intent": extraction.intent,
+                        "order_refs": extraction.order_refs,
+                    }
+                )
+                if extraction.intent == "order_status" or extraction.order_refs:
+                    with (
+                        observe_stage("handler"),
+                        observe_span(
+                            SpanName.HANDLER_LOOKUP,
+                            {
+                                "tenant": envelope.tenant_code,
+                                "phone_masked": mask_phone(envelope.phone_e164),
+                            },
+                        ),
+                    ):
+                        lookup = await handle_order_lookup(
+                            OrdersRepository(connection),
+                            envelope.tenant_code,
+                            envelope.phone_e164,
+                            extraction.order_refs,
+                            detection.language.value,
+                            llm_client,
+                            settings.deep_llm_timeout_s,
+                            policy_facts=policy_facts,
+                        )
+                    reply = lookup.reply
+                    intent = lookup.intent
+                    allowed_ids = lookup.allowed_order_ids
+                    facts_text = lookup.resolved_facts_text or facts_text
                 else:
-                    context.steps.append(
-                        {"station": "intent", "result": "extraction_failed_closed"}
-                    )
+                    reply = render_template("clarify", detection.language)
+                    intent = extraction.intent
             with (
                 observe_stage("guardrail_out"),
                 observe_span(SpanName.GUARDRAIL_OUTPUT),
@@ -815,19 +813,27 @@ async def _extract_intent(
     message_text: str,
     timeout_s: float,
     conversation_facts: str = "",
-) -> IntentExtraction | None:
-    """Run the intent extractor, failing closed to None (EC-F-04)."""
+    fallback_refs: list[str] | None = None,
+) -> IntentExtraction:
+    """Run the intent extractor, then deterministic transactional fallback.
+
+    A model failure never vanishes the message: clear transactional intents
+    are extracted deterministically from keywords and explicit order ids so
+    the store backed handlers answer safely (FR-18, AC-18.2).
+    """
     bare_order_id = extract_bare_order_reference(message_text)
     if bare_order_id is not None:
         return IntentExtraction(intent="order_status", order_refs=[bare_order_id])
-    if llm_client is None:
-        return None
-    return await extract_intent(
-        llm_client,
-        message_text,
-        timeout_s,
-        conversation_facts=conversation_facts,
-    )
+    if llm_client is not None:
+        extracted = await extract_intent(
+            llm_client,
+            message_text,
+            timeout_s,
+            conversation_facts=conversation_facts,
+        )
+        if extracted is not None:
+            return extracted
+    return deterministic_extract_intent(message_text, fallback_refs or [])
 
 
 async def _route_single_intent(
@@ -972,16 +978,20 @@ async def _route_single_intent(
                     "phone_masked": mask_phone(envelope.phone_e164),
                 },
             ):
-                return HandlerOutcome(
-                    reply=render_template("clarify", language),
-                    intent="refund_request",
-                    outcome="clarified",
-                    resolved_facts_text=(
-                        policy_facts_text(policy_facts) if policy_facts else ""
-                    ),
-                    check_warranty_duration=bool(
-                        policy_facts and policy_facts.warranty_duration_forbidden
-                    ),
+                return await handle_refund_request(
+                    connection,
+                    tenant_code=envelope.tenant_code,
+                    phone_e164=envelope.phone_e164,
+                    language=language,
+                    policy_facts=policy_facts,
+                    order_refs=item.order_refs,
+                    fallback_refs=fallback_refs,
+                    text=envelope.text_content,
+                    claim=item.claim,
+                    event_db_id=stored_event.id,
+                    report_date=envelope.sent_at.date(),
+                    decision_date=decision_date,
+                    settings=settings,
                 )
     return HandlerOutcome(
         reply=render_template("clarify", language),
@@ -1217,9 +1227,11 @@ async def _execute_pending_quote(
             action_request_id=request.id,
             payload={"from": "auto_approved", "to": "provider_pending"},
         )
-        await actions_repo.enqueue_outbox(
-            "refund_execute", {"action_request_id": request.id}
-        )
+        outbox_payload: dict[str, object] = {"action_request_id": request.id}
+        seam = current_failure_seam()
+        if seam is not None:
+            outbox_payload["failure_seam"] = seam.value
+        await actions_repo.enqueue_outbox("refund_execute", outbox_payload)
         await intake.clear_pending_quote(envelope.tenant_code, envelope.phone_e164)
         order = await OrdersRepository(connection).get_owned_order(
             envelope.tenant_code, request.order_id, envelope.phone_e164
@@ -1572,73 +1584,67 @@ async def _run_stations_and_commit(
                     envelope.text_content,
                     settings.deep_llm_timeout_s,
                     conversation_facts=conversation_facts,
+                    fallback_refs=fallback_refs,
                 )
-            if extraction is not None:
-                context.steps.append(
-                    {
-                        "station": "intent",
-                        "intent": extraction.intent,
-                        "order_refs": extraction.order_refs,
-                        "additional_intents": [
-                            item.intent for item in extraction.additional_intents
-                        ],
-                    }
-                )
-                items: list[IntentItem] = []
-                if extraction.intent != "none":
-                    items.append(
-                        IntentItem(
-                            intent=extraction.intent,
-                            order_refs=extraction.order_refs,
-                            address=extraction.address,
-                            claim=extraction.claim,
-                        )
+            context.steps.append(
+                {
+                    "station": "intent",
+                    "intent": extraction.intent,
+                    "order_refs": extraction.order_refs,
+                    "additional_intents": [
+                        item.intent for item in extraction.additional_intents
+                    ],
+                }
+            )
+            items: list[IntentItem] = []
+            if extraction.intent != "none":
+                items.append(
+                    IntentItem(
+                        intent=extraction.intent,
+                        order_refs=extraction.order_refs,
+                        address=extraction.address,
+                        claim=extraction.claim,
                     )
-                for extra in extraction.additional_intents:
-                    if extra.intent != "none":
-                        items.append(extra)
-                if not items:
-                    reply = render_template("clarify", detection.language)
-                    outcome_name = "clarified"
-                else:
-                    outcomes: list[HandlerOutcome] = []
-                    for item in items:
-                        outcomes.append(
-                            await _route_single_intent(
-                                connection,
-                                settings,
-                                envelope,
-                                stored_event,
-                                policy_facts,
-                                item,
-                                detection.language,
-                                llm_client,
-                                semantic_cache,
-                                fallback_refs,
-                                decision_date,
-                            )
-                        )
-                    (
-                        reply,
-                        intent,
-                        outcome_name,
-                        actions,
-                        allowed_ids,
-                        facts_text,
-                        check_warranty,
-                        _order_refs,
-                    ) = _merge_outcomes(outcomes)
-                    cacheable_generic = (
-                        len(outcomes) == 1
-                        and outcomes[0].cacheable_generic
-                        and len(items) == 1
-                    )
-            else:
-                context.steps.append(
-                    {"station": "intent", "result": "extraction_failed_closed"}
                 )
+            for extra in extraction.additional_intents:
+                if extra.intent != "none":
+                    items.append(extra)
+            if not items:
                 reply = render_template("clarify", detection.language)
                 outcome_name = "clarified"
+            else:
+                outcomes: list[HandlerOutcome] = []
+                for item in items:
+                    outcomes.append(
+                        await _route_single_intent(
+                            connection,
+                            settings,
+                            envelope,
+                            stored_event,
+                            policy_facts,
+                            item,
+                            detection.language,
+                            llm_client,
+                            semantic_cache,
+                            fallback_refs,
+                            decision_date,
+                        )
+                    )
+                (
+                    reply,
+                    intent,
+                    outcome_name,
+                    actions,
+                    allowed_ids,
+                    facts_text,
+                    check_warranty,
+                    _order_refs,
+                ) = _merge_outcomes(outcomes)
+                cacheable_generic = (
+                    len(outcomes) == 1
+                    and outcomes[0].cacheable_generic
+                    and len(items) == 1
+                )
 
     with observe_stage("guardrail_out"), observe_span(SpanName.GUARDRAIL_OUTPUT):
         verdict_out = await evaluate_output_guardrail(

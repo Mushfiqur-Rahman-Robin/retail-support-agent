@@ -22,6 +22,8 @@ from src.domain.ports import (
 BARE_ORDER_ID_PATTERN: str = r"^\s*(ORD-\d+)\s*$"
 """A message that is only a well-formed order id (case-insensitive)."""
 
+ORDER_REFERENCE_PATTERN: re.Pattern[str] = re.compile(r"\bORD-\d+\b", re.IGNORECASE)
+
 
 INTENT_PATTERN: str = (
     "^(order_status|cancel|address_change|refund_request|handover|"
@@ -93,3 +95,89 @@ async def extract_intent(
     ):
         return None
     return parsed
+
+
+HANDOVER_KEYWORDS: tuple[str, ...] = (
+    "human",
+    "agent",
+    "support team",
+    "manush",
+    "মানুষ",
+    "এজেন্ট",
+    "সাপোর্ট",
+)
+REFUND_KEYWORDS: tuple[str, ...] = (
+    "refund",
+    "ferot",
+    "taka ferot",
+    "ফেরত",
+    "রিফান্ড",
+)
+CANCEL_KEYWORDS: tuple[str, ...] = ("cancel", "batil", "বাতিল")
+ADDRESS_KEYWORDS: tuple[str, ...] = ("address", "thikana", "ঠিকানা")
+POLICY_KEYWORDS: tuple[str, ...] = (
+    "return",
+    "delivery",
+    "warranty",
+    "deliver",
+    "kobe",
+    "koto din",
+    "কবে",
+    "কত দিন",
+    "ডেলিভারি",
+    "ওয়ারেন্টি",
+)
+STATUS_KEYWORDS: tuple[str, ...] = (
+    "status",
+    "where",
+    "track",
+    "কোথায়",
+    "স্ট্যাটাস",
+    "অবস্থা",
+)
+
+
+def deterministic_extract_intent(
+    message_text: str,
+    fallback_refs: list[str],
+) -> IntentExtraction:
+    """Extract transactional intent without a model when providers fail (FR-18).
+
+    This is the deterministic fallback for model outages: clear keyword
+    families and explicit order ids still route to the transactional
+    handlers, which answer from store facts and templates.
+    """
+    refs = [match.upper() for match in ORDER_REFERENCE_PATTERN.findall(message_text)]
+    unique_refs = list(dict.fromkeys(refs))
+    lowered = message_text.casefold()
+    context_refs = unique_refs or list(fallback_refs[:1])
+
+    def has_any(keywords: tuple[str, ...]) -> bool:
+        return any(keyword in lowered for keyword in keywords)
+
+    address = has_any(ADDRESS_KEYWORDS)
+    cancel = has_any(CANCEL_KEYWORDS) and not (
+        "don't cancel" in lowered or "do not cancel" in lowered
+    )
+    if has_any(HANDOVER_KEYWORDS):
+        return IntentExtraction(intent="handover", order_refs=unique_refs)
+    if address and not cancel:
+        return IntentExtraction(intent="address_change", order_refs=context_refs)
+    if cancel:
+        additional = (
+            [IntentItem(intent="address_change", order_refs=context_refs)]
+            if address
+            else []
+        )
+        return IntentExtraction(
+            intent="cancel",
+            order_refs=context_refs,
+            additional_intents=additional,
+        )
+    if has_any(POLICY_KEYWORDS) and not (has_any(REFUND_KEYWORDS) and unique_refs):
+        return IntentExtraction(intent="policy_question", order_refs=unique_refs)
+    if has_any(REFUND_KEYWORDS):
+        return IntentExtraction(intent="refund_request", order_refs=context_refs)
+    if unique_refs or has_any(STATUS_KEYWORDS):
+        return IntentExtraction(intent="order_status", order_refs=unique_refs)
+    return IntentExtraction(intent="none", order_refs=[])

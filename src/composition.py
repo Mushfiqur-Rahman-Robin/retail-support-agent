@@ -16,6 +16,7 @@ from src.config import Settings
 from src.config.enums import LlmProvider
 from src.domain.ports import CompletionPort, EmbeddingPort, LlmPort
 from src.infrastructure.database import build_engine
+from src.infrastructure.payments_adapter import PaymentsClient
 from src.infrastructure.redis_client import build_redis_client
 from src.infrastructure.usage_repository import UsageRepository
 from src.llm.client import LlmClient
@@ -34,6 +35,7 @@ class ApplicationRuntime:
     provider_client: httpx.AsyncClient
     llm_client: LlmPort
     embeddings_adapter: EmbeddingPort
+    payments_client: PaymentsClient
 
 
 def build_provider_pair(
@@ -66,6 +68,7 @@ def build_runtime(settings: Settings) -> ApplicationRuntime:
         UsageRepository(engine),
     )
     embeddings_adapter = GeminiEmbeddingsAdapter(settings, provider_client)
+    payments_client = PaymentsClient(settings, provider_client)
     return ApplicationRuntime(
         settings=settings,
         engine=engine,
@@ -73,6 +76,7 @@ def build_runtime(settings: Settings) -> ApplicationRuntime:
         provider_client=provider_client,
         llm_client=llm_client,
         embeddings_adapter=embeddings_adapter,
+        payments_client=payments_client,
     )
 
 

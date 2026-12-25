@@ -1,1 +1,1 @@
-Order {order_id} ({item}) er {amount_bdt} taka refund approve hoyeche ebong process hocche. Refund jabe {refund_method}.
+Order {order_id} ({item}) er puro {amount_bdt} taka refund approve hoyeche ebong process hocche. Refund jabe {refund_method}.

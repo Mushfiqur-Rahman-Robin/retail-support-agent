@@ -9,7 +9,7 @@ migrations once, so the suite is self-sufficient after the stack is up.
 """
 
 import os
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Iterator
 from pathlib import Path
 from typing import TypeVar
 
@@ -44,6 +44,7 @@ COMPOSE_DEV_DEFAULTS: dict[str, str] = {
     "GEMINI_API_KEY": "integration-placeholder-key",
     "GEMINI_MODEL": "gemini-3.1-flash-lite",
     "STAFF_SESSION_SECRET": "integration-placeholder-signing-secret",
+    "WORKER_ENABLED": "false",
 }
 
 
@@ -80,7 +81,7 @@ def clean_redis_test_state() -> None:
 
 
 @pytest.fixture(autouse=True)
-def cleanup_test_fixture_orders() -> None:
+def cleanup_test_fixture_orders() -> Iterator[None]:
     """Remove inserted fixture orders (ORD-9xxxxx) after each test."""
     yield
     import asyncio
@@ -94,10 +95,61 @@ def cleanup_test_fixture_orders() -> None:
         try:
             async with engine.begin() as connection:
                 await connection.execute(
-                    sql_text("DELETE FROM action_requests WHERE order_id LIKE 'ORD-9%'")
+                    sql_text("SET LOCAL session_replication_role = 'replica'")
+                )
+                await connection.execute(
+                    sql_text(
+                        "DELETE FROM outbox WHERE payload->>'action_request_id' IN ("
+                        "SELECT id::text FROM action_requests "
+                        "WHERE order_id LIKE 'ORD-9%' OR requesting_event_id IN "
+                        "(SELECT id FROM events WHERE event_id LIKE 'stf-%'))"
+                    )
+                )
+                await connection.execute(
+                    sql_text(
+                        "DELETE FROM approvals WHERE action_request_id IN ("
+                        "SELECT id FROM action_requests "
+                        "WHERE order_id LIKE 'ORD-9%' OR requesting_event_id IN "
+                        "(SELECT id FROM events WHERE event_id LIKE 'stf-%'))"
+                    )
+                )
+                await connection.execute(
+                    sql_text(
+                        "DELETE FROM provider_calls WHERE action_request_id IN ("
+                        "SELECT id FROM action_requests "
+                        "WHERE order_id LIKE 'ORD-9%' OR requesting_event_id IN "
+                        "(SELECT id FROM events WHERE event_id LIKE 'stf-%'))"
+                    )
+                )
+                await connection.execute(
+                    sql_text(
+                        "DELETE FROM audit_events WHERE action_request_id IN ("
+                        "SELECT id FROM action_requests "
+                        "WHERE order_id LIKE 'ORD-9%' OR requesting_event_id IN "
+                        "(SELECT id FROM events WHERE event_id LIKE 'stf-%')) "
+                        "OR payload->>'order_id' LIKE 'ORD-9%' "
+                        "OR payload->>'action_request_id' IN ("
+                        "SELECT id::text FROM action_requests "
+                        "WHERE order_id LIKE 'ORD-9%' OR requesting_event_id IN "
+                        "(SELECT id FROM events WHERE event_id LIKE 'stf-%'))"
+                    )
+                )
+                await connection.execute(
+                    sql_text(
+                        "DELETE FROM action_requests WHERE order_id LIKE 'ORD-9%' "
+                        "OR requesting_event_id IN "
+                        "(SELECT id FROM events WHERE event_id LIKE 'stf-%')"
+                    )
                 )
                 await connection.execute(
                     sql_text("DELETE FROM orders WHERE order_id LIKE 'ORD-9%'")
+                )
+                await connection.execute(
+                    sql_text(
+                        "DELETE FROM outbox WHERE payload ? 'action_request_id' "
+                        "AND NOT EXISTS (SELECT 1 FROM action_requests a "
+                        "WHERE a.id::text = outbox.payload->>'action_request_id')"
+                    )
                 )
         finally:
             await engine.dispose()

@@ -188,6 +188,8 @@ class Settings(BaseSettings):
 
     # --- Ingestion and outbox (FR-05, ED-34) --------------------------------
     seed_ingest_on_start: bool = True
+    worker_enabled: bool = True
+    failure_seam_enabled: bool = False
     outbox_claim_batch: int = Field(default=10, ge=1)
     outbox_lease_s: int = Field(default=60, ge=1)
     outbox_prune_interval_s: int = Field(default=600, ge=1)

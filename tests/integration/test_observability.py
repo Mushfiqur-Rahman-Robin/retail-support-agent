@@ -119,7 +119,7 @@ class TestKpiMessages:
         ) = rows[0]
         assert tenant_code == "aurora"
         assert language == "en"
-        assert intent == "none"
+        assert intent == "order_status"
         assert int(str(total_latency_ms)) >= 0
         stages = json.loads(str(stages_text))
         assert {"dedup", "order", "guardrail_in", "identity", "language"} <= set(stages)
