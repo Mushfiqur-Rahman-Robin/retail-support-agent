@@ -315,6 +315,12 @@ if [[ -n "$DOCS_MD" ]]; then
   else
     report PASS "[documentation-writer] no em or en dashes in docs"
   fi
+  ui_bad_chars=$(grep -lP '[\x{2013}\x{2014}]' frontend/templates/*.html frontend/static/* 2>/dev/null || true)
+  if [[ -n "$ui_bad_chars" ]]; then
+    report FAIL "[documentation-writer] em or en dash in frontend source" "($(echo "$ui_bad_chars" | tr '\n' ' '))"
+  else
+    report PASS "[documentation-writer] no em or en dashes in frontend source"
+  fi
   semi_files=""
   for md in $DOCS_MD; do
     # Strip fenced code blocks first: code syntax (SQL, Python) legitimately

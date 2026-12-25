@@ -2,101 +2,132 @@
 {% block content %}
 <div class="page-header page-header--split">
   <div>
-    <p class="eyebrow">Live demo</p>
-    <h1>Support inbox</h1>
-    <p class="page-subtitle">Send a message exactly like the webhook contract expects and see the agent reply in the customer's language.</p>
+    <p class="eyebrow">AI Agent Chat · Live demo</p>
+    <h1>Talk to your support agent</h1>
+    <p class="page-subtitle">This is a working customer support agent, not a mock form. Send a message and see how it detects language, reads brand policy and customer orders, and safely creates tracked actions.</p>
   </div>
-  <span class="status-pill status-pill--live"><span class="status-dot"></span> Webhook ready</span>
+  <span class="status-pill status-pill--live"><span class="status-dot"></span> Agent online</span>
 </div>
 
-<div class="demo-layout">
-  <section class="card chat-card" aria-labelledby="chat-heading">
-    <div class="card-header">
-      <div>
-        <h2 id="chat-heading">Conversation</h2>
-        <p class="muted">Bangla, Banglish and English are detected per message.</p>
+<div class="chat-workspace">
+  <section class="card chat-shell" aria-labelledby="chat-heading">
+    <header class="chat-header">
+      <div class="agent-identity">
+        <span class="agent-avatar" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M8 10.5h.01M12 10.5h.01M16 10.5h.01M5 6.5A2.5 2.5 0 0 1 7.5 4h9A2.5 2.5 0 0 1 19 6.5v7A2.5 2.5 0 0 1 16.5 16H13l-3.8 3v-3H7.5A2.5 2.5 0 0 1 5 13.5v-7Z" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </span>
+        <div>
+          <h2 id="chat-heading"><span id="agent-brand-title">Aurora</span> Support Agent</h2>
+          <p class="agent-status"><span class="status-dot" aria-hidden="true"></span> Online · AI agent · Brand-scoped</p>
+        </div>
       </div>
-      <span class="badge badge--neutral">POST /webhook</span>
-    </div>
+      <button type="button" class="btn btn-sm btn-secondary" id="reset-chat">New conversation</button>
+    </header>
 
     <div id="chat-stream" class="chat-stream" aria-live="polite" aria-label="Conversation transcript">
-      <div class="chat-empty" id="chat-empty">
-        <span class="chat-empty-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v7a2.5 2.5 0 0 1-2.5 2.5H10l-4.2 3.2a.8.8 0 0 1-1.3-.6V16a1.5 1.5 0 0 1-1-1.5v-8Z" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        </span>
-        <strong>Start with a sample message</strong>
-        <p>Pick a quick prompt below or write your own message in English, Bangla or Banglish.</p>
+      <div class="chat-welcome" id="chat-empty">
+        <div class="agent-intro">
+          <span class="agent-avatar agent-avatar--small" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M8 10.5h.01M12 10.5h.01M16 10.5h.01M5 6.5A2.5 2.5 0 0 1 7.5 4h9A2.5 2.5 0 0 1 19 6.5v7A2.5 2.5 0 0 1 16.5 16H13l-3.8 3v-3H7.5A2.5 2.5 0 0 1 5 13.5v-7Z" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </span>
+          <div class="chat-bubble chat-bubble--assistant">
+            <div class="chat-bubble-label">Support agent</div>
+            <p>Hi, I'm the support agent for this brand. Ask me about an order, request a refund, change an address, or ask a policy question in English, Bangla or Banglish.</p>
+          </div>
+        </div>
+        <p class="welcome-label">Try one of these</p>
+        <div class="suggestions-grid">
+          <button type="button" class="suggestion-card chip-button" data-tenant="aurora" data-phone="+8801711000001" data-message="Amar saree ta te ekta chhera ache, taka ferot chai. ORD-2001">
+            <strong>Damaged saree refund</strong>
+            <span>Banglish · above BDT 2,000</span>
+          </button>
+          <button type="button" class="suggestion-card chip-button" data-tenant="bytekart" data-phone="+8801711000003" data-message="Where is my order ORD-2001?">
+            <strong>Order status</strong>
+            <span>English · brand-scoped lookup</span>
+          </button>
+          <button type="button" class="suggestion-card chip-button" data-tenant="greenleaf" data-phone="+8801711000001" data-message="আমার মধুর অর্ডারটা কবে আসবে?">
+            <strong>বাংলা প্রশ্ন</strong>
+            <span>Bangla · policy answer</span>
+          </button>
+          <button type="button" class="suggestion-card chip-button" data-tenant="aurora" data-phone="+8801711000001" data-message="I want to talk to a human. This is the third time!">
+            <strong>Human handover</strong>
+            <span>English · escalation path</span>
+          </button>
+        </div>
       </div>
     </div>
 
-    <form id="chat-form" class="composer-grid">
-      <div class="field-row">
-        <label class="field">
-          <span>Brand</span>
-          <select id="tenant" name="tenant">
-            <option value="aurora">Aurora · fashion</option>
-            <option value="bytekart">ByteKart · electronics</option>
-            <option value="greenleaf">GreenLeaf · grocery</option>
-          </select>
-        </label>
-        <label class="field">
-          <span>Customer phone</span>
-          <input id="phone" name="phone" value="+8801711000001" inputmode="tel" autocomplete="off" required>
-        </label>
-      </div>
-      <label class="field">
-        <span>Message</span>
-        <textarea id="message" name="message" rows="3" required maxlength="4000">status of ORD-1000 please</textarea>
-      </label>
-      <div class="composer-actions">
-        <span class="key-hint">Ctrl + Enter to send</span>
-        <button type="submit" class="btn btn-primary" id="send-button">
+    <form id="chat-form" class="chat-composer">
+      <div class="composer-box">
+        <label class="sr-only" for="message">Message the support agent</label>
+        <textarea id="message" name="message" rows="1" maxlength="4000" placeholder="Message the support agent..." required>status of ORD-1000 please?</textarea>
+        <button type="submit" class="btn btn-primary send-button" id="send-button">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4.5 12 20 5l-4.2 15-4.2-6.1L4.5 12Z" stroke-linejoin="round"/><path d="m11.6 13.9 3.9-4" stroke-linecap="round"/></svg>
-          Send message
+          <span>Send</span>
         </button>
       </div>
+      <div class="composer-foot">
+        <span class="key-hint">Enter to send · Shift + Enter for a new line</span>
+        <span class="composer-scope" id="composer-scope">Aurora · +8801716252221</span>
+      </div>
     </form>
-
-    <div class="quick-prompts" aria-label="Example messages">
-      <span class="quick-label">Try</span>
-      <button type="button" class="chip-button" data-tenant="aurora" data-phone="+8801711000001" data-message="Amar saree ta te ekta chhera ache, taka ferot chai. ORD-2001">Damaged saree refund</button>
-      <button type="button" class="chip-button" data-tenant="bytekart" data-phone="+8801711000003" data-message="Where is my order ORD-2001?">Order status</button>
-      <button type="button" class="chip-button" data-tenant="greenleaf" data-phone="+8801711000002" data-message="আমার মধু অর্ডার কখন পাব?">বাংলা প্রশ্ন</button>
-      <button type="button" class="chip-button" data-tenant="aurora" data-phone="+8801711000001" data-message="I want to talk to a human. This is the third time!">Human handover</button>
-    </div>
   </section>
 
-  <aside class="side-stack">
-    <section class="card result-card" aria-labelledby="result-heading">
+  <aside class="chat-side">
+    <section class="card side-card" aria-labelledby="customer-heading">
+      <div class="card-header">
+        <div>
+          <h2 id="customer-heading">Customer identity</h2>
+          <p class="muted">Every reply is scoped to this brand and phone.</p>
+        </div>
+        <span class="badge badge--brand" id="tenant-badge">Aurora</span>
+      </div>
+      <div class="form-stack">
+        <label class="field" for="tenant">
+          <span>Brand</span>
+          <select id="tenant" name="tenant">
+            <option value="aurora">Aurora · Fashion</option>
+            <option value="bytekart">ByteKart · Electronics</option>
+            <option value="greenleaf">GreenLeaf · Grocery</option>
+          </select>
+        </label>
+        <label class="field" for="phone">
+          <span>Customer phone</span>
+          <input id="phone" name="phone" value="+8801716252221" inputmode="tel" autocomplete="off" required>
+          <small>Orders and policies are looked up only for this brand and phone.</small>
+        </label>
+      </div>
+    </section>
+
+    <section class="card side-card activity-card" aria-labelledby="result-heading">
       <div class="card-header">
         <div>
           <h2 id="result-heading">Agent response</h2>
-          <p class="muted">Reply, language and recorded action cards.</p>
+          <p class="muted">Language, policy version and recorded actions.</p>
         </div>
         <span class="badge badge--neutral" id="result-status-badge">Waiting</span>
       </div>
       <div id="chat-result" class="result" role="status" aria-live="polite">
         <div class="empty-state compact">
-          <span class="empty-state-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 17.5h.01M12 14c0-1.7 2.2-2 2.2-4.1A2.6 2.6 0 0 0 11.6 7a2.7 2.7 0 0 0-2.8 2.1M4 12a8 8 0 1 0 16 0 8 8 0 0 0-16 0Z" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          </span>
-          <strong>No response yet</strong>
-          <p>Send a message to see the decision summary here.</p>
+          <strong>No message yet</strong>
+          <p>Send a message to see how the agent processed it.</p>
         </div>
       </div>
     </section>
 
-    <section class="card info-card" aria-labelledby="contract-heading">
+    <section class="card side-card how-card" aria-labelledby="how-heading">
       <div class="card-header">
-        <h2 id="contract-heading">Demo contract</h2>
+        <div>
+          <h2 id="how-heading">How this works</h2>
+          <p class="muted">The agent pipeline behind every reply.</p>
+        </div>
       </div>
-      <dl class="meta-list">
-        <div><dt>Endpoint</dt><dd><code>POST /webhook</code></dd></div>
-        <div><dt>Identity</dt><dd>Brand + phone</dd></div>
-        <div><dt>Languages</dt><dd>bn · banglish · en</dd></div>
-        <div><dt>Safety</dt><dd>Tenant scoped · Audited</dd></div>
-      </dl>
-      <p class="muted small">The demo generates a unique event id and increments the conversation sequence per brand and phone.</p>
+      <ol class="steps-list">
+        <li><span class="step-number">1</span><div><strong>Input guardrail</strong><p>Checks for injection, abuse and out-of-scope requests before anything else.</p></div></li>
+        <li><span class="step-number">2</span><div><strong>Language &amp; intent</strong><p>Detects Bangla, Banglish or English and extracts the customer's request.</p></div></li>
+        <li><span class="step-number">3</span><div><strong>Policy &amp; orders</strong><p>Reads only this brand's policy and this customer's own records.</p></div></li>
+        <li><span class="step-number">4</span><div><strong>Reply or action</strong><p>Quotes or executes actions with approval gates where money moves.</p></div></li>
+      </ol>
     </section>
   </aside>
 </div>

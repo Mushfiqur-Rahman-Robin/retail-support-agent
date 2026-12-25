@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-header page-header--split">
+  <div>
+    <p class="eyebrow">Operations · Policy grounding</p>
+    <h1>Policy versions</h1>
+    <p class="page-subtitle">Brand policies are immutable and effective-dated. The agent reads the active version for each request, records it on the decision, and a publish takes effect on its date without a redeploy.</p>
+  </div>
+  <div class="header-actions">
+    <a class="btn btn-secondary" href="/analytics">Open analytics</a>
+  </div>
+</div>
+
+{% if can_publish %}
+<section class="card">
+  <div class="card-header">
+    <div>
+      <h2>Publish a new policy version</h2>
+      <p class="muted">Published versions never change. A future effective date keeps the current version answering until that date.</p>
+    </div>
+    <span class="badge badge--brand">Admin</span>
+  </div>
+  <form id="policy-form" class="form-stack">
+    <div class="field-row">
+      <label class="field" for="policy-tenant">
+        <span>Brand</span>
+        <select id="policy-tenant" name="tenant">
+          {% for tenant in allowed_tenants %}
+          <option value="{{ tenant }}">{{ tenant }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="field" for="policy-effective">
+        <span>Effective from</span>
+        <input id="policy-effective" name="effective_from" type="date" required>
+      </label>
+    </div>
+    <label class="field" for="policy-content">
+      <span>Policy markdown</span>
+      <textarea id="policy-content" name="content" rows="9" maxlength="50000" placeholder="# Brand Policy&#10;Returns: within 7 days of delivery..." required></textarea>
+      <small>Use the same markdown shape as the seeded brand policies so structured facts can be extracted.</small>
+    </label>
+    <div class="composer-actions">
+      <span class="key-hint">Publishing invalidates the tenant cache namespace automatically.</span>
+      <button type="submit" class="btn btn-primary">Publish version</button>
+    </div>
+    <p id="policy-status" class="status-message" role="status" aria-live="polite"></p>
+  </form>
+</section>
+{% endif %}
+
+{% for family in families %}
+<section class="card">
+  <div class="card-header">
+    <div>
+      <h2>{{ family.tenant_code }}</h2>
+      <p class="muted">{{ family.versions|length }} immutable version{% if family.versions|length != 1 %}s{% endif %} · newest first</p>
+    </div>
+    <span class="badge badge--brand">{{ family.tenant_code }}</span>
+  </div>
+  <div class="policy-list">
+    {% for version in family.versions %}
+    <article class="policy-item">
+      <div class="policy-item-head">
+        <div>
+          <span class="policy-version">v{{ version.version }}</span>
+          <span class="badge badge--success">effective from {{ version.effective_from }}</span>
+          <span class="muted small">Published by {{ version.created_by }}{% if version.created_at %} · {{ version.created_at[:10] }}{% endif %}</span>
+        </div>
+        <span class="badge badge--neutral">#{{ version.id }}</span>
+      </div>
+      <details>
+        <summary>View policy content</summary>
+        <pre class="policy-content">{{ version.content }}</pre>
+      </details>
+    </article>
+    {% endfor %}
+  </div>
+</section>
+{% endfor %}
+{% endblock %}

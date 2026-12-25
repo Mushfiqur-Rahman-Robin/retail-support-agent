@@ -2,14 +2,36 @@
 {% block content %}
 <div class="page-header page-header--split">
   <div>
-    <p class="eyebrow">Refund operations</p>
-    <h1>Pending refund approvals</h1>
-    <p class="page-subtitle">Signed in as {{ principal.username }} ({{ principal.role.value }}){% if principal.tenant_code %} for {{ principal.tenant_code }}{% else %} for the group{% endif %}.</p>
+    <p class="eyebrow">Operations · Refunds</p>
+    <h1>Refund approvals</h1>
+    <p class="page-subtitle">Refunds above BDT 2,000 wait here for a staff decision. Approving sends the refund to the payment pipeline with an immutable idempotency key. Every decision is audited.</p>
   </div>
   <div class="header-actions">
     <a class="btn btn-secondary" href="/analytics">Open analytics</a>
   </div>
 </div>
+
+{% if items %}
+<div class="verdict-banner verdict-banner--attention">
+  <span class="verdict-icon" aria-hidden="true">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 8v5m0 3.2h.01M10.3 4.8 3.6 17.2A1.8 1.8 0 0 0 5.2 20h13.6a1.8 1.8 0 0 0 1.6-2.8L13.7 4.8a2 2 0 0 0-3.4 0Z" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  </span>
+  <div>
+    <strong>{{ items|length }} refund{% if items|length != 1 %}s{% endif %} need{% if items|length == 1 %}s{% endif %} a decision</strong>
+    <p>Oldest has waited {{ oldest_pending_age_seconds }}s. Total pending value is BDT {{ "{:,}".format(pending_total_bdt) }}.</p>
+  </div>
+</div>
+{% else %}
+<div class="verdict-banner verdict-banner--ok">
+  <span class="verdict-icon" aria-hidden="true">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 11.5 11.2 14 15.5 9.5M12 3.5l7 3v5.2c0 4.3-2.8 7.6-7 9.3-4.2-1.7-7-5-7-9.3V6.5l7-3Z" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  </span>
+  <div>
+    <strong>All caught up</strong>
+    <p>No pending refund approvals in your scope.</p>
+  </div>
+</div>
+{% endif %}
 
 <div class="stat-grid">
   <article class="stat-card">
@@ -25,20 +47,20 @@
   <article class="stat-card{% if pending_age_warning %} stat-card--warning{% endif %}">
     <span class="stat-label">Oldest wait</span>
     <strong class="stat-value">{{ oldest_pending_age_seconds }}s</strong>
-    <span class="stat-hint">Track pending age against the alert threshold</span>
+    <span class="stat-hint">{% if pending_age_warning %}Above the configured alert threshold{% else %}Within the configured alert threshold{% endif %}</span>
   </article>
   <article class="stat-card{% if failed_items %} stat-card--danger{% endif %}">
     <span class="stat-label">Held failures</span>
     <strong class="stat-value">{{ failed_items|length }}</strong>
-    <span class="stat-hint">Failed refunds available for requeue</span>
+    <span class="stat-hint">Failed refunds ready for requeue</span>
   </article>
 </div>
 
 <section class="card">
   <div class="card-header">
     <div>
-      <h2>Approval queue</h2>
-      <p class="muted">Approve above-limit refunds or reject with an optional note. Decisions are audited and one winner is guaranteed under concurrency.</p>
+      <h2>Pending refund approvals</h2>
+      <p class="muted">Signed in as {{ principal.username }} ({{ principal.role.value }}){% if principal.tenant_code %} for {{ principal.tenant_code }}{% else %} for the group{% endif %}.</p>
     </div>
     <span class="badge badge--neutral">{{ items|length }} pending</span>
   </div>
@@ -53,7 +75,7 @@
           <th>Amount</th>
           <th>Reason &amp; evidence</th>
           <th>Pending age</th>
-          <th class="col-actions">Action</th>
+          <th class="col-actions">Decision</th>
         </tr>
       </thead>
       <tbody>
@@ -61,7 +83,7 @@
         <tr data-action-id="{{ item.id }}">
           <td data-label="Order">
             <strong class="order-ref">{{ item.order_id }}</strong>
-            <span class="cell-sub">{{ item.item }}</span>
+            <span class="cell-sub">{{ item.item }} · {{ item.order_status }}</span>
             <span class="badge badge--brand">{{ item.tenant_code }}</span>
           </td>
           <td data-label="Customer"><span class="mono">{{ item.customer_phone_e164 }}</span></td>
@@ -73,8 +95,8 @@
             {% endif %}
           </td>
           <td data-label="Pending age"><span class="age" data-seconds="{{ item.pending_age_seconds }}">{{ item.pending_age_seconds }}s</span></td>
-          <td data-label="Action" class="actions">
-            <input type="text" placeholder="Optional note" class="note input-compact" maxlength="500" aria-label="Decision note for {{ item.order_id }}">
+          <td data-label="Decision" class="actions">
+            <input type="text" placeholder="Optional note for the audit trail" class="note input-compact" maxlength="500" aria-label="Decision note for {{ item.order_id }}">
             <div class="action-row">
               <button type="button" class="btn btn-sm btn-success approve" data-id="{{ item.id }}">Approve</button>
               <button type="button" class="btn btn-sm btn-danger-soft reject" data-id="{{ item.id }}">Reject</button>
@@ -123,7 +145,7 @@
         <tr data-action-id="{{ item.id }}">
           <td data-label="Order">
             <strong class="order-ref">{{ item.order_id }}</strong>
-            <span class="cell-sub">{{ item.item }}</span>
+            <span class="cell-sub">{{ item.item }} · {{ item.order_status }}</span>
             <span class="badge badge--brand">{{ item.tenant_code }}</span>
           </td>
           <td data-label="Customer"><span class="mono">{{ item.customer_phone_e164 }}</span></td>

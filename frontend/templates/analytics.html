@@ -2,9 +2,9 @@
 {% block content %}
 <div class="page-header page-header--split">
   <div>
-    <p class="eyebrow">Operations</p>
+    <p class="eyebrow">Operations · Monitoring</p>
     <h1>Analytics</h1>
-    <p class="page-subtitle">Signed in as {{ principal.username }} ({{ principal.role.value }}). Window {{ summary.window }}.</p>
+    <p class="page-subtitle">Cost, latency, failures and pending approvals per brand. The summary tells you what needs attention first, then shows the detail.</p>
   </div>
   <div class="header-actions">
     <nav class="segmented" aria-label="Analytics window">
@@ -16,43 +16,53 @@
   </div>
 </div>
 
-{% if summary.total.alerts %}
+{% if page_alerts %}
 <div class="alert-banner alert-banner--top" role="alert">
   <span class="alert-icon" aria-hidden="true">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 8v5m0 3.2h.01M10.3 4.8 3.6 17.2A1.8 1.8 0 0 0 5.2 20h13.6a1.8 1.8 0 0 0 1.6-2.8L13.7 4.8a2 2 0 0 0-3.4 0Z" stroke-linecap="round" stroke-linejoin="round"/></svg>
   </span>
   <div class="alert-copy">
     <strong>Warning</strong>
-    <span class="alert-sub">One or more thresholds need attention.</span>
+    <span class="alert-sub">{{ page_alerts|length }} threshold{% if page_alerts|length != 1 %}s{% endif %} need attention for {{ alert_scope }} in this window: {{ summary.window }}.</span>
   </div>
   <div class="alert-pills">
-    {% for alert in summary.total.alerts %}
+    {% for alert in page_alerts %}
     <span class="alert-item" data-alert-code="{{ alert.code }}">{{ alert.message }}</span>
     {% endfor %}
+  </div>
+</div>
+{% else %}
+<div class="verdict-banner verdict-banner--ok">
+  <span class="verdict-icon" aria-hidden="true">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 11.5 11.2 14 15.5 9.5M12 3.5l7 3v5.2c0 4.3-2.8 7.6-7 9.3-4.2-1.7-7-5-7-9.3V6.5l7-3Z" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  </span>
+  <div>
+    <strong>All monitored thresholds are within target</strong>
+    <p>No error-rate, cost or pending-approval alerts for {{ alert_scope }} in {{ summary.window }}.</p>
   </div>
 </div>
 {% endif %}
 
 <div class="stat-grid stat-grid--five">
-  <article class="stat-card{% if summary.total.alerts %} has-alerts{% endif %}">
+  <article class="stat-card">
     <span class="stat-label">Messages</span>
     <strong class="stat-value">{{ summary.total.messages }}</strong>
-    <span class="stat-hint">p50 {{ summary.total.p50_ms }} ms · p95 {{ summary.total.p95_ms }} ms</span>
+    <span class="stat-hint">Window {{ summary.window }}</span>
   </article>
-  <article class="stat-card">
-    <span class="stat-label">Spend</span>
-    <strong class="stat-value">${{ summary.total.cost_usd }}</strong>
-    <span class="stat-hint">avg ${{ summary.total.average_cost_per_message_usd }} / message</span>
-  </article>
-  <article class="stat-card">
+  <article class="stat-card{% if summary.total.alerts %} has-alerts{% endif %}">
     <span class="stat-label">Error rate</span>
     <strong class="stat-value">{{ "%.2f"|format(summary.total.error_rate * 100) }}%</strong>
     <span class="stat-hint">User-visible errors only</span>
   </article>
   <article class="stat-card">
-    <span class="stat-label">Cache hit rate</span>
-    <strong class="stat-value">{{ "%.1f"|format(summary.total.cache_hit_rate * 100) }}%</strong>
-    <span class="stat-hint">Fallback usage {{ "%.1f"|format(summary.total.fallback_usage_rate * 100) }}%</span>
+    <span class="stat-label">Average cost</span>
+    <strong class="stat-value">${{ summary.total.average_cost_per_message_usd|usd(6) }}</strong>
+    <span class="stat-hint">per message · projection ${{ summary.total.monthly_projection_usd|usd(4) }}/mo</span>
+  </article>
+  <article class="stat-card">
+    <span class="stat-label">P95 latency</span>
+    <strong class="stat-value">{{ summary.total.p95_ms|ms }} ms</strong>
+    <span class="stat-hint">p50 {{ summary.total.p50_ms|ms }} ms · p99 {{ summary.total.p99_ms|ms }} ms</span>
   </article>
   <article class="stat-card{% if summary.total.pending_approvals.count %} stat-card--warning{% endif %}">
     <span class="stat-label">Pending approvals</span>
@@ -65,12 +75,13 @@
   <div class="card-header">
     <div>
       <h2>Brand performance</h2>
-      <p class="muted">Latency, cost, failures and refund outcomes per brand and in total.</p>
+      <p class="muted">Messages, latency, cost, cache efficiency, failures and refund outcomes per brand.</p>
     </div>
     <span class="badge badge--neutral">Window {{ summary.window }}</span>
   </div>
 
   <div class="metric-grid">
+    {% if not principal.tenant_code %}
     <article class="metric-card metric-card--total{% if summary.total.alerts %} has-alerts{% endif %}">
       <div class="metric-head">
         <div>
@@ -90,13 +101,13 @@
       <div class="metric-stats">
         <div><span>Messages</span><strong>{{ summary.total.messages }}</strong></div>
         <div><span>Error rate</span><strong>{{ "%.2f"|format(summary.total.error_rate * 100) }}%</strong></div>
-        <div><span>Spend</span><strong>${{ summary.total.cost_usd }}</strong></div>
-        <div><span>Monthly projection</span><strong>${{ summary.total.monthly_projection_usd }}</strong></div>
+        <div><span>Total spend</span><strong>${{ summary.total.cost_usd|usd(4) }}</strong></div>
+        <div><span>Avg / message</span><strong>${{ summary.total.average_cost_per_message_usd|usd(6) }}</strong></div>
       </div>
       <div class="latency-row">
-        <span class="latency-chip">p50 {{ summary.total.p50_ms }} ms</span>
-        <span class="latency-chip">p95 {{ summary.total.p95_ms }} ms</span>
-        <span class="latency-chip">p99 {{ summary.total.p99_ms }} ms</span>
+        <span class="latency-chip">p50 {{ summary.total.p50_ms|ms }} ms</span>
+        <span class="latency-chip">p95 {{ summary.total.p95_ms|ms }} ms</span>
+        <span class="latency-chip">p99 {{ summary.total.p99_ms|ms }} ms</span>
       </div>
       <div class="meter-group">
         <div class="meter-row"><span>Cache hit rate</span><strong>{{ "%.1f"|format(summary.total.cache_hit_rate * 100) }}%</strong></div>
@@ -130,7 +141,15 @@
           {% endif %}
         </div>
       </div>
+      <div class="badge-block">
+        <span class="detail-label">Pending approvals in scope</span>
+        <div class="badge-row">
+          <span class="badge badge--neutral">{{ summary.total.pending_approvals.count }} pending</span>
+          <span class="badge badge--neutral">oldest {{ summary.total.pending_approvals.oldest_age_seconds }}s</span>
+        </div>
+      </div>
     </article>
+    {% endif %}
 
     {% for brand, metrics in summary.brands.items() %}
     <article class="metric-card metric-card--{{ brand }}{% if metrics.alerts %} has-alerts{% endif %}">
@@ -152,13 +171,13 @@
       <div class="metric-stats">
         <div><span>Messages</span><strong>{{ metrics.messages }}</strong></div>
         <div><span>Error rate</span><strong>{{ "%.2f"|format(metrics.error_rate * 100) }}%</strong></div>
-        <div><span>Spend</span><strong>${{ metrics.cost_usd }}</strong></div>
-        <div><span>Monthly projection</span><strong>${{ metrics.monthly_projection_usd }}</strong></div>
+        <div><span>Spend</span><strong>${{ metrics.cost_usd|usd(4) }}</strong></div>
+        <div><span>Monthly projection</span><strong>${{ metrics.monthly_projection_usd|usd(4) }}</strong></div>
       </div>
       <div class="latency-row">
-        <span class="latency-chip">p50 {{ metrics.p50_ms }} ms</span>
-        <span class="latency-chip">p95 {{ metrics.p95_ms }} ms</span>
-        <span class="latency-chip">p99 {{ metrics.p99_ms }} ms</span>
+        <span class="latency-chip">p50 {{ metrics.p50_ms|ms }} ms</span>
+        <span class="latency-chip">p95 {{ metrics.p95_ms|ms }} ms</span>
+        <span class="latency-chip">p99 {{ metrics.p99_ms|ms }} ms</span>
       </div>
       <div class="meter-group">
         <div class="meter-row"><span>Cache hit rate</span><strong>{{ "%.1f"|format(metrics.cache_hit_rate * 100) }}%</strong></div>
@@ -171,7 +190,7 @@
         <span class="detail-label">Spend by model</span>
         <div class="badge-row">
           {% for model, cost in metrics.spend_by_model.items() %}
-          <span class="badge badge--neutral">{{ model }}: ${{ cost }}</span>
+          <span class="badge badge--neutral">{{ model }}: ${{ cost|usd(4) }}</span>
           {% endfor %}
         </div>
       </div>
@@ -200,6 +219,13 @@
           {% if not metrics.refund_outcomes.values()|select|list %}
           <span class="muted small">No refund requests in this window.</span>
           {% endif %}
+        </div>
+      </div>
+      <div class="badge-block">
+        <span class="detail-label">Pending approvals</span>
+        <div class="badge-row">
+          <span class="badge badge--neutral">{{ metrics.pending_approvals.count }} pending</span>
+          <span class="badge badge--neutral">oldest {{ metrics.pending_approvals.oldest_age_seconds }}s</span>
         </div>
       </div>
     </article>
@@ -240,6 +266,27 @@
   {% endif %}
 </section>
 
+{% if principal.role.value == 'admin' %}
+<section class="card">
+  <div class="card-header">
+    <div>
+      <h2>Customer lookup</h2>
+      <p class="muted">Admin-only drilldown for one customer within your tenant scope.</p>
+    </div>
+    <span class="badge badge--brand">Admin</span>
+  </div>
+  <form id="customer-lookup-form" class="inline-form" data-window="{{ window }}">
+    <label class="field" for="customer-phone">
+      <span>Customer phone</span>
+      <input id="customer-phone" name="phone" placeholder="+8801711000001" inputmode="tel" required>
+    </label>
+    <button type="submit" class="btn btn-primary">Look up customer</button>
+  </form>
+  <p id="customer-lookup-status" class="status-message" role="status"></p>
+  <div id="customer-result" class="customer-result"></div>
+</section>
+{% endif %}
+
 <section class="card">
   <div class="card-header">
     <div>
@@ -258,7 +305,7 @@
   </div>
   <p class="muted small">Source {{ ingestion.latest.filename }} · sha256 <span class="mono">{{ ingestion.latest.sha256[:16] }}…</span> · accounting verified</p>
   <div class="details-stack">
-    <details open>
+    <details>
       <summary>Fixed changes ({{ ingestion.fixed_changes|length }})</summary>
       <div class="table-wrap">
         <table class="data-table">

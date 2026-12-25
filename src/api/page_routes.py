@@ -5,6 +5,7 @@ Node build step. Staff pages require a valid session and role; the demo page
 is public.
 """
 
+import hashlib
 from pathlib import Path
 
 from fastapi import APIRouter, Request
@@ -23,12 +24,39 @@ from src.observability.analytics import (
     parse_window,
     record_staff_not_found_attempt,
 )
+from src.policies.service import list_policy_versions, list_tenant_codes
 from src.staff.approvals import list_approval_queue
 
 FRONTEND_ROOT: Path = Path(__file__).resolve().parents[2] / "frontend"
 """Repository relative frontend directory."""
 
+
+def _compute_asset_version() -> str:
+    """Fingerprint the static stylesheet and script to bust stale caches."""
+    digest = hashlib.sha256()
+    for name in ("style.css", "app.js"):
+        asset = FRONTEND_ROOT / "static" / name
+        if asset.is_file():
+            digest.update(asset.read_bytes())
+    return digest.hexdigest()[:10]
+
+
 templates = Jinja2Templates(directory=str(FRONTEND_ROOT / "templates"))
+templates.env.globals["asset_version"] = _compute_asset_version()  # pyright: ignore[reportArgumentType]
+
+
+def _format_ms(value: float) -> str:
+    """Format a latency value in milliseconds with one decimal place."""
+    return f"{float(value):.1f}"
+
+
+def _format_usd(value: float, places: int = 6) -> str:
+    """Format a USD amount without scientific notation."""
+    return f"{float(value):.{places}f}"
+
+
+templates.env.filters["ms"] = _format_ms
+templates.env.filters["usd"] = _format_usd
 
 
 def build_page_routes() -> APIRouter:
@@ -42,7 +70,7 @@ def build_page_routes() -> APIRouter:
             request=request,
             name="index.html",
             context={
-                "title": "Support inbox demo",
+                "title": "AI Agent Chat",
                 "revision": get_settings().app_revision,
                 "active_page": "demo",
             },
@@ -156,6 +184,17 @@ def build_page_routes() -> APIRouter:
             if principal.tenant_code is None
             else None
         )
+        summary_payload = summary.model_dump(mode="json")
+        if principal.tenant_code is None:
+            page_alerts = list(summary_payload["total"]["alerts"])
+            alert_scope = "total"
+        else:
+            page_alerts = [
+                alert
+                for brand_metrics in summary_payload["brands"].values()
+                for alert in brand_metrics["alerts"]
+            ]
+            alert_scope = principal.tenant_code
         return templates.TemplateResponse(
             request=request,
             name="analytics.html",
@@ -165,10 +204,52 @@ def build_page_routes() -> APIRouter:
                 "active_page": "analytics",
                 "principal": principal,
                 "window": window,
-                "summary": summary.model_dump(mode="json"),
+                "summary": summary_payload,
+                "page_alerts": page_alerts,
+                "alert_scope": alert_scope,
                 "ingestion": (
                     None if ingestion is None else ingestion.model_dump(mode="json")
                 ),
+            },
+        )
+
+    @router.get("/policies", response_class=HTMLResponse)
+    async def policies_page(request: Request) -> HTMLResponse:
+        """Render versioned brand policies and the admin publish form."""
+        try:
+            principal = await authenticate_request(request, StaffRole.VIEWER)
+        except ApiError as error:
+            return _page_error(request, error.status_code, error.code, str(error))
+        engine = request.app.state.engine
+        all_tenants = await list_tenant_codes(engine)
+        if principal.tenant_code is not None:
+            visible_tenants = [
+                tenant for tenant in all_tenants if tenant == principal.tenant_code
+            ]
+        else:
+            visible_tenants = all_tenants
+        families: list[dict[str, object]] = []
+        for tenant in visible_tenants:
+            versions = await list_policy_versions(engine, tenant)
+            families.append(
+                {
+                    "tenant_code": tenant,
+                    "versions": [
+                        version.model_dump(mode="json") for version in versions
+                    ],
+                }
+            )
+        return templates.TemplateResponse(
+            request=request,
+            name="policies.html",
+            context={
+                "title": "Policy versions",
+                "revision": get_settings().app_revision,
+                "active_page": "policies",
+                "principal": principal,
+                "families": families,
+                "can_publish": principal.role.value == "admin",
+                "allowed_tenants": visible_tenants,
             },
         )
 
