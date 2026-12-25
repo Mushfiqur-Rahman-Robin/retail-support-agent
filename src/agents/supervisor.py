@@ -1,10 +1,9 @@
-"""The deterministic supervisor pipeline skeleton (ED-01, ARCHITECTURE Section 5).
+"""The deterministic supervisor pipeline (ED-01, ARCHITECTURE Section 5).
 
 Stations run in fixed order: validate, dedup, order, guardrail in, identity,
-contentless pre-screen, language, intent, handler, output guardrail, compose,
-audit. The supervisor validates structure and verifies claims, it never
-interprets meaning (PRD Section 12). Day 2 stations (intent extraction,
-handlers, output guardrail, money) land behind the same pipeline shape.
+contentless pre-screen, language, confirmation gate, intent, handler, output
+guardrail, compose, audit. The supervisor validates structure and verifies
+claims, it never interprets meaning (PRD Section 12).
 
 Transaction ownership (FR-02, FR-03): the event insert commits first as the
 dedup authority, an exact redelivery replays the committed decision in a read
@@ -17,21 +16,41 @@ recorded in the decision steps.
 
 import asyncio
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-from src.agents.handlers.lookup import handle_order_lookup
+from src.agents.handlers.address import handle_address_change
+from src.agents.handlers.cancel import handle_cancel
+from src.agents.handlers.common import (
+    is_quarantined,
+    lapse_refund_if_pending,
+    order_facts_block,
+    refund_method_description,
+)
+from src.agents.handlers.handover import handle_handover
+from src.agents.handlers.lookup import handle_order_lookup, to_handler_outcome
+from src.agents.handlers.policy import (
+    handle_policy_question,
+    looks_like_policy_question,
+)
 from src.agents.intent import (
     IntentExtraction,
+    IntentItem,
     extract_bare_order_reference,
     extract_intent,
 )
-from src.cache import DedupMarker
+from src.cache import DedupMarker, SemanticCache, is_cacheable_generic_answer
 from src.config import Settings
+from src.domain.actions import ActionSummary, HandlerOutcome
+from src.domain.confirmation import (
+    PendingQuote,
+    is_affirmative,
+    is_decline,
+)
 from src.domain.language import (
     Language,
     LanguageDetection,
@@ -46,6 +65,9 @@ from src.domain.ports import (
     TokenBudgetExceededError,
 )
 from src.domain.templates import render_template
+from src.guardrails import evaluate_input_guardrail, evaluate_output_guardrail
+from src.infrastructure.action_repository import ActionRepository
+from src.infrastructure.audit_repository import AuditRepository
 from src.infrastructure.intake_repository import (
     IntakeRepository,
     StoredEvent,
@@ -66,6 +88,8 @@ from src.observability import (
     set_span_attributes,
     telemetry_session,
 )
+from src.policies.facts import PolicyFacts, policy_facts_text
+from src.policies.service import resolve_policy
 
 logger = get_logger(__name__)
 
@@ -77,6 +101,15 @@ REPLAY_POLL_SECONDS: float = 0.25
 
 REPLAY_WAIT_GRACE_SECONDS: float = 1.0
 """Processing grace beyond the reorder window before a replay gives up."""
+
+ACTION_OUTCOME_PRIORITY: tuple[str, ...] = (
+    "quoted",
+    "handover",
+    "refused",
+    "clarified",
+    "answered",
+)
+"""Outcome merge priority when one message carries multiple intents."""
 
 
 @dataclass(frozen=True)
@@ -100,6 +133,8 @@ class PipelineOutcome:
     language: str
     reply: str
     decision_id: str | None
+    actions: list[dict[str, object]] = field(default_factory=list[dict[str, object]])
+    policy_version: str | None = None
 
 
 @dataclass
@@ -118,6 +153,15 @@ def decision_reference(decision_id: int) -> str:
     return f"dec_{decision_id}"
 
 
+def policy_version_label(
+    tenant_code: str, policy_facts: PolicyFacts | None
+) -> str | None:
+    """Return the public policy version label stored on the decision."""
+    if policy_facts is None:
+        return None
+    return f"{tenant_code}-{policy_facts.effective_from.isoformat()}"
+
+
 class UnknownTenantError(Exception):
     """The envelope names a tenant that does not exist (intake rejection)."""
 
@@ -128,6 +172,15 @@ class CollisionError(Exception):
 
 class MissingOutcomeError(Exception):
     """A stored event has no committed decision to replay (integrity defect)."""
+
+
+class LanguageClassification(BaseModel):
+    """The classifier agent's strict output contract (SPEC Section 8)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    language: Literal["bn", "banglish", "en"]
+    confidence: float = Field(ge=0, le=1)
 
 
 async def _detect_reply_language(
@@ -158,15 +211,6 @@ async def _detect_reply_language(
         }
     )
     return detection
-
-
-class LanguageClassification(BaseModel):
-    """The classifier agent's strict output contract (SPEC Section 8)."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    language: Literal["bn", "banglish", "en"]
-    confidence: float = Field(ge=0, le=1)
 
 
 async def _classify_language(
@@ -214,6 +258,7 @@ async def process_delivery(
     envelope: WebhookEnvelope,
     llm_client: LlmPort | None = None,
     dedup_marker: DedupMarker | None = None,
+    semantic_cache: SemanticCache | None = None,
 ) -> PipelineOutcome:
     """Run one delivery through the stations and return the reply outcome.
 
@@ -241,7 +286,12 @@ async def process_delivery(
             await _raise_on_collision(engine, stored_event, envelope)
             return await _replay_stored_outcome(engine, settings, context, stored_event)
         return await _process_new_event(
-            engine, settings, context, stored_event, llm_client
+            engine,
+            settings,
+            context,
+            stored_event,
+            llm_client,
+            semantic_cache,
         )
 
 
@@ -371,6 +421,8 @@ async def _replay_stored_outcome(
         language=decision.language,
         reply=decision.reply,
         decision_id=decision_reference(decision.id),
+        actions=decision.actions,
+        policy_version=decision.policy_version,
     )
 
 
@@ -389,6 +441,7 @@ async def _process_new_event(
     context: PipelineContext,
     stored_event: StoredEvent,
     llm_client: LlmPort | None,
+    semantic_cache: SemanticCache | None,
 ) -> PipelineOutcome:
     """Order the event against the conversation and run the stations (FR-03).
 
@@ -435,6 +488,7 @@ async def _process_new_event(
                     gap=None,
                     llm_client=llm_client,
                     reset_seq=action == "reset",
+                    semantic_cache=semantic_cache,
                 )
     if action == "late":
         return await _process_late_arrival(
@@ -442,7 +496,7 @@ async def _process_new_event(
         )
     if action == "gap":
         return await _hold_in_reorder_window(
-            engine, settings, context, stored_event, llm_client
+            engine, settings, context, stored_event, llm_client, semantic_cache
         )
     raise RuntimeError("unreachable ordering branch")
 
@@ -473,6 +527,7 @@ async def _hold_in_reorder_window(
     context: PipelineContext,
     stored_event: StoredEvent,
     llm_client: LlmPort | None,
+    semantic_cache: SemanticCache | None,
 ) -> PipelineOutcome:
     """Hold a gap arrival until the window lapses or the missing seq lands (FR-03).
 
@@ -509,10 +564,9 @@ async def _hold_in_reorder_window(
                     stored_event,
                     gap=None,
                     llm_client=llm_client,
+                    semantic_cache=semantic_cache,
                 )
         if went_late:
-            # The poll transaction is closed: the conversation lock is
-            # released before the late path claims it again.
             return await _process_late_arrival(
                 engine, settings, context, stored_event, llm_client
             )
@@ -533,6 +587,7 @@ async def _hold_in_reorder_window(
                 stored_event,
                 gap=gap,
                 llm_client=llm_client,
+                semantic_cache=semantic_cache,
             )
     if went_late:
         return await _process_late_arrival(
@@ -583,8 +638,24 @@ async def _process_late_arrival(
             context.steps.append(
                 {"station": "order", "result": "late_arrival", "last_seq": last_seq}
             )
+            policy_facts = await resolve_policy(
+                connection, envelope.tenant_code, datetime.now(UTC).date()
+            )
             with observe_stage("guardrail_in"), observe_span(SpanName.GUARDRAIL_INPUT):
-                context.steps.append({"station": "guardrail_in", "verdict": "pass"})
+                input_verdict = await evaluate_input_guardrail(
+                    envelope.text_content,
+                    envelope.phone_e164,
+                    llm_client,
+                    settings.fast_llm_timeout_s,
+                )
+                context.steps.append(
+                    {
+                        "station": "guardrail_in",
+                        "verdict": input_verdict.verdict,
+                        "reason": input_verdict.reason,
+                        "category": input_verdict.category,
+                    }
+                )
             with (
                 observe_stage("identity"),
                 observe_span(
@@ -612,8 +683,22 @@ async def _process_late_arrival(
                             "classifier": True,
                         }
             intent = "none"
+            outcome_name = "late_replay"
+            actions: tuple[ActionSummary, ...] = ()
+            allowed_ids: tuple[str, ...] = ()
+            facts_text = policy_facts_text(policy_facts) if policy_facts else ""
             reply = render_template("clarify", detection.language)
-            if contentless:
+            guardrail_out_status: str | None = "pass"
+            if input_verdict.is_blocked:
+                reply = render_template(
+                    "privacy-refusal"
+                    if input_verdict.category == "privacy"
+                    else "refusal",
+                    detection.language,
+                )
+                outcome_name = "blocked"
+                guardrail_out_status = None
+            elif contentless:
                 context.steps.append(
                     {"station": "contentless_pre_screen", "result": "no_content"}
                 )
@@ -657,12 +742,13 @@ async def _process_late_arrival(
                                 detection.language.value,
                                 llm_client,
                                 settings.deep_llm_timeout_s,
+                                policy_facts=policy_facts,
                             )
                         reply = lookup.reply
                         intent = lookup.intent
+                        allowed_ids = lookup.allowed_order_ids
+                        facts_text = lookup.resolved_facts_text or facts_text
                     else:
-                        # Late effect intents never re-execute; answer with the
-                        # clarify template and keep the verified intent audited.
                         reply = render_template("clarify", detection.language)
                         intent = extraction.intent
                 else:
@@ -673,7 +759,29 @@ async def _process_late_arrival(
                 observe_stage("guardrail_out"),
                 observe_span(SpanName.GUARDRAIL_OUTPUT),
             ):
-                context.steps.append({"station": "guardrail_out", "verdict": "pass"})
+                verdict_out = await evaluate_output_guardrail(
+                    reply,
+                    allowed_order_ids=set(allowed_ids),
+                    sender_phone_e164=envelope.phone_e164,
+                    resolved_facts_text=facts_text,
+                    check_warranty_duration=bool(
+                        policy_facts and policy_facts.warranty_duration_forbidden
+                    ),
+                    llm_client=llm_client,
+                    timeout_s=settings.fast_llm_timeout_s,
+                )
+                guardrail_out_status = verdict_out.verdict
+                context.steps.append(
+                    {
+                        "station": "guardrail_out",
+                        "verdict": verdict_out.verdict,
+                        "reason": verdict_out.reason,
+                        "category": verdict_out.category,
+                    }
+                )
+                if verdict_out.is_blocked:
+                    reply = render_template("clarify", detection.language)
+                    actions = ()
             decision_id = await _persist_decision_and_audit(
                 connection,
                 repository,
@@ -682,8 +790,12 @@ async def _process_late_arrival(
                 intent=intent,
                 language=detection.language,
                 language_confidence=detection.confidence,
-                outcome="late_replay",
+                outcome=outcome_name,
                 reply=reply,
+                guardrail_in=input_verdict.verdict,
+                guardrail_out=guardrail_out_status,
+                policy_facts=policy_facts,
+                actions=actions,
                 advance_seq=False,
                 reset_seq=False,
             )
@@ -693,6 +805,8 @@ async def _process_late_arrival(
                 language=detection.language.value,
                 reply=reply,
                 decision_id=decision_reference(decision_id),
+                actions=[action.model_dump(exclude_none=True) for action in actions],
+                policy_version=policy_version_label(envelope.tenant_code, policy_facts),
             )
 
 
@@ -700,6 +814,7 @@ async def _extract_intent(
     llm_client: LlmPort | None,
     message_text: str,
     timeout_s: float,
+    conversation_facts: str = "",
 ) -> IntentExtraction | None:
     """Run the intent extractor, failing closed to None (EC-F-04)."""
     bare_order_id = extract_bare_order_reference(message_text)
@@ -707,26 +822,37 @@ async def _extract_intent(
         return IntentExtraction(intent="order_status", order_refs=[bare_order_id])
     if llm_client is None:
         return None
-    return await extract_intent(llm_client, message_text, timeout_s)
+    return await extract_intent(
+        llm_client,
+        message_text,
+        timeout_s,
+        conversation_facts=conversation_facts,
+    )
 
 
-async def _route_intent(
+async def _route_single_intent(
     connection: AsyncConnection,
     settings: Settings,
     envelope: WebhookEnvelope,
-    extraction: IntentExtraction,
+    stored_event: StoredEvent,
+    policy_facts: PolicyFacts | None,
+    item: IntentItem,
     language: Language,
     llm_client: LlmPort | None,
-) -> tuple[str, str, str]:
-    """Route the verified intent to its handler (ARCHITECTURE Section 5).
-
-    The lookup answers from own order facts only. The Day 2 intents
-    (cancel, address change, refund, handover) keep their honest seams
-    until their tickets land; policy questions answer from the resolved
-    facts or clarify, never from invented rules (ED-09).
-    """
+    semantic_cache: SemanticCache | None,
+    fallback_refs: list[str],
+    decision_date: date,
+) -> HandlerOutcome:
+    """Route one verified intent item to its capability handler."""
+    intent = item.intent
+    if (
+        intent == "order_status"
+        and not item.order_refs
+        and looks_like_policy_question(envelope.text_content)
+    ):
+        intent = "policy_question"
     with observe_stage("handler"):
-        if extraction.intent == "order_status":
+        if intent == "order_status":
             with observe_span(
                 SpanName.HANDLER_LOOKUP,
                 {
@@ -738,31 +864,847 @@ async def _route_intent(
                     OrdersRepository(connection),
                     envelope.tenant_code,
                     envelope.phone_e164,
-                    extraction.order_refs,
+                    item.order_refs,
                     language.value,
                     llm_client,
                     settings.deep_llm_timeout_s,
+                    policy_facts=policy_facts,
                 )
-            return lookup.reply, lookup.intent, lookup.outcome
-        if extraction.intent == "handover":
+            return to_handler_outcome(lookup)
+        if intent == "cancel":
             with observe_span(
-                SpanName.HANDLER_HANDOVER,
+                SpanName.HANDLER_CANCEL,
                 {
                     "tenant": envelope.tenant_code,
                     "phone_masked": mask_phone(envelope.phone_e164),
                 },
             ):
-                reply = render_template("handover-confirm", language)
-            return reply, "handover", "handover"
-        if extraction.intent in {"cancel", "address_change", "refund_request"}:
-            # Day 2 seams (t-v1-actions, t-v1-money): the honest answer today
-            # is the clarify template, never an invented rule (ED-09).
-            return (
-                render_template("clarify", language),
-                extraction.intent,
-                "clarified",
+                return await handle_cancel(
+                    connection,
+                    tenant_code=envelope.tenant_code,
+                    phone_e164=envelope.phone_e164,
+                    language=language,
+                    policy_facts=policy_facts,
+                    order_refs=item.order_refs,
+                    fallback_refs=fallback_refs,
+                    text=envelope.text_content,
+                    event_db_id=stored_event.id,
+                    confirmation_ttl_seconds=settings.confirmation_ttl_seconds,
+                )
+        if intent == "address_change":
+            with observe_span(
+                SpanName.HANDLER_ADDRESS,
+                {
+                    "tenant": envelope.tenant_code,
+                    "phone_masked": mask_phone(envelope.phone_e164),
+                },
+            ):
+                return await handle_address_change(
+                    connection,
+                    tenant_code=envelope.tenant_code,
+                    phone_e164=envelope.phone_e164,
+                    language=language,
+                    policy_facts=policy_facts,
+                    order_refs=item.order_refs,
+                    fallback_refs=fallback_refs,
+                    explicit_address=item.address,
+                    text=envelope.text_content,
+                    event_db_id=stored_event.id,
+                )
+        if intent == "handover":
+            return await handle_handover(
+                connection,
+                tenant_code=envelope.tenant_code,
+                phone_e164=envelope.phone_e164,
+                language=language,
+                reason="customer_request",
+                text=envelope.text_content,
+                event_db_id=stored_event.id,
+                policy_version_id=(
+                    None if policy_facts is None else policy_facts.policy_version_id
+                ),
             )
-        return (render_template("clarify", language), extraction.intent, "clarified")
+        if intent == "policy_question":
+            if (
+                semantic_cache is not None
+                and policy_facts is not None
+                and not item.order_refs
+                and is_cacheable_generic_answer(
+                    envelope.text_content, envelope.text_content
+                )
+            ):
+                hit = await semantic_cache.lookup(
+                    tenant_code=envelope.tenant_code,
+                    policy_version_id=policy_facts.policy_version_id,
+                    question=envelope.text_content,
+                    language=language.value,
+                )
+                if hit is not None:
+                    telemetry = get_current_telemetry()
+                    if telemetry is not None:
+                        telemetry.cache_hit = True
+                    return HandlerOutcome(
+                        reply=hit.reply,
+                        intent="policy_question",
+                        outcome="answered",
+                        resolved_facts_text=policy_facts_text(policy_facts),
+                        check_warranty_duration=(
+                            policy_facts.warranty_duration_forbidden
+                        ),
+                        cacheable_generic=False,
+                    )
+            return await handle_policy_question(
+                connection,
+                tenant_code=envelope.tenant_code,
+                phone_e164=envelope.phone_e164,
+                language=language,
+                policy_facts=policy_facts,
+                text=envelope.text_content,
+                order_refs=item.order_refs,
+                event_db_id=stored_event.id,
+                decision_date=decision_date,
+            )
+        if intent == "refund_request":
+            with observe_span(
+                SpanName.HANDLER_REFUND,
+                {
+                    "tenant": envelope.tenant_code,
+                    "phone_masked": mask_phone(envelope.phone_e164),
+                },
+            ):
+                return HandlerOutcome(
+                    reply=render_template("clarify", language),
+                    intent="refund_request",
+                    outcome="clarified",
+                    resolved_facts_text=(
+                        policy_facts_text(policy_facts) if policy_facts else ""
+                    ),
+                    check_warranty_duration=bool(
+                        policy_facts and policy_facts.warranty_duration_forbidden
+                    ),
+                )
+    return HandlerOutcome(
+        reply=render_template("clarify", language),
+        intent=intent,
+        outcome="clarified",
+        resolved_facts_text=(policy_facts_text(policy_facts) if policy_facts else ""),
+        check_warranty_duration=bool(
+            policy_facts and policy_facts.warranty_duration_forbidden
+        ),
+    )
+
+
+def _merge_outcomes(
+    outcomes: list[HandlerOutcome],
+) -> tuple[
+    str,
+    str,
+    str,
+    tuple[ActionSummary, ...],
+    tuple[str, ...],
+    str,
+    bool,
+    tuple[str, ...],
+]:
+    """Merge one or more handler outcomes into a single reply decision."""
+    replies = list(dict.fromkeys(item.reply for item in outcomes if item.reply))
+    reply = " ".join(replies)
+    actions = tuple(action for item in outcomes for action in item.actions)
+    allowed = tuple(
+        dict.fromkeys(
+            order_id for item in outcomes for order_id in item.allowed_order_ids
+        )
+    )
+    facts = " ; ".join(
+        dict.fromkeys(
+            item.resolved_facts_text for item in outcomes if item.resolved_facts_text
+        )
+    )
+    order_refs = tuple(
+        dict.fromkeys(ref for item in outcomes for ref in item.order_refs)
+    )
+    check_warranty = any(item.check_warranty_duration for item in outcomes)
+    intent = outcomes[0].intent if outcomes else "none"
+    outcome_names = {item.outcome for item in outcomes}
+    outcome = "clarified"
+    for candidate in ACTION_OUTCOME_PRIORITY:
+        if candidate in outcome_names:
+            outcome = candidate
+            break
+    return (
+        reply,
+        intent,
+        outcome,
+        actions,
+        allowed,
+        facts,
+        check_warranty,
+        order_refs,
+    )
+
+
+async def _execute_pending_quote(
+    connection: AsyncConnection,
+    *,
+    envelope: WebhookEnvelope,
+    stored_event: StoredEvent,
+    policy_facts: PolicyFacts | None,
+    quote: PendingQuote,
+    language: Language,
+) -> HandlerOutcome:
+    """Execute one confirmed pending action deterministically (ED-26)."""
+    intake = IntakeRepository(connection)
+    if quote.action_type == "cancel":
+        orders = OrdersRepository(connection)
+        order = await orders.get_owned_order(
+            envelope.tenant_code, quote.order_id, envelope.phone_e164
+        )
+        if order is None:
+            await intake.clear_pending_quote(envelope.tenant_code, envelope.phone_e164)
+            return HandlerOutcome(
+                reply=render_template("not-found", language),
+                intent="cancel",
+                outcome="answered",
+            )
+        facts = order_facts_block(order, policy_facts)
+        check_warranty = bool(policy_facts and policy_facts.warranty_duration_forbidden)
+        if is_quarantined(order):
+            await intake.clear_pending_quote(envelope.tenant_code, envelope.phone_e164)
+            return HandlerOutcome(
+                reply=render_template("unknown-status", language),
+                intent="cancel",
+                outcome="refused",
+                allowed_order_ids=(order.order_id,),
+                resolved_facts_text=facts,
+                check_warranty_duration=check_warranty,
+                order_refs=(order.order_id,),
+            )
+        allowed_policy = (
+            None
+            if policy_facts is None
+            else policy_facts.cancellation_allowed(order.status, order.payment_method)
+        )
+        if order.status == "cancelled":
+            await intake.clear_pending_quote(envelope.tenant_code, envelope.phone_e164)
+            return HandlerOutcome(
+                reply=render_template(
+                    "cancel-already",
+                    language,
+                    order_id=order.order_id,
+                    item=order.item,
+                ),
+                intent="cancel",
+                outcome="answered",
+                allowed_order_ids=(order.order_id,),
+                resolved_facts_text=facts,
+                check_warranty_duration=check_warranty,
+                order_refs=(order.order_id,),
+            )
+        if allowed_policy is not True:
+            await intake.clear_pending_quote(envelope.tenant_code, envelope.phone_e164)
+            return HandlerOutcome(
+                reply=render_template(
+                    "cancel-refused",
+                    language,
+                    order_id=order.order_id,
+                    item=order.item,
+                    status=order.status,
+                ),
+                intent="cancel",
+                outcome="refused",
+                allowed_order_ids=(order.order_id,),
+                resolved_facts_text=facts,
+                check_warranty_duration=check_warranty,
+                order_refs=(order.order_id,),
+            )
+        previous_status = order.status
+        await orders.update_status(
+            envelope.tenant_code,
+            order.order_id,
+            envelope.phone_e164,
+            "cancelled",
+        )
+        await AuditRepository(connection).record(
+            actor_type="customer",
+            actor_id=envelope.phone_e164,
+            action="order_status_updated",
+            tenant_code=envelope.tenant_code,
+            event_id=stored_event.id,
+            payload={
+                "order_id": order.order_id,
+                "from_status": previous_status,
+                "to_status": "cancelled",
+                "reason": "confirmation_affirmed",
+                "policy_version_id": (
+                    None if policy_facts is None else policy_facts.policy_version_id
+                ),
+            },
+        )
+        await intake.clear_pending_quote(envelope.tenant_code, envelope.phone_e164)
+        return HandlerOutcome(
+            reply=render_template(
+                "cancel-confirmed",
+                language,
+                order_id=order.order_id,
+                item=order.item,
+            ),
+            intent="cancel",
+            outcome="answered",
+            actions=(
+                ActionSummary(
+                    type="cancel",
+                    order_id=order.order_id,
+                    status="cancelled",
+                    reason="confirmation_affirmed",
+                ),
+            ),
+            allowed_order_ids=(order.order_id,),
+            resolved_facts_text=facts,
+            check_warranty_duration=check_warranty,
+            order_refs=(order.order_id,),
+        )
+    if quote.action_type == "refund_request":
+        actions_repo = ActionRepository(connection)
+        audit = AuditRepository(connection)
+        request = None
+        if quote.action_request_id is not None:
+            request = await actions_repo.get_action_request_for_update(
+                quote.action_request_id, tenant_code=envelope.tenant_code
+            )
+        if request is None or request.status != "awaiting_confirmation":
+            await intake.clear_pending_quote(envelope.tenant_code, envelope.phone_e164)
+            if request is not None:
+                return HandlerOutcome(
+                    reply=render_template(
+                        "refund-status",
+                        language,
+                        order_id=request.order_id,
+                        amount_bdt=str(request.amount_bdt),
+                        status=request.status,
+                    ),
+                    intent="refund_request",
+                    outcome="answered",
+                    allowed_order_ids=(request.order_id,),
+                    resolved_facts_text="",
+                )
+            return HandlerOutcome(
+                reply=render_template("quote-lapsed", language),
+                intent="refund_request",
+                outcome="clarified",
+            )
+        await actions_repo.update_status(request.id, "auto_approved")
+        await audit.record(
+            actor_type="customer",
+            actor_id=envelope.phone_e164,
+            action="refund_transition",
+            tenant_code=envelope.tenant_code,
+            event_id=stored_event.id,
+            action_request_id=request.id,
+            payload={
+                "from": "awaiting_confirmation",
+                "to": "auto_approved",
+                "affirmative": True,
+                "policy_version_id": request.policy_version_id,
+            },
+        )
+        await actions_repo.update_status(request.id, "provider_pending")
+        await audit.record(
+            actor_type="rule",
+            actor_id="confirmation_gate",
+            action="refund_transition",
+            tenant_code=envelope.tenant_code,
+            event_id=stored_event.id,
+            action_request_id=request.id,
+            payload={"from": "auto_approved", "to": "provider_pending"},
+        )
+        await actions_repo.enqueue_outbox(
+            "refund_execute", {"action_request_id": request.id}
+        )
+        await intake.clear_pending_quote(envelope.tenant_code, envelope.phone_e164)
+        order = await OrdersRepository(connection).get_owned_order(
+            envelope.tenant_code, request.order_id, envelope.phone_e164
+        )
+        payment_method = None if order is None else order.payment_method
+        refund_method = refund_method_description(
+            payment_method, policy_facts, language
+        )
+        facts = ""
+        if order is not None:
+            facts = order_facts_block(order, policy_facts)
+        return HandlerOutcome(
+            reply=render_template(
+                "refund-confirmed",
+                language,
+                order_id=request.order_id,
+                item=quote.item,
+                amount_bdt=str(request.amount_bdt),
+                refund_method=refund_method,
+            ),
+            intent="refund_request",
+            outcome="answered",
+            actions=(
+                ActionSummary(
+                    type="refund_request",
+                    action_id=request.id,
+                    order_id=request.order_id,
+                    amount_bdt=request.amount_bdt,
+                    status="provider_pending",
+                    reason="auto_approved",
+                ),
+            ),
+            allowed_order_ids=(request.order_id,),
+            resolved_facts_text=facts,
+            check_warranty_duration=bool(
+                policy_facts and policy_facts.warranty_duration_forbidden
+            ),
+            order_refs=(request.order_id,),
+        )
+    await intake.clear_pending_quote(envelope.tenant_code, envelope.phone_e164)
+    return HandlerOutcome(
+        reply=render_template("quote-lapsed", language),
+        intent="none",
+        outcome="clarified",
+    )
+
+
+async def _decline_pending_quote(
+    connection: AsyncConnection,
+    *,
+    envelope: WebhookEnvelope,
+    stored_event: StoredEvent,
+    quote: PendingQuote,
+    language: Language,
+) -> HandlerOutcome:
+    """Clear a declined quote, lapse any refund and audit the decline."""
+    await lapse_refund_if_pending(
+        connection,
+        tenant_code=envelope.tenant_code,
+        phone_e164=envelope.phone_e164,
+        event_db_id=stored_event.id,
+        reason="declined",
+    )
+    await IntakeRepository(connection).clear_pending_quote(
+        envelope.tenant_code, envelope.phone_e164
+    )
+    await AuditRepository(connection).record(
+        actor_type="customer",
+        actor_id=envelope.phone_e164,
+        action="quote_declined",
+        tenant_code=envelope.tenant_code,
+        event_id=stored_event.id,
+        action_request_id=quote.action_request_id,
+    )
+    actions: tuple[ActionSummary, ...] = ()
+    if quote.action_type == "refund_request" and quote.action_request_id is not None:
+        actions = (
+            ActionSummary(
+                type="refund_request",
+                action_id=quote.action_request_id,
+                order_id=quote.order_id,
+                amount_bdt=quote.amount_bdt,
+                status="lapsed",
+                reason="quote_declined",
+            ),
+        )
+    return HandlerOutcome(
+        reply=render_template("quote-lapsed", language),
+        intent=(
+            quote.action_type
+            if quote.action_type in {"cancel", "refund_request"}
+            else "none"
+        ),
+        outcome="clarified",
+        actions=actions,
+        allowed_order_ids=(quote.order_id,),
+    )
+
+
+async def _lapse_expired_quote(
+    connection: AsyncConnection,
+    *,
+    envelope: WebhookEnvelope,
+    stored_event: StoredEvent,
+    quote: PendingQuote,
+    context: PipelineContext,
+) -> None:
+    """Expire one lapsed quote, lapse its refund and audit the lapse (EC-A-14)."""
+    await lapse_refund_if_pending(
+        connection,
+        tenant_code=envelope.tenant_code,
+        phone_e164=envelope.phone_e164,
+        event_db_id=stored_event.id,
+        reason="ttl_lapsed",
+    )
+    await IntakeRepository(connection).clear_pending_quote(
+        envelope.tenant_code, envelope.phone_e164
+    )
+    await AuditRepository(connection).record(
+        actor_type="system",
+        actor_id="confirmation_gate",
+        action="quote_lapsed",
+        tenant_code=envelope.tenant_code,
+        event_id=stored_event.id,
+        action_request_id=quote.action_request_id,
+        payload={"action_type": quote.action_type, "order_id": quote.order_id},
+    )
+    context.steps.append(
+        {
+            "station": "confirmation_gate",
+            "result": "lapsed",
+            "action": quote.action_type,
+        }
+    )
+
+
+async def _run_stations_and_commit(
+    connection: AsyncConnection,
+    repository: IntakeRepository,
+    settings: Settings,
+    context: PipelineContext,
+    stored_event: StoredEvent,
+    gap: str | None,
+    llm_client: LlmPort | None = None,
+    reset_seq: bool = False,
+    semantic_cache: SemanticCache | None = None,
+) -> PipelineOutcome:
+    """Run the content stations and commit decision and seq together."""
+    envelope = context.envelope
+    decision_date = datetime.now(UTC).date()
+    policy_facts = await resolve_policy(connection, envelope.tenant_code, decision_date)
+    with observe_stage("guardrail_in"), observe_span(SpanName.GUARDRAIL_INPUT):
+        input_verdict = await evaluate_input_guardrail(
+            envelope.text_content,
+            envelope.phone_e164,
+            llm_client,
+            settings.fast_llm_timeout_s,
+        )
+        context.steps.append(
+            {
+                "station": "guardrail_in",
+                "verdict": input_verdict.verdict,
+                "reason": input_verdict.reason,
+                "category": input_verdict.category,
+            }
+        )
+    guardrail_in_status = input_verdict.verdict
+    if input_verdict.is_blocked:
+        with observe_stage("language"), observe_span(SpanName.LLM_LANGUAGE):
+            detection = await _detect_reply_language(context, repository, settings)
+        reply = render_template(
+            "privacy-refusal" if input_verdict.category == "privacy" else "refusal",
+            detection.language,
+        )
+        if gap is not None:
+            context.steps.append(
+                {"station": "order", "result": "gap_processed", "gap": gap}
+            )
+        decision_id = await _persist_decision_and_audit(
+            connection,
+            repository,
+            context,
+            stored_event,
+            intent="none",
+            language=detection.language,
+            language_confidence=detection.confidence,
+            outcome="blocked",
+            reply=reply,
+            guardrail_in=guardrail_in_status,
+            guardrail_out=None,
+            policy_facts=policy_facts,
+            actions=(),
+            advance_seq=True,
+            reset_seq=reset_seq,
+        )
+        return PipelineOutcome(
+            status="processed",
+            duplicate=False,
+            language=detection.language.value,
+            reply=reply,
+            decision_id=decision_reference(decision_id),
+            actions=[],
+            policy_version=policy_version_label(envelope.tenant_code, policy_facts),
+        )
+    with (
+        observe_stage("identity"),
+        observe_span(
+            SpanName.IDENTITY_RESOLVE,
+            {"phone_masked": mask_phone(envelope.phone_e164)},
+        ),
+    ):
+        context.steps.append({"station": "identity", "phone_e164": envelope.phone_e164})
+    contentless = not has_alphabetic_content(envelope.text_content)
+    with observe_stage("language"), observe_span(SpanName.LLM_LANGUAGE):
+        detection = await _detect_reply_language(context, repository, settings)
+        is_deterministic_short_reply = is_affirmative(
+            envelope.text_content, settings.confirmation_affirmatives
+        ) or is_decline(envelope.text_content)
+        if (
+            not contentless
+            and not is_deterministic_short_reply
+            and detection.confidence < settings.language_confidence_floor
+        ):
+            classified = await _classify_language(context, settings, llm_client)
+            if classified is not None:
+                detection = classified
+                context.steps[-1] = {
+                    "station": "language",
+                    "language": detection.language.value,
+                    "confidence": detection.confidence,
+                    "classifier": True,
+                }
+    intent = "none"
+    outcome_name = "clarified"
+    reply = render_template("clarify", detection.language)
+    actions: tuple[ActionSummary, ...] = ()
+    allowed_ids: tuple[str, ...] = ()
+    facts_text = policy_facts_text(policy_facts) if policy_facts else ""
+    check_warranty = bool(policy_facts and policy_facts.warranty_duration_forbidden)
+    cacheable_generic = False
+    pending_handled = False
+    guardrail_out_status: str | None = "pass"
+
+    raw_pending, pending_expires_at = await repository.get_pending_quote_state(
+        envelope.tenant_code, envelope.phone_e164
+    )
+    pending_quote: PendingQuote | None = None
+    if raw_pending is not None:
+        try:
+            pending_quote = PendingQuote.model_validate(raw_pending)
+        except ValueError:
+            pending_quote = None
+    if pending_quote is not None:
+        if pending_expires_at is not None and pending_expires_at <= datetime.now(UTC):
+            await _lapse_expired_quote(
+                connection,
+                envelope=envelope,
+                stored_event=stored_event,
+                quote=pending_quote,
+                context=context,
+            )
+            pending_quote = None
+        elif not contentless and is_affirmative(
+            envelope.text_content, settings.confirmation_affirmatives
+        ):
+            context.steps.append(
+                {
+                    "station": "confirmation_gate",
+                    "result": "confirmed",
+                    "action": pending_quote.action_type,
+                }
+            )
+            outcome = await _execute_pending_quote(
+                connection,
+                envelope=envelope,
+                stored_event=stored_event,
+                policy_facts=policy_facts,
+                quote=pending_quote,
+                language=detection.language,
+            )
+            (
+                reply,
+                intent,
+                outcome_name,
+                actions,
+                allowed_ids,
+                facts_text,
+                check_warranty,
+                _order_refs,
+            ) = _merge_outcomes([outcome])
+            pending_handled = True
+        elif not contentless and is_decline(envelope.text_content):
+            context.steps.append(
+                {
+                    "station": "confirmation_gate",
+                    "result": "declined",
+                    "action": pending_quote.action_type,
+                }
+            )
+            outcome = await _decline_pending_quote(
+                connection,
+                envelope=envelope,
+                stored_event=stored_event,
+                quote=pending_quote,
+                language=detection.language,
+            )
+            (
+                reply,
+                intent,
+                outcome_name,
+                actions,
+                allowed_ids,
+                facts_text,
+                check_warranty,
+                _order_refs,
+            ) = _merge_outcomes([outcome])
+            pending_handled = True
+    elif not contentless and is_affirmative(
+        envelope.text_content, settings.confirmation_affirmatives
+    ):
+        context.steps.append(
+            {"station": "confirmation_gate", "result": "no_pending_action"}
+        )
+        reply = render_template("polite-prompt", detection.language)
+        outcome_name = "clarified"
+        pending_handled = True
+
+    if not pending_handled:
+        if contentless:
+            context.steps.append(
+                {"station": "contentless_pre_screen", "result": "no_content"}
+            )
+            reply = render_template("polite-prompt", detection.language)
+            outcome_name = "clarified"
+        else:
+            with (
+                observe_stage("intent"),
+                observe_span(SpanName.LLM_INTENT, {"prompt_id": "intent-extractor"}),
+            ):
+                fallback_refs = await repository.get_last_referenced_order_refs(
+                    envelope.tenant_code, envelope.phone_e164
+                )
+                conversation_facts = (
+                    "last referenced order ids: " + ", ".join(fallback_refs)
+                    if fallback_refs
+                    else ""
+                )
+                extraction = await _extract_intent(
+                    llm_client,
+                    envelope.text_content,
+                    settings.deep_llm_timeout_s,
+                    conversation_facts=conversation_facts,
+                )
+            if extraction is not None:
+                context.steps.append(
+                    {
+                        "station": "intent",
+                        "intent": extraction.intent,
+                        "order_refs": extraction.order_refs,
+                        "additional_intents": [
+                            item.intent for item in extraction.additional_intents
+                        ],
+                    }
+                )
+                items: list[IntentItem] = []
+                if extraction.intent != "none":
+                    items.append(
+                        IntentItem(
+                            intent=extraction.intent,
+                            order_refs=extraction.order_refs,
+                            address=extraction.address,
+                            claim=extraction.claim,
+                        )
+                    )
+                for extra in extraction.additional_intents:
+                    if extra.intent != "none":
+                        items.append(extra)
+                if not items:
+                    reply = render_template("clarify", detection.language)
+                    outcome_name = "clarified"
+                else:
+                    outcomes: list[HandlerOutcome] = []
+                    for item in items:
+                        outcomes.append(
+                            await _route_single_intent(
+                                connection,
+                                settings,
+                                envelope,
+                                stored_event,
+                                policy_facts,
+                                item,
+                                detection.language,
+                                llm_client,
+                                semantic_cache,
+                                fallback_refs,
+                                decision_date,
+                            )
+                        )
+                    (
+                        reply,
+                        intent,
+                        outcome_name,
+                        actions,
+                        allowed_ids,
+                        facts_text,
+                        check_warranty,
+                        _order_refs,
+                    ) = _merge_outcomes(outcomes)
+                    cacheable_generic = (
+                        len(outcomes) == 1
+                        and outcomes[0].cacheable_generic
+                        and len(items) == 1
+                    )
+            else:
+                context.steps.append(
+                    {"station": "intent", "result": "extraction_failed_closed"}
+                )
+                reply = render_template("clarify", detection.language)
+                outcome_name = "clarified"
+
+    with observe_stage("guardrail_out"), observe_span(SpanName.GUARDRAIL_OUTPUT):
+        verdict_out = await evaluate_output_guardrail(
+            reply,
+            allowed_order_ids=set(allowed_ids),
+            sender_phone_e164=envelope.phone_e164,
+            resolved_facts_text=facts_text,
+            check_warranty_duration=check_warranty,
+            llm_client=llm_client,
+            timeout_s=settings.fast_llm_timeout_s,
+        )
+        guardrail_out_status = verdict_out.verdict
+        context.steps.append(
+            {
+                "station": "guardrail_out",
+                "verdict": verdict_out.verdict,
+                "reason": verdict_out.reason,
+                "category": verdict_out.category,
+            }
+        )
+        if verdict_out.is_blocked:
+            reply = render_template("clarify", detection.language)
+            actions = ()
+            cacheable_generic = False
+        elif (
+            cacheable_generic
+            and semantic_cache is not None
+            and policy_facts is not None
+        ):
+            await semantic_cache.store(
+                tenant_code=envelope.tenant_code,
+                policy_version_id=policy_facts.policy_version_id,
+                question=envelope.text_content,
+                language=detection.language.value,
+                reply=reply,
+            )
+    if gap is not None:
+        context.steps.append(
+            {"station": "order", "result": "gap_processed", "gap": gap}
+        )
+    decision_id = await _persist_decision_and_audit(
+        connection,
+        repository,
+        context,
+        stored_event,
+        intent=intent,
+        language=detection.language,
+        language_confidence=detection.confidence,
+        outcome=outcome_name,
+        reply=reply,
+        guardrail_in=guardrail_in_status,
+        guardrail_out=guardrail_out_status,
+        policy_facts=policy_facts,
+        actions=actions,
+        advance_seq=True,
+        reset_seq=reset_seq,
+    )
+    return PipelineOutcome(
+        status="processed",
+        duplicate=False,
+        language=detection.language.value,
+        reply=reply,
+        decision_id=decision_reference(decision_id),
+        actions=[action.model_dump(exclude_none=True) for action in actions],
+        policy_version=policy_version_label(envelope.tenant_code, policy_facts),
+    )
 
 
 async def _persist_decision_and_audit(
@@ -776,6 +1718,10 @@ async def _persist_decision_and_audit(
     language_confidence: float,
     outcome: str,
     reply: str,
+    guardrail_in: str,
+    guardrail_out: str | None,
+    policy_facts: PolicyFacts | None,
+    actions: tuple[ActionSummary, ...],
     advance_seq: bool,
     reset_seq: bool,
 ) -> int:
@@ -787,6 +1733,9 @@ async def _persist_decision_and_audit(
     """
     envelope = context.envelope
     telemetry = get_current_telemetry()
+    action_dicts = [action.model_dump(exclude_none=True) for action in actions]
+    if actions:
+        context.steps.append({"station": "actions", "actions": action_dicts})
     with (
         observe_stage("audit"),
         observe_span(
@@ -809,11 +1758,35 @@ async def _persist_decision_and_audit(
             language_confidence=language_confidence,
             prompt_versions=prompt_versions,
             steps=context.steps,
-            guardrail_in="pass",
+            guardrail_in=guardrail_in,
             outcome=outcome,
             reply=reply,
+            policy_version_id=(
+                None if policy_facts is None else policy_facts.policy_version_id
+            ),
+            guardrail_out=guardrail_out,
+        )
+        await AuditRepository(connection).record(
+            actor_type="rule",
+            actor_id="supervisor",
+            action="decision_recorded",
+            tenant_code=envelope.tenant_code,
+            event_id=stored_event.id,
+            decision_id=decision_id,
+            payload={
+                "intent": intent,
+                "outcome": outcome,
+                "language": language.value,
+                "policy_version_id": (
+                    None if policy_facts is None else policy_facts.policy_version_id
+                ),
+                "guardrail_in": guardrail_in,
+                "guardrail_out": guardrail_out,
+                "actions": action_dicts,
+            },
         )
         if telemetry is not None:
+            telemetry.actions.extend(action_dicts)
             await record_pending_usage(connection, telemetry.usage_records, decision_id)
             await KpiWriter(connection).record(
                 build_kpi_record(
@@ -845,111 +1818,3 @@ async def _persist_decision_and_audit(
         )
         bind_request_context(decision_id=decision_ref)
         return decision_id
-
-
-async def _run_stations_and_commit(
-    connection: AsyncConnection,
-    repository: IntakeRepository,
-    settings: Settings,
-    context: PipelineContext,
-    stored_event: StoredEvent,
-    gap: str | None,
-    llm_client: LlmPort | None = None,
-    reset_seq: bool = False,
-) -> PipelineOutcome:
-    """Run the content stations and commit decision and seq together."""
-    envelope = context.envelope
-    with observe_stage("guardrail_in"), observe_span(SpanName.GUARDRAIL_INPUT):
-        context.steps.append({"station": "guardrail_in", "verdict": "pass"})
-    with (
-        observe_stage("identity"),
-        observe_span(
-            SpanName.IDENTITY_RESOLVE,
-            {"phone_masked": mask_phone(envelope.phone_e164)},
-        ),
-    ):
-        context.steps.append({"station": "identity", "phone_e164": envelope.phone_e164})
-    contentless = not has_alphabetic_content(envelope.text_content)
-    with observe_stage("language"), observe_span(SpanName.LLM_LANGUAGE):
-        detection = await _detect_reply_language(context, repository, settings)
-        if (
-            not contentless
-            and detection.confidence < settings.language_confidence_floor
-        ):
-            classified = await _classify_language(context, settings, llm_client)
-            if classified is not None:
-                detection = classified
-                context.steps[-1] = {
-                    "station": "language",
-                    "language": detection.language.value,
-                    "confidence": detection.confidence,
-                    "classifier": True,
-                }
-    extraction: IntentExtraction | None = None
-    intent = "none"
-    outcome = "clarified"
-    reply = render_template("clarify", detection.language)
-    if contentless:
-        # Zero model calls on contentless text (EC-M-19): the pre-screen
-        # answer runs on the heuristic fallback chain alone.
-        context.steps.append(
-            {"station": "contentless_pre_screen", "result": "no_content"}
-        )
-        reply = render_template("polite-prompt", detection.language)
-    else:
-        with (
-            observe_stage("intent"),
-            observe_span(SpanName.LLM_INTENT, {"prompt_id": "intent-extractor"}),
-        ):
-            extraction = await _extract_intent(
-                llm_client, envelope.text_content, settings.deep_llm_timeout_s
-            )
-        if extraction is not None:
-            context.steps.append(
-                {
-                    "station": "intent",
-                    "intent": extraction.intent,
-                    "order_refs": extraction.order_refs,
-                }
-            )
-            reply, intent, outcome = await _route_intent(
-                connection,
-                settings,
-                envelope,
-                extraction,
-                detection.language,
-                llm_client,
-            )
-        else:
-            # Fail closed to the clarify template when the model path is
-            # down (EC-F-04, EC-L-07): never invent an intent.
-            context.steps.append(
-                {"station": "intent", "result": "extraction_failed_closed"}
-            )
-            reply = render_template("clarify", detection.language)
-    with observe_stage("guardrail_out"), observe_span(SpanName.GUARDRAIL_OUTPUT):
-        context.steps.append({"station": "guardrail_out", "verdict": "pass"})
-    if gap is not None:
-        context.steps.append(
-            {"station": "order", "result": "gap_processed", "gap": gap}
-        )
-    decision_id = await _persist_decision_and_audit(
-        connection,
-        repository,
-        context,
-        stored_event,
-        intent=intent,
-        language=detection.language,
-        language_confidence=detection.confidence,
-        outcome=outcome,
-        reply=reply,
-        advance_seq=True,
-        reset_seq=reset_seq,
-    )
-    return PipelineOutcome(
-        status="processed",
-        duplicate=False,
-        language=detection.language.value,
-        reply=reply,
-        decision_id=decision_reference(decision_id),
-    )

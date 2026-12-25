@@ -32,6 +32,28 @@ LIST_ORDERS_SQL = text(
     """
 )
 
+UPDATE_ORDER_STATUS_SQL = text(
+    """
+    UPDATE orders
+    SET status = :status
+    WHERE tenant_code = :tenant_code AND order_id = :order_id
+      AND phone_e164 = :phone_e164
+    RETURNING tenant_code, order_id, phone_e164, item, qty, total_bdt,
+              order_date, status, payment_method, address, quality_flags
+    """
+)
+
+UPDATE_ORDER_ADDRESS_SQL = text(
+    """
+    UPDATE orders
+    SET address = :address
+    WHERE tenant_code = :tenant_code AND order_id = :order_id
+      AND phone_e164 = :phone_e164
+    RETURNING tenant_code, order_id, phone_e164, item, qty, total_bdt,
+              order_date, status, payment_method, address, quality_flags
+    """
+)
+
 
 class OwnedOrder:
     """One order row the requesting identity owns, typed for the handler."""
@@ -99,3 +121,43 @@ class OrdersRepository:
             },
         )
         return [OwnedOrder(row) for row in rows.fetchall()]
+
+    async def update_status(
+        self,
+        tenant_code: str,
+        order_id: str,
+        phone_e164: str,
+        status: str,
+    ) -> OwnedOrder | None:
+        """Update one owned order status, returning None when out of scope."""
+        rows = await self._connection.execute(
+            UPDATE_ORDER_STATUS_SQL,
+            {
+                "tenant_code": tenant_code,
+                "order_id": order_id,
+                "phone_e164": phone_e164,
+                "status": status,
+            },
+        )
+        row = rows.first()
+        return None if row is None else OwnedOrder(row)
+
+    async def update_address(
+        self,
+        tenant_code: str,
+        order_id: str,
+        phone_e164: str,
+        address: str,
+    ) -> OwnedOrder | None:
+        """Update one owned order address, returning None when out of scope."""
+        rows = await self._connection.execute(
+            UPDATE_ORDER_ADDRESS_SQL,
+            {
+                "tenant_code": tenant_code,
+                "order_id": order_id,
+                "phone_e164": phone_e164,
+                "address": address,
+            },
+        )
+        row = rows.first()
+        return None if row is None else OwnedOrder(row)

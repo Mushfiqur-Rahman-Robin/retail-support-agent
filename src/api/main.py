@@ -35,7 +35,7 @@ from src.agents.supervisor import (
 from src.api.errors import ApiError, api_error_handler, error_response
 from src.api.page_routes import FRONTEND_ROOT, build_page_routes
 from src.api.policy_routes import build_policy_routes
-from src.api.schemas import WebhookEventIn, WebhookResponse
+from src.api.schemas import WebhookEventIn, WebhookReplyAction, WebhookResponse
 from src.api.staff_routes import build_staff_routes
 from src.cache import DedupMarker, SemanticCache, TokenBucketRateLimiter
 from src.composition import ApplicationRuntime, build_runtime, close_runtime
@@ -322,8 +322,10 @@ def _response_for(
         duplicate=outcome.duplicate,
         language=outcome.language,
         reply=outcome.reply,
-        actions=[],
-        policy_version=None,
+        actions=[
+            WebhookReplyAction.model_validate(action) for action in outcome.actions
+        ],
+        policy_version=outcome.policy_version,
         decision_id=outcome.decision_id,
     )
 
@@ -370,9 +372,10 @@ async def webhook(request: Request) -> JSONResponse:
         await apply_rate_limit(request, envelope.phone_e164, envelope.text_content)
         llm_client = request.app.state.llm_client
         dedup_marker: DedupMarker = request.app.state.dedup_marker
+        semantic_cache = request.app.state.semantic_cache
         try:
             outcome = await process_delivery(
-                engine, settings, envelope, llm_client, dedup_marker
+                engine, settings, envelope, llm_client, dedup_marker, semantic_cache
             )
         except UnknownTenantError:
             raise ApiError(

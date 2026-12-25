@@ -1,0 +1,1 @@
+Delivery takes {dhaka_days} days in Dhaka and {outside_days} days outside Dhaka. Tell me your delivery area for a precise estimate.

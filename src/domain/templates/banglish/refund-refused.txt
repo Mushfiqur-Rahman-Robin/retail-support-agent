@@ -1,0 +1,1 @@
+Order {order_id} er refund amader policy te cover kore na: {reason}.

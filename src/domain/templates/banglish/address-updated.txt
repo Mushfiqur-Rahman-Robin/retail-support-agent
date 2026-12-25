@@ -1,0 +1,1 @@
+Order {order_id} er delivery address update kora hoyeche: {address}.

@@ -1,0 +1,1 @@
+{window_sentence} The return window is counted from the order date because we do not have a delivery date on file.

@@ -5,9 +5,12 @@ Reply with JSON only, in this exact shape:
 {"intent": "<order_status|cancel|address_change|refund_request|handover|policy_question|none>",
  "order_refs": ["<order ids exactly as written in the message>"],
  "address": "<the new address if the intent is address_change, else null>",
- "claim": "<the damage or problem claim in the customer's words, else null>"}
+ "claim": "<the damage or problem claim in the customer's words, else null>",
+ "additional_intents": [{"intent": "<the other intents>", "order_refs": [], "address": null, "claim": null}]}
 
 Rules:
 - Copy order ids exactly as the customer wrote them.
+- If the message contains multiple distinct actionable requests joined by and, comma or ebong, keep the first in the top level fields and put each remaining request in additional_intents. Never drop an intent.
+- Use conversation facts for an unmistakable follow-up reference, but never guess a new order id.
 - If the message asks nothing actionable, intent is "none".
 - Never guess an order id, an amount, or a date.

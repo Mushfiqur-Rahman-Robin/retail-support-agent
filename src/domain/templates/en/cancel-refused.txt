@@ -1,0 +1,1 @@
+Order {order_id} ({item}) cannot be cancelled because its current status is {status}.

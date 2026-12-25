@@ -1,0 +1,1 @@
+Order {order_id} er delivery address agei ache: {address}.
