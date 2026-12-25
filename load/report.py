@@ -70,6 +70,17 @@ def _format_metrics(metrics: LocustMetrics | None) -> list[str]:
 
 def render_report(data: LoadReportData) -> str:
     """Render the deterministic markdown load test report."""
+    request_count = (
+        0 if data.webhook_metrics is None else data.webhook_metrics.request_count
+    )
+    duplicate_rate = (
+        max(0, request_count - data.accounting.total_events) / request_count
+        if request_count
+        else 0.0
+    )
+    out_of_order_rate = (
+        data.accounting.late_arrivals / request_count if request_count else 0.0
+    )
     lines = [
         "# Load Test Report",
         "",
@@ -122,6 +133,10 @@ def render_report(data: LoadReportData) -> str:
         f"- Events missing decisions: {data.accounting.missing_decisions}",
         f"- Events with extra decisions: {data.accounting.duplicate_decision_events}",
         f"- Late out-of-order arrivals: {data.accounting.late_arrivals}",
+        f"- Duplicate deliveries: {max(0, request_count - data.accounting.total_events)} "
+        f"({duplicate_rate * 100:.1f}% of requests, target 20.0%)",
+        f"- Late out-of-order arrivals: {data.accounting.late_arrivals} "
+        f"({out_of_order_rate * 100:.1f}% of requests, target 10.0%)",
         f"- Action requests created: {data.action_health.total_actions}",
         f"- Action outcomes: {data.action_health.by_status}",
         f"- Quiescence wait: {data.action_health.waited_seconds} s",
@@ -170,8 +185,8 @@ def render_report(data: LoadReportData) -> str:
         "",
         f"```bash\n{data.reproduction_command}\n```",
         "",
-        "- `load/locustfile.py` runs the fifty webhook users with 20 percent exact duplicate redeliveries and 10 percent late out-of-order sequences, plus the two approver race against the real staff API.",
-        "- Out-of-order load events use the FR-03 late arrival path (seq at or below the last processed seq) so the bounded reorder gap hold does not distort the normal path reply budget. The gap hold and window lapse are verified by the integration ordering tests.",
+        "- `load/locustfile.py` runs the fifty webhook users with a target mix of 20 percent exact duplicate redeliveries and 10 percent late out-of-order sequences (realized shares are measured above), plus the two approver race against the real staff API.",
+        "- Out-of-order load events reuse the last processed seq with an older sent_at so the FR-03 late arrival path runs and neither the seq reset nor the 30 second gap hold distorts the normal path reply budget. The gap hold and window lapse are verified by the integration ordering tests.",
         "- The runner provisions run scoped synthetic orders directly in the datastore before Locust starts and removes them after the report (ED-44 pattern), so repeated runs stay isolated from the seed.",
         "- The provider mock is the unmodified bundled mock, so its random 429, 500 and slow responses exercise the real retry and reconciliation path.",
         "- Invariants read the database and the mock provider ledger over HTTP after the worker drains. No invariant is inferred from Locust client statistics alone.",

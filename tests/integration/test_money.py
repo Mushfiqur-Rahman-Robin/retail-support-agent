@@ -3,7 +3,7 @@
 import asyncio
 import uuid
 from collections.abc import Iterator
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, cast
 
 import pytest
@@ -22,6 +22,7 @@ from src.infrastructure.payments_adapter import (
     PaymentProviderError,
 )
 from src.workers import (
+    finish_outbox_job,
     process_refund_action,
     run_outbox_once,
     run_outbox_prune,
@@ -428,6 +429,7 @@ class TestRefundRequestFlow:
             total=6800,
             status="delivered",
             payment="bkash",
+            order_date=datetime.now(UTC).date(),
         )
         _script_refund(offline_llm, order_id, "refund 50000 partial")
         body = _post(
@@ -480,7 +482,7 @@ class TestRefundRequestFlow:
             total=1300,
             status="delivered",
             payment="cod",
-            order_date=date(2026, 12, 20),
+            order_date=datetime.now(UTC).date(),
         )
         quote = _submit_refund(
             client,
@@ -594,7 +596,7 @@ class TestRefundRequestFlow:
             total=2500,
             status="delivered",
             payment="cod",
-            order_date=date(2026, 12, 20),
+            order_date=datetime.now(UTC).date(),
         )
         body = _submit_refund(
             client,
@@ -606,8 +608,36 @@ class TestRefundRequestFlow:
             claim="damaged honey",
             message=f"please refund order {order_id}, it is damaged",
         )
-        # 2026-12-21 report date vs 2026-12-20 order date is within 24 hours.
         assert str(_actions(body)[0]["status"]) == "pending_approval"
+
+    def test_backdated_sent_at_cannot_bypass_greenleaf_damage_window(
+        self, client: TestClient, offline_llm: OfflineLlmClient
+    ) -> None:
+        order_date = datetime.now(UTC).date() - timedelta(days=3)
+        tenant, phone, order_id = _create_order(
+            tenant="greenleaf",
+            item="Honey 500g",
+            total=2500,
+            status="delivered",
+            payment="cod",
+            order_date=order_date,
+        )
+        _script_refund(offline_llm, order_id, "damaged honey")
+        backdated_sent_at = f"{order_date.isoformat()}T10:00:00+00:00"
+        body = _post(
+            client,
+            _event(
+                "mny-backdated-sent-at",
+                tenant,
+                phone,
+                1,
+                f"please refund order {order_id}, damaged honey",
+                sent_at=backdated_sent_at,
+            ),
+        )
+        assert str(body["actions"]) == "[]"
+        assert "24 hours" in str(body["reply"]).lower()
+        assert _latest_request(order_id) == {}
 
     def test_quarantined_order_refund_fails_closed(
         self, client: TestClient, offline_llm: OfflineLlmClient
@@ -763,6 +793,91 @@ class TestRefundWorker:
         }
         assert len(gateway.refund_calls) == 3
 
+    def test_worker_unknown_reconciliation_is_bounded_then_held(
+        self, client: TestClient, offline_llm: OfflineLlmClient
+    ) -> None:
+        _tenant, _phone, order_id = _prepare_auto_refund(
+            client, offline_llm, total=1500
+        )
+        action = _latest_request(order_id)
+        gateway = FakeGateway(
+            [PaymentCallResult(outcome="unknown_timeout", latency_ms=1)],
+            ledger_error=True,
+        )
+
+        async def run_once() -> str:
+            engine = await _engine()
+            try:
+                return await process_refund_action(
+                    engine,
+                    get_settings(),
+                    gateway,
+                    str(action["id"]),
+                    worker_id="test-worker",
+                )
+            finally:
+                await engine.dispose()
+
+        assert asyncio.run(run_once()) == "provider_unknown"
+        first = _latest_request(order_id)
+        assert first["status"] == "provider_unknown"
+        assert first["attempts"] == 2
+        assert asyncio.run(run_once()) == "failed"
+        final = _latest_request(order_id)
+        assert final["status"] == "failed"
+        assert final["attempts"] == 3
+        held = _query(
+            "SELECT payload::text FROM audit_events WHERE action_request_id = CAST(:aid AS uuid) "
+            "AND action = 'refund_held_for_staff'",
+            {"aid": action["id"]},
+        )
+        assert held and "unknown_reconciliation_exhausted" in str(held[0][0])
+
+        async def sweep() -> int:
+            engine = await _engine()
+            try:
+                return await run_recovery_sweep(engine, get_settings())
+            finally:
+                await engine.dispose()
+
+        assert asyncio.run(sweep()) == 0
+
+    def test_outbox_finish_requires_current_claim_owner(
+        self, client: TestClient, offline_llm: OfflineLlmClient
+    ) -> None:
+        _tenant, _phone, order_id = _prepare_auto_refund(
+            client, offline_llm, total=1500
+        )
+        action = _latest_request(order_id)
+        outbox = _outbox_for(str(action["id"]))
+        assert outbox
+        job_id = int(outbox[0]["id"])
+        _query(
+            "UPDATE outbox SET status = 'claimed', claimed_by = 'worker-b', "
+            "claim_expires_at = now() + interval '1 minute' WHERE id = :job_id",
+            {"job_id": job_id},
+        )
+
+        async def finish(worker: str) -> None:
+            engine = await _engine()
+            try:
+                await finish_outbox_job(engine, job_id, worker)
+            finally:
+                await engine.dispose()
+
+        asyncio.run(finish("worker-a"))
+        still_claimed = _query(
+            "SELECT status::text, claimed_by FROM outbox WHERE id = :job_id",
+            {"job_id": job_id},
+        )
+        assert still_claimed == [("claimed", "worker-b")]
+        asyncio.run(finish("worker-b"))
+        done = _query(
+            "SELECT status::text FROM outbox WHERE id = :job_id",
+            {"job_id": job_id},
+        )
+        assert done == [("done",)]
+
     def test_worker_500_once_then_success_with_same_key(
         self,
         client: TestClient,
@@ -814,7 +929,11 @@ class TestRefundWorker:
         _run_worker(gateway)
         assert _latest_request(order_id)["status"] == "succeeded"
         calls = _provider_calls(str(action["id"]))
-        assert [call["outcome"] for call in calls] == ["unknown_timeout"]
+        assert [call["outcome"] for call in calls] == ["unknown_timeout", "success"]
+        assert calls[-1]["refund_id"] == "rf-ledger"
+        assert {call["idempotency_key"] for call in calls} == {
+            action["idempotency_key"]
+        }
         assert len(gateway.refund_calls) == 1
         assert len(gateway.ledger_calls) == 1
         audits = _query(

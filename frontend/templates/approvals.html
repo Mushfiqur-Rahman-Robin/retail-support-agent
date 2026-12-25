@@ -38,4 +38,36 @@
   {% endif %}
   <p id="decision-status" class="muted" role="status"></p>
 </section>
+{% if failed_items %}
+<section class="card">
+  <h2>Failed refunds held for staff</h2>
+  <p class="muted">Requeue starts a new run of the same request with the same idempotency key.</p>
+  <table class="table">
+    <thead>
+      <tr>
+        <th>Order</th>
+        <th>Customer</th>
+        <th>Amount BDT</th>
+        <th>Reason</th>
+        <th>Action</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for item in failed_items %}
+      <tr data-action-id="{{ item.id }}">
+        <td><strong>{{ item.order_id }}</strong><br><span class="muted">{{ item.item }}</span></td>
+        <td>{{ item.customer_phone_e164 }}</td>
+        <td>{{ item.amount_bdt }}</td>
+        <td>{{ item.reason }}</td>
+        <td class="actions">
+          <input type="text" placeholder="Optional requeue note" class="note" maxlength="500">
+          <button type="button" class="requeue" data-id="{{ item.id }}">Requeue</button>
+          <a href="/api/v1/refunds/{{ item.id }}/provenance">Provenance</a>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
 {% endblock %}

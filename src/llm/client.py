@@ -216,24 +216,22 @@ class LlmClient:
     ) -> CompletionResult:
         """Run primary then fallback, then fail typed (FR-18)."""
         seam = current_failure_seam()
-        if seam is not None and seam in {
-            FailureSeam.LLM_PRIMARY_DOWN,
-            FailureSeam.LLM_ALL_DOWN,
-        }:
+        if seam is FailureSeam.LLM_ALL_DOWN:
             raise AllProvidersDownError(
                 f"failure seam {seam.value} active for {prompt.prompt_id}"
             )
-        try:
-            return await self._complete_on(
-                self._primary,
-                prompt,
-                messages,
-                max_output_tokens,
-                timeout_s,
-                output_schema,
-            )
-        except (ProviderError, ProviderTimeoutError):
-            pass
+        if seam is not FailureSeam.LLM_PRIMARY_DOWN:
+            try:
+                return await self._complete_on(
+                    self._primary,
+                    prompt,
+                    messages,
+                    max_output_tokens,
+                    timeout_s,
+                    output_schema,
+                )
+            except (ProviderError, ProviderTimeoutError):
+                pass
         try:
             return await self._complete_on(
                 self._fallback,

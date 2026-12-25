@@ -16,7 +16,7 @@ import os
 import random
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
@@ -34,6 +34,17 @@ OUT_OF_ORDER_PROBABILITY: float = 0.10
 
 SESSION_REQUEST_COUNT: int = 4
 """Requests per conversation session keeps each phone below burst of five."""
+
+NON_FIRST_PROBABILITY: float = 1.0 - (1.0 / SESSION_REQUEST_COUNT)
+"""Share of requests that can be duplicate or out of order after request one."""
+
+DUPLICATE_NON_FIRST_PROBABILITY: float = DUPLICATE_PROBABILITY / NON_FIRST_PROBABILITY
+"""Duplicate probability on requests after the first normal event."""
+
+OUT_OF_ORDER_NON_FIRST_PROBABILITY: float = (
+    OUT_OF_ORDER_PROBABILITY / NON_FIRST_PROBABILITY
+)
+"""Late out-of-order probability on requests after the first normal event."""
 
 STATUS_QUERY_PROBABILITY: float = 0.70
 """Share of normal status fixtures sent as natural language, not the bare id."""
@@ -93,6 +104,7 @@ class _ConversationState:
     requests_sent: int
     pending_confirmation: bool
     refund_requested: bool
+    first_sent_at: datetime | None
 
 
 def _new_conversation() -> _ConversationState:
@@ -106,6 +118,7 @@ def _new_conversation() -> _ConversationState:
         requests_sent=0,
         pending_confirmation=False,
         refund_requested=False,
+        first_sent_at=None,
     )
 
 
@@ -152,41 +165,49 @@ class WebhookUser(HttpUser):
         session = self.session
         if session.pending_confirmation:
             session.seq += 1
+            now = datetime.now(UTC)
+            if session.first_sent_at is None:
+                session.first_sent_at = now
             payload = {
                 "event_id": f"{session.prefix}{uuid.uuid4().hex[:16]}",
                 "tenant": session.fixture["tenant_code"],
                 "from": session.fixture["phone_e164"],
                 "seq": session.seq,
-                "sent_at": _now(),
+                "sent_at": now.isoformat(),
                 "text": "yes",
             }
             session.last_payload = payload
             return payload, "normal"
         roll = random.random()  # noqa: S311 - traffic mix, not cryptography
-        if session.last_payload is not None and roll < DUPLICATE_PROBABILITY:
-            return dict(session.last_payload), "duplicate"
-        if (
-            session.last_payload is not None
-            and session.seq >= 2
-            and roll < DUPLICATE_PROBABILITY + OUT_OF_ORDER_PROBABILITY
-        ):
-            payload = {
-                "event_id": f"{session.prefix}{uuid.uuid4().hex[:16]}",
-                "tenant": session.fixture["tenant_code"],
-                "from": session.fixture["phone_e164"],
-                "seq": session.seq - 1,
-                "sent_at": _now(),
-                "text": _status_text(str(session.fixture["order_id"])),
-            }
-            session.last_payload = payload
-            return payload, "out_of_order"
+        if session.requests_sent >= 1:
+            if roll < DUPLICATE_NON_FIRST_PROBABILITY:
+                if session.last_payload is not None:
+                    return dict(session.last_payload), "duplicate"
+            elif (
+                roll
+                < DUPLICATE_NON_FIRST_PROBABILITY + OUT_OF_ORDER_NON_FIRST_PROBABILITY
+            ):
+                first_sent_at = session.first_sent_at or datetime.now(UTC)
+                payload = {
+                    "event_id": f"{session.prefix}{uuid.uuid4().hex[:16]}",
+                    "tenant": session.fixture["tenant_code"],
+                    "from": session.fixture["phone_e164"],
+                    "seq": session.seq,
+                    "sent_at": (first_sent_at - timedelta(seconds=1)).isoformat(),
+                    "text": _status_text(str(session.fixture["order_id"])),
+                }
+                session.last_payload = payload
+                return payload, "out_of_order"
         session.seq += 1
+        now = datetime.now(UTC)
+        if session.first_sent_at is None:
+            session.first_sent_at = now
         payload = {
             "event_id": f"{session.prefix}{uuid.uuid4().hex[:16]}",
             "tenant": session.fixture["tenant_code"],
             "from": session.fixture["phone_e164"],
             "seq": session.seq,
-            "sent_at": _now(),
+            "sent_at": now.isoformat(),
             "text": _normal_text(session),
         }
         session.last_payload = payload

@@ -64,8 +64,11 @@ jobs:
           DEPLOY_PATH: ${{ vars.DEPLOY_PATH }}
         run: |
           path="${DEPLOY_PATH:-/opt/retail-support-agent}"
+          previous="$(ssh -i ~/.ssh/id_ed25519 -o BatchMode=yes "$VPS_USER@$VPS_HOST" \
+            "docker inspect rsa-prod-app --format '{{index .Config.Labels \"org.opencontainers.image.revision\"}}' 2>/dev/null || true" | tr -d '\r\n')"
+          echo "previous_tag=$previous" >> "$GITHUB_OUTPUT"
           ssh -i ~/.ssh/id_ed25519 -o BatchMode=yes "$VPS_USER@$VPS_HOST" \
-            "cd '$path' && IMAGE_TAG='$IMAGE_TAG' bash deploy/deploy.sh"
+            "cd '$path' && IMAGE_TAG='$IMAGE_TAG' DEPLOY_PATH='$path' bash deploy/deploy.sh"
       - name: Verify health and revision
         id: verify
         env:
@@ -80,13 +83,21 @@ jobs:
           if [ -n "$LIVE_URL" ]; then
             curl -fsS "${LIVE_URL%/}/health" | grep -F "$short"
           fi
-      - name: Automatic rollback on failure
-        if: failure()
+      - name: Confirm automatic rollback on failure
+        if: failure() && steps.deploy.outputs.previous_tag != ''
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
           DEPLOY_PATH: ${{ vars.DEPLOY_PATH }}
+          PREVIOUS_TAG: ${{ steps.deploy.outputs.previous_tag }}
         run: |
           path="${DEPLOY_PATH:-/opt/retail-support-agent}"
-          ssh -i ~/.ssh/id_ed25519 -o BatchMode=yes "$VPS_USER@$VPS_HOST" \
-            "cd '$path' && bash deploy/rollback.sh"
+          short="${PREVIOUS_TAG:0:7}"
+          if ssh -i ~/.ssh/id_ed25519 -o BatchMode=yes "$VPS_USER@$VPS_HOST" \
+            "curl -fsS http://127.0.0.1:18000/health | grep -F '$short'"; then
+            echo "Previous tag is healthy after automatic rollback"
+          else
+            echo "Automatic rollback did not restore the previous tag; explicit redeploy"
+            ssh -i ~/.ssh/id_ed25519 -o BatchMode=yes "$VPS_USER@$VPS_HOST" \
+              "cd '$path' && IMAGE_TAG='$PREVIOUS_TAG' DEPLOY_PATH='$path' bash deploy/deploy.sh"
+          fi

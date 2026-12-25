@@ -2,17 +2,22 @@
 
 import asyncio
 import time
+import uuid
 
 import pytest
 from fastapi.testclient import TestClient
 
+from src.agents.intent import IntentExtraction
 from src.api.main import create_app
+from src.cache import SemanticCache
 from src.config import get_settings
 from src.domain.ports import (
     ChatMessage,
     CompletionResult,
+    EmbeddingResult,
     OutputModelT,
 )
+from src.infrastructure.redis_client import build_redis_client
 from tests.integration.conftest import OfflineLlmClient
 from tests.integration.test_actions import _create_order, _fresh_phone
 
@@ -99,6 +104,58 @@ def test_slow_model_call_past_budget_returns_deterministic_reply(
         assert body["status"] == "processed"
         assert body["reply"]
         assert body["language"] == "en"
+        assert elapsed < 2.5
+    finally:
+        get_settings.cache_clear()
+
+
+class _SlowEmbeddings:
+    """Embedding port slower than the reply latency budget."""
+
+    async def embed(self, texts: tuple[str, ...]) -> EmbeddingResult:
+        _ = texts
+        await asyncio.sleep(3.0)
+        raise AssertionError("slow embedding call must be cancelled by the budget")
+
+
+def test_slow_embedding_call_respects_reply_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("REPLY_LATENCY_BUDGET_S", "1")
+    get_settings.cache_clear()
+    try:
+        settings = get_settings()
+        offline = OfflineLlmClient()
+        offline.structured_results.append(
+            IntentExtraction(intent="policy_question", order_refs=[])
+        )
+        redis_client = build_redis_client(settings)
+        cache = SemanticCache(
+            redis_client,
+            settings,
+            _SlowEmbeddings(),
+        )
+        application = create_app()
+        with TestClient(application) as client:
+            application.state.llm_client = offline
+            application.state.semantic_cache = cache
+            started = time.monotonic()
+            response = client.post(
+                "/webhook",
+                json={
+                    "event_id": f"redexec-{uuid.uuid4().hex[:12]}",
+                    "tenant": "aurora",
+                    "from": _fresh_phone(),
+                    "seq": 1,
+                    "sent_at": "2026-12-25T10:00:00+06:00",
+                    "text": "What is the delivery time for Dhaka?",
+                },
+            )
+            elapsed = time.monotonic() - started
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["status"] == "processed"
+        assert body["reply"]
         assert elapsed < 2.5
     finally:
         get_settings.cache_clear()

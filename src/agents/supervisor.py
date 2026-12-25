@@ -15,6 +15,7 @@ recorded in the decision steps.
 """
 
 import asyncio
+import time
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Literal
@@ -150,6 +151,13 @@ class PipelineContext:
         default_factory=lambda: list[dict[str, object]]()
     )
     detection: LanguageDetection | None = None
+    started_at: float = field(default_factory=time.monotonic)
+
+
+def remaining_reply_budget(context: PipelineContext, settings: Settings) -> float:
+    """Return seconds left in the message reply latency budget."""
+    elapsed = time.monotonic() - context.started_at
+    return max(0.0, float(settings.reply_latency_budget_s) - elapsed)
 
 
 def decision_reference(decision_id: int) -> str:
@@ -842,6 +850,7 @@ async def _extract_intent(
 
 async def _route_single_intent(
     connection: AsyncConnection,
+    context: PipelineContext,
     settings: Settings,
     envelope: WebhookEnvelope,
     stored_event: StoredEvent,
@@ -948,6 +957,7 @@ async def _route_single_intent(
                     policy_version_id=policy_facts.policy_version_id,
                     question=envelope.text_content,
                     language=language.value,
+                    timeout_s=remaining_reply_budget(context, settings),
                 )
                 if hit is not None:
                     telemetry = get_current_telemetry()
@@ -993,7 +1003,7 @@ async def _route_single_intent(
                     text=envelope.text_content,
                     claim=item.claim,
                     event_db_id=stored_event.id,
-                    report_date=envelope.sent_at.date(),
+                    report_date=decision_date,
                     decision_date=decision_date,
                     settings=settings,
                 )
@@ -1635,6 +1645,7 @@ async def _run_stations_and_commit(
                     outcomes.append(
                         await _route_single_intent(
                             connection,
+                            context,
                             settings,
                             envelope,
                             stored_event,
@@ -1697,6 +1708,7 @@ async def _run_stations_and_commit(
                 question=envelope.text_content,
                 language=detection.language.value,
                 reply=reply,
+                timeout_s=remaining_reply_budget(context, settings),
             )
     if gap is not None:
         context.steps.append(

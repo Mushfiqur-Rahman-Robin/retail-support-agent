@@ -375,6 +375,9 @@ if [[ "$PY_PROJECT" -eq 1 ]]; then
   else
     report SKIP "[test-runner] no test files yet (documentation phase)"
   fi
+  if file_exists tests/shell/test_deploy_rollback.sh; then
+    if bash tests/shell/test_deploy_rollback.sh >/dev/null 2>&1; then report PASS "[deployment] deploy health failure rollback path"; else report FAIL "[deployment] deploy health failure rollback path" "(run: bash tests/shell/test_deploy_rollback.sh)"; fi
+  fi
   if command -v pip-audit >/dev/null 2>&1 && file_exists requirements.txt; then
     # --no-deps --disable-pip audits the locked pins portably: the default -r
     # mode needs ensurepip, which uv-managed Pythons do not ship. CI runs the

@@ -67,6 +67,18 @@ RACE_RUN_TIME_SECONDS: int = 8
 LOCUST_STOP_TIMEOUT_GRACE_SECONDS: int = 120
 """Extra time allowed after the configured run time before killing Locust."""
 
+MIX_TARGET_DUPLICATE_RATE: float = 0.20
+"""Target duplicate delivery share from SPEC Section 17."""
+
+MIX_TARGET_OUT_OF_ORDER_RATE: float = 0.10
+"""Target late out-of-order arrival share from SPEC Section 17."""
+
+MIX_TOLERANCE: float = 0.04
+"""Absolute tolerance for realized random traffic mix in a five minute run."""
+
+LATENCY_TAIL_GRACE_MS: int = 2000
+"""Allowed p99 grace above the reply budget before flagging a gap hold tail."""
+
 
 @dataclass(frozen=True)
 class RunnerOptions:
@@ -350,6 +362,43 @@ def _build_invariants(
             )
         if webhook_metrics.request_count == 0:
             failures.append("locust webhook run sent zero requests")
+        else:
+            request_count = webhook_metrics.request_count
+            duplicate_deliveries = max(0, request_count - accounting.total_events)
+            duplicate_rate = duplicate_deliveries / request_count
+            out_of_order_rate = accounting.late_arrivals / request_count
+            mix_ok = (
+                abs(duplicate_rate - MIX_TARGET_DUPLICATE_RATE) <= MIX_TOLERANCE
+                and abs(out_of_order_rate - MIX_TARGET_OUT_OF_ORDER_RATE)
+                <= MIX_TOLERANCE
+            )
+            invariants.append(
+                InvariantResult(
+                    "Load mix target",
+                    mix_ok,
+                    f"{duplicate_rate * 100:.1f}% duplicate deliveries, "
+                    f"{out_of_order_rate * 100:.1f}% late out-of-order "
+                    "(targets 20% and 10%)",
+                )
+            )
+            if not mix_ok:
+                failures.append(
+                    f"load mix: {duplicate_rate * 100:.1f}% duplicates, "
+                    f"{out_of_order_rate * 100:.1f}% out of order"
+                )
+            p99_limit_ms = budget_ms + LATENCY_TAIL_GRACE_MS
+            tail_ok = webhook_metrics.p99_ms <= p99_limit_ms
+            invariants.append(
+                InvariantResult(
+                    "Reply tail inside budget",
+                    tail_ok,
+                    f"p99 {webhook_metrics.p99_ms:.1f} ms <= {p99_limit_ms:.0f} ms",
+                )
+            )
+            if not tail_ok:
+                failures.append(
+                    f"latency p99 {webhook_metrics.p99_ms:.1f} ms above {p99_limit_ms:.0f} ms"
+                )
     if race_result.return_code != 0:
         failures.append(
             f"locust race run exited with code {race_result.return_code}: "

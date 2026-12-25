@@ -7,6 +7,7 @@ or conversation state is never cached (EC-Y-19). Every Redis or embedding
 failure degrades to a cache miss and never breaks the reply path.
 """
 
+import asyncio
 import hashlib
 import json
 import math
@@ -19,7 +20,7 @@ import redis.asyncio as redis
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.config import Settings
-from src.domain.ports import EmbeddingPort
+from src.domain.ports import EmbeddingPort, EmbeddingResult
 from src.observability import get_logger
 
 logger = get_logger(__name__)
@@ -192,6 +193,38 @@ class SemanticCache:
         ]
         return f"{self.namespace(tenant_code, policy_version_id)}:{digest}"
 
+    async def _embed(
+        self,
+        question: str,
+        tenant_code: str,
+        operation: str,
+        timeout_s: float | None,
+    ) -> EmbeddingResult | None:
+        """Embed one cache question within the optional reply budget."""
+        if self._embeddings is None:
+            return None
+        if timeout_s is not None and timeout_s <= 0:
+            logger.warning(
+                "cache.embedding_failed",
+                tenant=tenant_code,
+                operation=operation,
+                error_type="BudgetExhausted",
+            )
+            return None
+        try:
+            if timeout_s is None:
+                return await self._embeddings.embed((question,))
+            async with asyncio.timeout(timeout_s):
+                return await self._embeddings.embed((question,))
+        except Exception as error:  # noqa: BLE001 - embedding failure degrades
+            logger.warning(
+                "cache.embedding_failed",
+                tenant=tenant_code,
+                operation=operation,
+                error_type=type(error).__name__,
+            )
+            return None
+
     async def lookup(
         self,
         *,
@@ -199,23 +232,15 @@ class SemanticCache:
         policy_version_id: int,
         question: str,
         language: str,
+        timeout_s: float | None = None,
     ) -> SemanticCacheHit | None:
         """Find the most similar generic answer above the threshold."""
         if self._bypass or self._redis is None or self._embeddings is None:
             return None
         if not is_cacheable_generic_answer(question, question):
             return None
-        try:
-            result = await self._embeddings.embed((question,))
-        except Exception as error:  # noqa: BLE001 - embedding failure degrades
-            logger.warning(
-                "cache.embedding_failed",
-                tenant=tenant_code,
-                operation="lookup",
-                error_type=type(error).__name__,
-            )
-            return None
-        if not result.vectors:
+        result = await self._embed(question, tenant_code, "lookup", timeout_s)
+        if result is None or not result.vectors:
             return None
         query_vector = result.vectors[0]
         index_key = self.namespace_index_key(tenant_code, policy_version_id)
@@ -266,23 +291,15 @@ class SemanticCache:
         question: str,
         language: str,
         reply: str,
+        timeout_s: float | None = None,
     ) -> bool:
         """Embed and store one generic answer under the tenant namespace."""
         if self._bypass or self._redis is None or self._embeddings is None:
             return False
         if not is_cacheable_generic_answer(question, reply):
             return False
-        try:
-            result = await self._embeddings.embed((question,))
-        except Exception as error:  # noqa: BLE001 - embedding failure degrades
-            logger.warning(
-                "cache.embedding_failed",
-                tenant=tenant_code,
-                operation="store",
-                error_type=type(error).__name__,
-            )
-            return False
-        if not result.vectors:
+        result = await self._embed(question, tenant_code, "store", timeout_s)
+        if result is None or not result.vectors:
             return False
         now = time.time()
         entry = CacheEntry(

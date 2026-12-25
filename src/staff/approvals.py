@@ -79,6 +79,20 @@ class ApprovalDecision(BaseModel):
     decided_at: datetime
 
 
+class RefundRequeueResult(BaseModel):
+    """The response of one staff requeue of a failed refund request."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: str
+    status: str
+    attempts: int
+    staff_username: str
+    order_id: str
+    amount_bdt: int
+    requeued_at: datetime
+
+
 def _parse_action_id(raw_id: str) -> str | None:
     """Return the canonical uuid string or None for an invalid id."""
     try:
@@ -281,3 +295,96 @@ async def _apply_decision(
         customer_phone_e164=request.customer_phone_e164,
         decided_at=decided_at,
     )
+
+
+async def requeue_refund(
+    engine: AsyncEngine,
+    principal: StaffPrincipal,
+    action_request_id: str,
+    *,
+    note: str = "",
+) -> RefundRequeueResult:
+    """Staff requeue of a failed refund: new run, same request and key."""
+    canonical_id = _parse_action_id(action_request_id)
+    if canonical_id is None:
+        async with engine.begin() as connection:
+            await AuditRepository(connection).record(
+                actor_type="staff",
+                actor_id=principal.username,
+                action="refund_requeue_not_found",
+                tenant_code=principal.tenant_code,
+                payload={"action_request_id": action_request_id[:128]},
+            )
+        raise ApprovalNotFoundError(action_request_id)
+    outcome: RefundRequeueResult | None = None
+    failure: StaffServiceError | None = None
+    async with engine.begin() as connection:
+        repository = ActionRepository(connection)
+        audit = AuditRepository(connection)
+        request = await repository.get_action_request_for_update(
+            canonical_id, tenant_code=principal.tenant_code
+        )
+        if request is None:
+            await audit.record(
+                actor_type="staff",
+                actor_id=principal.username,
+                action="refund_requeue_not_found",
+                tenant_code=principal.tenant_code,
+                payload={"action_request_id": canonical_id},
+            )
+            failure = ApprovalNotFoundError(canonical_id)
+        elif request.status != "failed":
+            reason = f"request is {request.status}: only failed refunds can be requeued"
+            await audit.record(
+                actor_type="staff",
+                actor_id=principal.username,
+                action="refund_requeue_conflict",
+                tenant_code=request.tenant_code,
+                action_request_id=request.id,
+                payload={"current_status": request.status, "reason": reason},
+            )
+            failure = StaleDecisionError(current_status=request.status, reason=reason)
+        else:
+            await repository.update_provider_state(
+                request.id,
+                status="provider_pending",
+                attempts=0,
+                next_retry_at=None,
+            )
+            await repository.enqueue_outbox(
+                "refund_execute", {"action_request_id": request.id}
+            )
+            await audit.record(
+                actor_type="staff",
+                actor_id=principal.username,
+                action="refund_requeued",
+                tenant_code=request.tenant_code,
+                action_request_id=request.id,
+                payload={
+                    "previous_status": request.status,
+                    "note": note,
+                    "idempotency_key": request.idempotency_key,
+                },
+            )
+            await audit.record(
+                actor_type="staff",
+                actor_id=principal.username,
+                action="refund_transition",
+                tenant_code=request.tenant_code,
+                action_request_id=request.id,
+                payload={"from": request.status, "to": "provider_pending"},
+            )
+            outcome = RefundRequeueResult(
+                id=request.id,
+                status="provider_pending",
+                attempts=0,
+                staff_username=principal.username,
+                order_id=request.order_id,
+                amount_bdt=request.amount_bdt,
+                requeued_at=datetime.now(UTC),
+            )
+    if failure is not None:
+        raise failure
+    if outcome is None:
+        raise RuntimeError("refund requeue produced no outcome")
+    return outcome

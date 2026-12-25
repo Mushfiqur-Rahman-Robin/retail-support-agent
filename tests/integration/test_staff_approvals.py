@@ -206,6 +206,95 @@ class TestStaffAuthentication:
         assert reused.status_code == 401
 
 
+class TestRefundRequeue:
+    def test_requeue_failed_refund_reuses_same_request_and_key(
+        self, staff_client: TestClient
+    ) -> None:
+        action_id = _insert_event_and_request(status="failed")
+        before = _query(
+            "SELECT idempotency_key FROM action_requests WHERE id = CAST(:aid AS uuid)",
+            {"aid": action_id},
+        )
+        token = _login(staff_client, "amina")
+        response = staff_client.post(
+            f"/api/v1/approvals/{action_id}/requeue",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"note": "provider recovered"},
+        )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["status"] == "provider_pending"
+        assert body["attempts"] == 0
+        after = _query(
+            "SELECT status::text, attempts, idempotency_key FROM action_requests "
+            "WHERE id = CAST(:aid AS uuid)",
+            {"aid": action_id},
+        )
+        assert after == [("provider_pending", 0, before[0][0])]
+        outbox = _query(
+            "SELECT topic::text, payload->>'action_request_id' FROM outbox "
+            "WHERE payload->>'action_request_id' = :aid",
+            {"aid": action_id},
+        )
+        assert outbox == [("refund_execute", action_id)]
+        audits = _query(
+            "SELECT action FROM audit_events WHERE action_request_id = CAST(:aid AS uuid)",
+            {"aid": action_id},
+        )
+        actions = {str(row[0]) for row in audits}
+        assert "refund_requeued" in actions
+        assert "refund_transition" in actions
+
+    def test_requeue_non_failed_refund_returns_conflict_stale(
+        self, staff_client: TestClient
+    ) -> None:
+        action_id = _insert_event_and_request(status="pending_approval")
+        token = _login(staff_client, "amina")
+        response = staff_client.post(
+            f"/api/v1/approvals/{action_id}/requeue",
+            headers={"Authorization": f"Bearer {token}"},
+            json={},
+        )
+        assert response.status_code == 409
+        assert response.json()["error"] == "conflict_stale"
+
+
+class TestStaffProvisioningTenantScope:
+    def test_startup_sync_stores_configured_tenant_code(
+        self, staff_client: TestClient
+    ) -> None:
+        rows = _query(
+            "SELECT tenant_code FROM staff_users WHERE username = :username",
+            {"username": "amina"},
+        )
+        assert rows == [("aurora",)]
+
+
+class TestRequestValidationEnvelope:
+    def test_malformed_login_returns_stable_validation_envelope(
+        self, staff_client: TestClient
+    ) -> None:
+        response = staff_client.post(
+            "/api/v1/staff/session", json={"username": "amina"}
+        )
+        assert response.status_code == 400
+        body = response.json()
+        assert body["error"] == "validation_failed"
+        assert body["details"]
+
+    def test_malformed_approval_note_returns_stable_validation_envelope(
+        self, staff_client: TestClient
+    ) -> None:
+        token = _login(staff_client)
+        response = staff_client.post(
+            "/api/v1/approvals/00000000-0000-0000-0000-000000000000/approve",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"note": "x" * 501},
+        )
+        assert response.status_code == 400
+        assert response.json()["error"] == "validation_failed"
+
+
 class TestRoleGates:
     def test_staff_routes_require_session(self, staff_client: TestClient) -> None:
         assert staff_client.get("/api/v1/approvals").status_code == 401

@@ -58,6 +58,7 @@ def build_page_routes() -> APIRouter:
             return _page_error(request, error.status_code, error.code, str(error))
         engine = request.app.state.engine
         items = await list_approval_queue(engine, principal, "pending")
+        failed_items = await list_approval_queue(engine, principal, "failed")
         return templates.TemplateResponse(
             request=request,
             name="approvals.html",
@@ -66,6 +67,7 @@ def build_page_routes() -> APIRouter:
                 "revision": get_settings().app_revision,
                 "principal": principal,
                 "items": items,
+                "failed_items": failed_items,
             },
         )
 
@@ -82,7 +84,11 @@ def build_page_routes() -> APIRouter:
             window="24h",
             tenant_scope=principal.tenant_code,
         )
-        ingestion = await get_ingestion_reports(engine)
+        ingestion = (
+            await get_ingestion_reports(engine)
+            if principal.tenant_code is None
+            else None
+        )
         return templates.TemplateResponse(
             request=request,
             name="analytics.html",
@@ -91,7 +97,9 @@ def build_page_routes() -> APIRouter:
                 "revision": get_settings().app_revision,
                 "principal": principal,
                 "summary": summary.model_dump(mode="json"),
-                "ingestion": ingestion.model_dump(mode="json"),
+                "ingestion": (
+                    None if ingestion is None else ingestion.model_dump(mode="json")
+                ),
             },
         )
 

@@ -79,7 +79,9 @@
 
 <section class="card">
   <h2>Ingestion report</h2>
-  {% if ingestion.latest %}
+  {% if not ingestion %}
+  <p class="muted">Ingestion report is available to group scope staff.</p>
+  {% elif ingestion.latest %}
   <p>
     Run #{{ ingestion.latest.id }} · {{ ingestion.latest.filename }} ·
     fixed {{ ingestion.latest.fixed }} · rejected {{ ingestion.latest.rejected }} ·

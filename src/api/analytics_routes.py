@@ -76,8 +76,13 @@ def build_analytics_routes() -> APIRouter:
 
     @router.get("/ingestion/reports")
     async def ingestion_reports(request: Request) -> JSONResponse:
-        """Return the latest ingestion run with counts and row reasons."""
-        await authenticate_request(request, StaffRole.VIEWER)
+        """Return the latest global ingestion run for group scope staff only."""
+        principal = await authenticate_request(request, StaffRole.VIEWER)
+        if principal.tenant_code is not None:
+            raise ApiError(
+                "forbidden",
+                ["ingestion report is available to group scope staff only"],
+            )
         engine: AsyncEngine = request.app.state.engine
         report = await get_ingestion_reports(engine)
         return JSONResponse(content=report.model_dump(mode="json"))

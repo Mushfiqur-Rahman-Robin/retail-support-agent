@@ -19,6 +19,24 @@ async function submitLogin(event) {
   window.location.href = "/approvals";
 }
 
+async function requeueRefund(actionId) {
+  const row = document.querySelector(`tr[data-action-id="${actionId}"]`);
+  const note = row ? row.querySelector(".note").value : "";
+  const status = document.getElementById("decision-status");
+  const response = await fetch(`/api/v1/approvals/${actionId}/requeue`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ note }),
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    status.textContent = `${body.error || "request_failed"}: ${(body.details || []).join(", ")}`;
+    return;
+  }
+  status.textContent = `Request ${body.id} requeued with the same key.`;
+  if (row) row.remove();
+}
+
 async function decideApproval(actionId, decision) {
   const row = document.querySelector(`tr[data-action-id="${actionId}"]`);
   const note = row ? row.querySelector(".note").value : "";
@@ -112,6 +130,9 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   document.querySelectorAll("button.reject").forEach((button) => {
     button.addEventListener("click", () => decideApproval(button.dataset.id, "rejected"));
+  });
+  document.querySelectorAll("button.requeue").forEach((button) => {
+    button.addEventListener("click", () => requeueRefund(button.dataset.id));
   });
   const analyticsRoot = document.getElementById("analytics-root");
   if (analyticsRoot) {

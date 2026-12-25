@@ -49,6 +49,12 @@ def analytics_client(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
                 "password_hash": password_hash,
                 "tenant_code": "aurora",
             },
+            {
+                "username": "group_viewer",
+                "role": "viewer",
+                "active": True,
+                "password_hash": password_hash,
+            },
         ]
     )
     monkeypatch.setenv("STAFF_USERS_JSON", staff_json)
@@ -404,7 +410,7 @@ class TestIngestionReportsApi:
         asyncio.run(run_ingestion())
         unauth = analytics_client.get("/api/v1/ingestion/reports")
         assert unauth.status_code == 401
-        token = _login(analytics_client, "auditor")
+        token = _login(analytics_client, "group_viewer")
         response = analytics_client.get(
             "/api/v1/ingestion/reports",
             headers={"Authorization": f"Bearer {token}"},
@@ -425,6 +431,23 @@ class TestIngestionReportsApi:
             row["reason"] == "missing_status" for row in body["quarantined_rows"]
         )
         assert body["runs"]
+
+    def test_tenant_scoped_viewer_cannot_read_global_ingestion_report(
+        self, analytics_client: TestClient
+    ) -> None:
+        import asyncio
+
+        from src.cli.ingest import run_ingestion
+
+        asyncio.run(run_ingestion())
+        token = _login(analytics_client, "auditor")
+        response = analytics_client.get(
+            "/api/v1/ingestion/reports",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert response.status_code == 403
+        assert response.json()["error"] == "forbidden"
+        assert "bytes" not in response.text
 
 
 class TestProvenanceAndDecisionAudit:
@@ -569,7 +592,7 @@ class TestAnalyticsPage:
         asyncio.run(run_ingestion())
         unauth = analytics_client.get("/analytics")
         assert unauth.status_code == 401
-        token = _login(analytics_client, "auditor")
+        token = _login(analytics_client, "group_viewer")
         page = analytics_client.get(
             "/analytics", headers={"Authorization": f"Bearer {token}"}
         )
@@ -579,3 +602,11 @@ class TestAnalyticsPage:
         assert "Ingestion report" in text_body
         assert "Fixed changes" in text_body
         assert "185" in text_body
+        tenant_token = _login(analytics_client, "analyst")
+        tenant_page = analytics_client.get(
+            "/analytics", headers={"Authorization": f"Bearer {tenant_token}"}
+        )
+        assert tenant_page.status_code == 200
+        assert "Ingestion report is available to group scope staff." in tenant_page.text
+        assert "Fixed changes" not in tenant_page.text
+        assert "185" not in tenant_page.text

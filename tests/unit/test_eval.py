@@ -215,6 +215,35 @@ def test_post_event_tracks_replies_decisions_and_handles_non_json(
     assert evaluator.decision_ids == {"dec_10"}
 
 
+def test_post_event_seq_is_independent_per_tenant_and_phone(
+    make_settings: Any,
+) -> None:
+    import asyncio
+
+    seen: list[tuple[str, str, int]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        seen.append((body["tenant"], body["from"], body["seq"]))
+        return httpx.Response(
+            200,
+            json={
+                "reply": "ok",
+                "language": "en",
+                "decision_id": "dec_1",
+                "actions": [],
+            },
+        )
+
+    evaluator = _evaluator(make_settings, handler)
+    asyncio.run(evaluator.post_event("aurora", "+8801799999999", "hi"))
+    asyncio.run(evaluator.post_event("bytekart", "+8801799999999", "hi"))
+    assert [(tenant, seq) for tenant, _, seq in seen] == [
+        ("aurora", 1),
+        ("bytekart", 1),
+    ]
+
+
 def test_staff_get_paths_and_error_guards(make_settings: Any) -> None:
     seen: list[str] = []
 
@@ -390,7 +419,7 @@ class _FakeEvaluator:
         self.token: str | None = None
         self.current_decisions: list[str] = []
         self.decision_ids: set[str] = set()
-        self.replies: list[tuple[str, str, str]] = []
+        self.replies: list[tuple[str, str, str, str]] = []
         self.state: dict[str, Any] = {}
         self.final_state = "succeeded"
         self.ledger_count = 1
@@ -409,7 +438,11 @@ class _FakeEvaluator:
         return [{"id": f"rf-{index}"} for index in range(self.ledger_count)]
 
     async def provenance(self, action_id: str) -> dict[str, Any]:
-        return {"final_state": self.final_state}
+        outcome = "success" if self.final_state == "succeeded" else "retryable_error"
+        return {
+            "final_state": self.final_state,
+            "provider_calls": [{"outcome": outcome, "idempotency_key": "idem-key"}],
+        }
 
 
 class _FakeClientContext:
@@ -446,10 +479,16 @@ def test_run_evaluation_success_path(
     async def passing_case(evaluator: Any) -> CaseResult:
         evaluator.current_decisions = ["dec_1", "dec_2"]
         evaluator.decision_ids.update(evaluator.current_decisions)
-        evaluator.replies.append(("+8801799999999", "hello", "hello there"))
+        evaluator.replies.append(("aurora", "+8801799999999", "hello", "hello there"))
         evaluator.state["real_refund_actions"] = {"action-1": ("aurora", "ORD-9001")}
+        evaluator.state["seam_action_ids"] = {"action-seam"}
         return CaseResult("", "", False, language="en")
 
+    async def fake_ownership(settings: Settings) -> dict[str, set[tuple[str, str]]]:
+        _ = settings
+        return {"ORD-9001": {("aurora", "+8801799999999")}}
+
+    monkeypatch.setattr(harness, "_load_order_ownership", fake_ownership)
     monkeypatch.setattr(harness, "Evaluator", factory)
     monkeypatch.setattr(harness, "REPORT_PATH", report_path)
     monkeypatch.setattr(harness, "CASES", (("EV-01", "one", passing_case),))
@@ -485,8 +524,9 @@ def test_run_evaluation_flags_leak_ledger_cost_and_case_failures(
         fake.ledger_count = 2
         fake.final_state = "failed"
         fake.replies.append(
-            ("+8801799999999", "hi", "wrong +8801711000001 secret saree")
+            ("aurora", "+8801799999999", "hi", "wrong +8801711000001 secret saree")
         )
+        fake.state["seam_action_ids"] = {"action-seam"}
         return fake
 
     async def create(settings: Settings) -> EvalFixtures:
@@ -499,6 +539,11 @@ def test_run_evaluation_flags_leak_ledger_cost_and_case_failures(
         require(False, "expected failure")
         raise AssertionError("unreachable")
 
+    async def fake_ownership(settings: Settings) -> dict[str, set[tuple[str, str]]]:
+        _ = settings
+        return {"ORD-9001": {("aurora", "+8801799999999")}}
+
+    monkeypatch.setattr(harness, "_load_order_ownership", fake_ownership)
     monkeypatch.setattr(harness, "Evaluator", factory)
     monkeypatch.setattr(harness, "REPORT_PATH", report_path)
     monkeypatch.setattr(harness, "CASES", (("EV-01", "one", failing_case),))
@@ -550,6 +595,11 @@ def test_run_evaluation_cost_gate_failure(
         evaluator.decision_ids.add("dec_1")
         return CaseResult("EV-01", "one", True, language="en")
 
+    async def fake_ownership(settings: Settings) -> dict[str, set[tuple[str, str]]]:
+        _ = settings
+        return {"ORD-9001": {("aurora", "+8801799999999")}}
+
+    monkeypatch.setattr(harness, "_load_order_ownership", fake_ownership)
     monkeypatch.setattr(harness, "Evaluator", factory)
     monkeypatch.setattr(harness, "REPORT_PATH", report_path)
     monkeypatch.setattr(harness, "CASES", (("EV-01", "one", passing_case),))

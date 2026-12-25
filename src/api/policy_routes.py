@@ -16,6 +16,7 @@ from src.api.deps import authenticate_request
 from src.api.errors import ApiError
 from src.config.enums import StaffRole
 from src.domain.errors import PolicyTenantNotFoundError
+from src.observability.analytics import record_staff_not_found_attempt
 from src.policies.service import (
     PolicyValidationError,
     PolicyVersionRecord,
@@ -50,6 +51,18 @@ def build_policy_routes() -> APIRouter:
         principal = await authenticate_request(request, StaffRole.ADMIN)
         engine: AsyncEngine = request.app.state.engine
         normalized_tenant = tenant_code.strip().lower()
+        if (
+            principal.tenant_code is not None
+            and principal.tenant_code != normalized_tenant
+        ):
+            await record_staff_not_found_attempt(
+                engine,
+                username=principal.username,
+                tenant_scope=principal.tenant_code,
+                action="policy_publish_attempt_not_found",
+                resource_id=normalized_tenant,
+            )
+            raise ApiError("not_found_in_scope", ["tenant is not in your staff scope"])
         invalidator = getattr(request.app.state, "cache_invalidator", None)
         try:
             record = await publish_policy(
@@ -71,9 +84,21 @@ def build_policy_routes() -> APIRouter:
     @router.get("/policies/{tenant_code}/versions")
     async def get_policy_versions(tenant_code: str, request: Request) -> JSONResponse:
         """List policy versions for one tenant for viewer or higher."""
-        await authenticate_request(request, StaffRole.VIEWER)
+        principal = await authenticate_request(request, StaffRole.VIEWER)
         engine: AsyncEngine = request.app.state.engine
         normalized_tenant = tenant_code.strip().lower()
+        if (
+            principal.tenant_code is not None
+            and principal.tenant_code != normalized_tenant
+        ):
+            await record_staff_not_found_attempt(
+                engine,
+                username=principal.username,
+                tenant_scope=principal.tenant_code,
+                action="policy_list_attempt_not_found",
+                resource_id=normalized_tenant,
+            )
+            raise ApiError("not_found_in_scope", ["tenant is not in your staff scope"])
         try:
             versions = await list_policy_versions(engine, normalized_tenant)
         except PolicyTenantNotFoundError:

@@ -65,6 +65,8 @@ FINISH_OUTBOX_SQL = text(
     SET status = 'done', finished_at = now(), claimed_by = NULL,
         claim_expires_at = NULL
     WHERE id = :job_id
+      AND claimed_by = :worker_id
+      AND status = 'claimed'
     """
 )
 
@@ -77,6 +79,8 @@ RETRY_OUTBOX_SQL = text(
         claimed_by = NULL,
         claim_expires_at = NULL
     WHERE id = :job_id
+      AND claimed_by = :worker_id
+      AND status = 'claimed'
     """
 )
 
@@ -167,14 +171,20 @@ async def claim_outbox_batch(
         return claimed
 
 
-async def finish_outbox_job(engine: AsyncEngine, job_id: int) -> None:
-    """Mark one outbox job completed in the same platform database."""
+async def finish_outbox_job(engine: AsyncEngine, job_id: int, worker_id: str) -> None:
+    """Mark one owned outbox job completed; a lost lease updates nothing."""
     async with engine.begin() as connection:
-        await connection.execute(FINISH_OUTBOX_SQL, {"job_id": job_id})
+        result = await connection.execute(
+            FINISH_OUTBOX_SQL, {"job_id": job_id, "worker_id": worker_id}
+        )
+        if int(result.rowcount or 0) == 0:
+            logger.warning("outbox.ownership_lost", job_id=job_id, worker_id=worker_id)
 
 
-async def fail_or_retry_outbox_job(engine: AsyncEngine, job: ClaimedJob) -> None:
-    """Requeue a failed job with backoff or mark it failed after max attempts."""
+async def fail_or_retry_outbox_job(
+    engine: AsyncEngine, job: ClaimedJob, worker_id: str
+) -> None:
+    """Requeue a failed owned job with backoff or mark it failed."""
     if job.attempts >= OUTBOX_MAX_ATTEMPTS:
         next_status = "failed"
         next_run = datetime.now(UTC)
@@ -186,15 +196,18 @@ async def fail_or_retry_outbox_job(engine: AsyncEngine, job: ClaimedJob) -> None
         )
         finished_at = None
     async with engine.begin() as connection:
-        await connection.execute(
+        result = await connection.execute(
             RETRY_OUTBOX_SQL,
             {
                 "job_id": job.id,
                 "next_status": next_status,
                 "run_after": next_run,
                 "finished_at": finished_at,
+                "worker_id": worker_id,
             },
         )
+        if int(result.rowcount or 0) == 0:
+            logger.warning("outbox.ownership_lost", job_id=job.id, worker_id=worker_id)
 
 
 async def run_outbox_prune(engine: AsyncEngine, settings: Settings) -> int:
@@ -265,9 +278,9 @@ async def run_outbox_once(
                 attempts=job.attempts,
                 error_type=type(error).__name__,
             )
-            await fail_or_retry_outbox_job(engine, job)
+            await fail_or_retry_outbox_job(engine, job, chosen_worker)
         else:
-            await finish_outbox_job(engine, job.id)
+            await finish_outbox_job(engine, job.id, chosen_worker)
     return len(jobs)
 
 
