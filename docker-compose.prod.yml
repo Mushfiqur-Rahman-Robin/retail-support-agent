@@ -8,9 +8,9 @@
 #   * only 127.0.0.1 host ports (nginx is the sole public entrypoint)
 #   * Postgres and Redis have NO published ports
 #   * per service log rotation keeps disk usage bounded
-# Usage (from the deploy path):
+# Usage (from the deploy path, with the single environment file .env):
 #   IMAGE_TAG=<sha> docker compose --project-name retail-support-agent \
-#     --env-file .env.production -f docker-compose.prod.yml up -d
+#     --env-file .env -f docker-compose.prod.yml up -d
 # ---------------------------------------------------------------------------
 name: retail-support-agent
 
@@ -97,7 +97,7 @@ services:
     restart: unless-stopped
     init: true
     env_file:
-      - .env.production
+      - .env
     # Production mirrors the dev startup ingestion hook so a fresh deploy
     # seeds orders, policies and the cleaning report inside the running
     # container. Re-ingestion is idempotent and preserves mutations (ED-40).
@@ -113,7 +113,7 @@ services:
       REDIS_URL: redis://redis:6379/0
       PAYMENTS_BASE_URL: http://mock-payments:9000
       # /health reports the exact deployed revision (deploy.sh sets this,
-      # never .env.production; ED-41 APP_REVISION key).
+      # never .env; ED-41 APP_REVISION key).
       APP_REVISION: ${IMAGE_TAG}
     ports:
       - "127.0.0.1:18000:8000"

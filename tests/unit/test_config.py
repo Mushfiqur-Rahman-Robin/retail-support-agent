@@ -39,6 +39,7 @@ class TestDefaults:
         assert settings.environment is Environment.DEV
         assert settings.debug is False
         assert settings.openrouter_base_url == ""
+        assert settings.openrouter_fallback_api_key.get_secret_value() == ""
         assert settings.openai_api_key.get_secret_value() == ""
         assert settings.anthropic_api_key.get_secret_value() == ""
         assert settings.embedding_provider is None
@@ -178,6 +179,31 @@ class TestProviderRequirements:
         with pytest.raises(ValidationError) as error_info:
             Settings(_env_file=None)
         assert "OPENROUTER_MODEL" in str(error_info.value)
+
+    def test_openrouter_fallback_key_alone_satisfies_the_provider_requirement(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+        monkeypatch.setenv("OPENROUTER_FALLBACK_API_KEY", "unit-test-fallback-key")
+        settings = Settings(_env_file=None)
+        assert settings.openrouter_api_key_values == ("unit-test-fallback-key",)
+
+    def test_openrouter_keys_are_deduplicated_in_rotation_order(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("OPENROUTER_API_KEY", "unit-test-primary-key")
+        monkeypatch.setenv("OPENROUTER_FALLBACK_API_KEY", "unit-test-backup-key")
+        settings = Settings(_env_file=None)
+        assert settings.openrouter_api_key_values == (
+            "unit-test-primary-key",
+            "unit-test-backup-key",
+        )
+        duplicate = Settings(
+            _env_file=None,
+            openrouter_api_key="same-key",  # pragma: allowlist secret
+            openrouter_fallback_api_key="same-key",  # pragma: allowlist secret
+        )
+        assert duplicate.openrouter_api_key_values == ("same-key",)
 
     def test_gemini_fallback_key_and_model_are_always_required(
         self, monkeypatch: pytest.MonkeyPatch

@@ -13,7 +13,7 @@ set -euo pipefail
 IMAGE_TAG="${IMAGE_TAG:?IMAGE_TAG is required (40-char commit sha)}"
 PROJECT="retail-support-agent"
 DEPLOY_PATH="${DEPLOY_PATH:-/opt/retail-support-agent}"
-COMPOSE="docker compose --project-name ${PROJECT} --env-file ${DEPLOY_PATH}/.env.production -f ${DEPLOY_PATH}/docker-compose.prod.yml"
+COMPOSE="docker compose --project-name ${PROJECT} --env-file ${DEPLOY_PATH}/.env -f ${DEPLOY_PATH}/docker-compose.prod.yml"
 HEALTH_URL="http://127.0.0.1:18000/health"
 
 log() { printf '[deploy] %s\n' "$*"; }

@@ -46,6 +46,7 @@ BASE_ENVIRONMENT: dict[str, str] = {
     "REDIS_URL": "",
     "DEFAULT_LLM_PROVIDER": "openrouter",
     "OPENROUTER_API_KEY": "integration-placeholder-key",
+    "OPENROUTER_FALLBACK_API_KEY": "integration-placeholder-key",
     "OPENROUTER_MODEL": "google/gemini-2.5-flash-lite",
     "GEMINI_API_KEY": "integration-placeholder-key",
     "GEMINI_MODEL": "gemini-3.1-flash-lite",
@@ -483,6 +484,158 @@ class TestProviderSelection:
         primary_gemini, fallback_gemini = build_provider_pair(settings_gemini, client)
         assert isinstance(primary_gemini, GeminiAdapter)
         assert isinstance(fallback_gemini, OpenRouterAdapter)
+        await client.aclose()
+
+
+class TestOpenRouterCredentialFallback:
+    async def test_primary_quota_error_rotates_to_fallback_key(self) -> None:
+        settings = Settings(
+            _env_file=None,
+            openrouter_api_key="primary-key-placeholder",  # pragma: allowlist secret
+            openrouter_fallback_api_key="fallback-key-placeholder",  # pragma: allowlist secret
+        )
+        seen_auth: list[str | None] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen_auth.append(request.headers.get("authorization"))
+            if len(seen_auth) == 1:
+                return httpx.Response(402, json={"error": "insufficient credits"})
+            return _json_response('{"score": 8}')
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        adapter = OpenRouterAdapter(settings, client)
+        result = await adapter.complete(
+            (ChatMessage(role="user", content="hi"),),
+            "lang-detector",
+            output_schema={"type": "object"},
+        )
+        assert result.text == '{"score": 8}'
+        assert result.provider == "openrouter"
+        assert result.retry_count == 1
+        assert seen_auth == [
+            "Bearer primary-key-placeholder",
+            "Bearer fallback-key-placeholder",
+        ]
+        await client.aclose()
+
+    async def test_primary_success_never_touches_fallback_key(self) -> None:
+        settings = Settings(
+            _env_file=None,
+            openrouter_api_key="primary-key-placeholder",  # pragma: allowlist secret
+            openrouter_fallback_api_key="fallback-key-placeholder",  # pragma: allowlist secret
+        )
+        seen_auth: list[str | None] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen_auth.append(request.headers.get("authorization"))
+            return _json_response('{"score": 5}')
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        adapter = OpenRouterAdapter(settings, client)
+        result = await adapter.complete(
+            (ChatMessage(role="user", content="hi"),),
+            "lang-detector",
+        )
+        assert result.retry_count == 0
+        assert seen_auth == ["Bearer primary-key-placeholder"]
+        await client.aclose()
+
+    async def test_fallback_only_key_is_used_when_primary_is_absent(self) -> None:
+        settings = Settings(
+            _env_file=None,
+            openrouter_api_key="",
+            openrouter_fallback_api_key="fallback-key-placeholder",  # pragma: allowlist secret
+        )
+        seen_auth: list[str | None] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen_auth.append(request.headers.get("authorization"))
+            return _json_response('{"score": 4}')
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        adapter = OpenRouterAdapter(settings, client)
+        result = await adapter.complete(
+            (ChatMessage(role="user", content="hi"),),
+            "lang-detector",
+        )
+        assert result.text == '{"score": 4}'
+        assert seen_auth == ["Bearer fallback-key-placeholder"]
+        await client.aclose()
+
+    async def test_retryable_errors_never_rotate_to_the_fallback_key(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(openrouter_module, "RETRY_BACKOFF_SECONDS", 0.0)
+        settings = Settings(
+            _env_file=None,
+            openrouter_api_key="primary-key-placeholder",  # pragma: allowlist secret
+            openrouter_fallback_api_key="fallback-key-placeholder",  # pragma: allowlist secret
+        )
+        seen_auth: list[str | None] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen_auth.append(request.headers.get("authorization"))
+            return httpx.Response(429, json={"error": "rate limited"})
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        adapter = OpenRouterAdapter(settings, client)
+        with pytest.raises(ProviderError) as error_info:
+            await adapter.complete(
+                (ChatMessage(role="user", content="hi"),),
+                "lang-detector",
+            )
+        assert error_info.value.retry_count == 2
+        assert seen_auth == ["Bearer primary-key-placeholder"] * 3
+        await client.aclose()
+
+    async def test_bad_request_never_rotates_to_the_fallback_key(self) -> None:
+        settings = Settings(
+            _env_file=None,
+            openrouter_api_key="primary-key-placeholder",  # pragma: allowlist secret
+            openrouter_fallback_api_key="fallback-key-placeholder",  # pragma: allowlist secret
+        )
+        seen_auth: list[str | None] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen_auth.append(request.headers.get("authorization"))
+            return httpx.Response(400, json={"error": "bad request"})
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        adapter = OpenRouterAdapter(settings, client)
+        with pytest.raises(ProviderError) as error_info:
+            await adapter.complete(
+                (ChatMessage(role="user", content="hi"),),
+                "lang-detector",
+            )
+        assert error_info.value.retry_count == 0
+        assert seen_auth == ["Bearer primary-key-placeholder"]
+        await client.aclose()
+
+    async def test_rotation_stays_bounded_when_both_keys_fail(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(openrouter_module, "RETRY_BACKOFF_SECONDS", 0.0)
+        settings = Settings(
+            _env_file=None,
+            openrouter_api_key="primary-key-placeholder",  # pragma: allowlist secret
+            openrouter_fallback_api_key="fallback-key-placeholder",  # pragma: allowlist secret
+        )
+        calls = 0
+
+        def handler(_request: httpx.Request) -> httpx.Response:
+            nonlocal calls
+            calls += 1
+            return httpx.Response(401, json={"error": "invalid key"})
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        adapter = OpenRouterAdapter(settings, client)
+        with pytest.raises(ProviderError) as error_info:
+            await adapter.complete(
+                (ChatMessage(role="user", content="hi"),),
+                "lang-detector",
+            )
+        assert calls == 2
+        assert error_info.value.retry_count == 1
         await client.aclose()
 
 

@@ -44,6 +44,17 @@ class TestModuleBoundaries:
         assert 'sh -c \'if [ "$${SEED_INGEST_ON_START:-true}" != "false" ];' in compose
         assert 'SEED_INGEST_ON_START: "${SEED_INGEST_ON_START:-true}"' in compose
 
+    def test_production_uses_the_single_repository_env_file(self) -> None:
+        compose = (ROOT / "docker-compose.prod.yml").read_text(encoding="utf-8")
+        deploy_script = (ROOT / "deploy" / "deploy.sh").read_text(encoding="utf-8")
+        check_env = (ROOT / "deploy" / "check-env.sh").read_text(encoding="utf-8")
+        assert "env_file:\n      - .env\n" in compose
+        assert ".env.production" not in compose
+        assert "--env-file ${DEPLOY_PATH}/.env " in deploy_script
+        assert ".env.production" not in deploy_script
+        assert 'ENV_FILE="${1:-.env}"' in check_env
+        assert ".env.production" not in check_env
+
     def test_nginx_caps_media_uploads_and_rate_limits_media_route(self) -> None:
         site = (ROOT / "deploy" / "nginx" / "retail-support-agent.conf").read_text(
             encoding="utf-8"
