@@ -101,6 +101,19 @@ python -c "from argon2 import PasswordHasher; print(PasswordHasher().hash('your-
 
 Put the identity into `STAFF_USERS_JSON` in `.env` as a JSON array of objects with `username`, `role` (`viewer`, `approver` or `admin`), `active`, argon2id `password_hash` and optional `tenant_code` for brand scope. Restart the app. Startup sync mirrors the configured list into the `staff_users` table idempotently (ED-25, ED-45) and the runtime authenticates from configuration, so the JSON is the single source of truth and no plaintext password is ever stored or committed. Remove an identity by removing its entry and restarting, or set `active` to false to disable login without deleting audit references. There is no public signup.
 
+## 6a. Local demo activity reset
+
+The local dev database accumulates test, evaluation and demo traffic. When the analytics page looks noisy with old test activity, stop the dev app container and reset only runtime activity while keeping the seed orders, policies, tenants and configured staff identities:
+
+```
+docker compose -f docker-compose.dev.yml stop app
+python -m scripts.reset_demo_activity --yes
+python -m src.cli.ingest
+docker compose -f docker-compose.dev.yml start app
+```
+
+The reset script accepts only `ENVIRONMENT=dev` and a local Postgres host, requires `--yes`, requires a local superuser role to temporarily disable the append-only audit trigger during the reset, clears only the runtime activity tables plus Redis hot state, and rebuilds staff identities from configuration. It leaves seed orders, policies and tenants untouched. Never run it against production or staging data.
+
 ## 7. Health and monitoring
 
 - GET /health reports app, database, Redis and revision (ED-41). Provider reachability is not probed on the health route because that would spend tokens on every probe. Provider failures surface through typed fallback behavior and the kpi_messages fallback_used flag.

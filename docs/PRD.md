@@ -92,8 +92,9 @@ Surfaces in v1:
 | Webhook | `POST /webhook` | The channel provider, one events.jsonl line per call |
 | Demo chat page | `/` (HTML page posting to the webhook) | Reviewers and staff, labeled as a demo |
 | Approvals | `/approvals` page and `/api/v1/approvals` | Staff with approver role |
-| Analytics | `/analytics` page and `/api/v1/analytics` | Staff with viewer role or higher |
-| Policy management | `/api/v1/policies` | Staff with admin role |
+| Refund provenance | `/approvals/{id}/provenance` page and `GET /api/v1/refunds/{id}/provenance` | Staff with viewer role or higher |
+| Analytics | `/analytics` page and `/api/v1/analytics` | Staff with viewer role or higher, customer drilldown admin |
+| Policy management | `/policies` page and `/api/v1/policies` | Version list viewer or higher, publish admin |
 | Health and revision | `GET /health`, `GET /version` | Everyone |
 
 ## 5. Scope
@@ -796,7 +797,7 @@ GET    /api/v1/policies/{tenant}/versions        (viewer or higher)
 GET    /health, GET /version                     (public)
 ```
 
-Pages: `/` demo chat, `/approvals`, `/analytics`. Server rendered with a small shared CSS and script, no Node toolchain.
+Pages: `/` AI agent chat demo, `/login`, `/approvals`, `/approvals/{id}/provenance`, `/analytics`, `/policies`. Server rendered with a small shared CSS and script, no Node toolchain. HTML pages carry no-store headers and fingerprinted static asset URLs (ED-59).
 
 ## 15. Evaluation and load test design
 

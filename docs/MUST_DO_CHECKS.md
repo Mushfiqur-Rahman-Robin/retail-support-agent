@@ -124,6 +124,13 @@ Never hand edit schema or destroy volumes to fix migration drift. Stop and ask.
 6. Frontend changes stay inside the no Node toolchain contract: Jinja2, one CSS file, one vanilla script, no external assets. Render every dynamic value with textContent or escaped templates, preserve test selector hooks, and check both mobile and desktop layouts.
 7. Never spend the owner's limited provider credits on repeated evaluation, load or red team runs. Use deterministic seams and MockTransport tests for verification, and report honestly when a live report was not regenerated after a change.
 
+## 6e. Session lessons (2026-12-26, UI v2 and local data freshness)
+
+1. A local dev database shared with integration tests, evaluation and load runs accumulates old events, decisions, KPI rows and ingestion runs. The analytics page then looks stale or broken. The integration conftest now snapshots runtime tables before each test and removes only rows the test created, and the local reset helper (`python -m scripts.reset_demo_activity --yes` after stopping the app container, then re-run ingestion) is a fallback cleanup that refuses non-dev or remote databases, requires a local superuser and preserves seed orders, policies, tenants and configured staff identities. Never use the reset helper as a substitute for test isolation.
+2. Cache-bust browser assets on every rebuild: HTML responses use `Cache-Control: no-store` and CSS and JS URLs carry a content hash query parameter. Do not trust a browser refresh alone when verifying a UI change.
+3. A first impressions UI needs an explicit job statement per page. The chat demo must show an agent identity, welcome message, suggested prompts and a short explanation of what the agent does. Analytics must state the verdict before the metric cards. Operations pages must label who the user is and what each action does.
+4. Verify UI changes in a real browser screenshot at desktop and mobile widths before claiming them done. Use the local staff session token to screenshot protected pages without logging in through the password form.
+
 ## 7. Self-maintenance protocol
 
 This file updates itself in the same session a new repeated instruction appears, and prunes what no longer applies. The PRD's U-14 (ask before every push), U-19 (publishable repo), U-20 (AI tooling disclosure upkeep) and the key-name-only secret rule are examples of instructions that arrived in session and became standing.

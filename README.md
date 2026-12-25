@@ -25,9 +25,11 @@ uv sync --extra dev
 docker compose -f docker-compose.dev.yml up -d
 ```
 
-The compose app service applies migrations, ingests the sample data, and serves the API and pages on port 8000: the demo chat page at `/`, staff login at `/login`, approvals at `/approvals`, analytics at `/analytics`, plus `GET /health`, `GET /version`, `POST /webhook`, `POST /api/v1/media/images`, `POST /api/v1/media/audio` and the staff API. Host ports are remapped to avoid clashes: Postgres 5434, Redis 6381, payments 9000 (ED-37).
+The compose app service applies migrations, ingests the sample data, and serves the API and pages on port 8000: the AI agent chat demo at `/`, staff login at `/login`, refund approvals at `/approvals`, refund provenance at `/approvals/{id}/provenance`, analytics at `/analytics`, policy versions at `/policies`, plus `GET /health`, `GET /version`, `POST /webhook`, `POST /api/v1/media/images`, `POST /api/v1/media/audio` and the staff API. Host ports are remapped to avoid clashes: Postgres 5434, Redis 6381, payments 9000 (ED-37). The UI pages carry no-store HTML headers and fingerprinted CSS and JS URLs so rebuilt assets never appear stale.
 
 To sign in to the staff pages, generate an argon2id hash for a password with the command in RUNBOOK Section 6 and add the identity to `STAFF_USERS_JSON` in `.env` (username, role, active, password hash and optional brand scope). Restart the stack after changing the staff list. The JSON configuration is the single source of truth per ED-25 and startup sync mirrors it into the staff table without storing plaintext passwords.
+
+If local analytics looks noisy from prior test or confirmations traffic, stop the dev app container and run `python -m scripts.reset_demo_activity --yes` followed by `python -m src.cli.ingest` to clear runtime activity while preserving seed orders and policies (see RUNBOOK Section 6a). The helper refuses to run in production.
 
 When running `pytest` while the dev app container is up, stop the app service first (`docker compose -f docker-compose.dev.yml stop app`) because its outbox worker shares the database with the integration tests, then start it again (`docker compose -f docker-compose.dev.yml start app`).
 

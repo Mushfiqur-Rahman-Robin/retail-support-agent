@@ -20,7 +20,7 @@ Send `What is the return window for a kurti?` as aurora. Show the policy answer 
 
 ## 4. Staff approval, analytics and audit (45 seconds)
 
-Open `/login`, sign in with an approver identity and open `/approvals`. Show the pending refund for ORD-2001 with its age. Approve it and show the state move to the provider pipeline. Open `/analytics` and point at the per brand cards for latency, cost, failures, cache hit rate, fallback rate and pending approvals. Open the provenance API link for the approved refund, or describe the append only audit trail shown by the API.
+Open `/login`, sign in with an approver identity and open `/approvals`. Show the pending refund for ORD-2001 with its age. Approve it and show the state move to the provider pipeline. Open `/analytics` and point at the verdict banner and per brand cards for latency, cost, failures, cache hit rate, fallback rate and pending approvals. Open `/policies` to show immutable versioned brand rules and the admin publish form. Open the provenance page for the approved refund to show the human readable request, decision, approvals, provider calls and append only audit timeline.
 
 ## 5. Failure case (40 seconds)
 
