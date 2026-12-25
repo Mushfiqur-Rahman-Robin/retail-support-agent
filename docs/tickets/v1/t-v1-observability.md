@@ -26,7 +26,7 @@ Structured logs, OpenTelemetry spans, KPI and usage writers, masking, and the Lo
 - Redis or provider outage: degradation flags visible in KPI rows (EC-F-07). (fallback_used and cache_hit persisted and tested at the KpiWriter boundary, provider fallback exercised through the real LlmClient chain)
 
 ## Verification
-- [x] pytest green on log shape and masking. (full suite 199 collected, 198 passed, 1 honestly skipped real-provider smoke, coverage 90%+ at the OBS-1 commit)
+- [x] pytest green on log shape and masking. (full suite 200 collected, 199 passed, 1 honestly skipped real-provider smoke, coverage 90.60 percent at the Day 1 completion run)
 - [x] A request produces the full span chain in a test exporter. (webhook.receive, conversation.order, guardrail.input, identity.resolve, llm.language, llm.intent, handler.lookup, llm.composer, guardrail.output, audit.write, reply.send in tests/integration/test_observability.py::TestTracingIntegration)
 
 ## Definition of Done

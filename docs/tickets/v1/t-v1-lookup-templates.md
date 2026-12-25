@@ -29,7 +29,7 @@ Order lookup, all three register templates, ambiguity handling.
 - The delivery estimate caveat (EC-P-03) lands with t-v1-policy.
 
 ## Verification
-- [x] pytest green with the lookup tests named above (199 collected, 198 passed, 1 skipped real-provider smoke at the Day 1 completion run)
+- [x] pytest green with the lookup tests named above (200 collected, 199 passed, 1 skipped real-provider smoke at the Day 1 completion run)
 - [x] The reply language mirrors the message register (the language tiers and the composer register request)
 
 ## Definition of Done

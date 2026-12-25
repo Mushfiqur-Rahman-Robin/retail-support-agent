@@ -34,7 +34,7 @@ The model agnostic LLM layer: HTTP adapters for completions and embeddings, the 
 - Provider reports cached_tokens: recorded and priced at the cached rate (U-04). (parsed from both providers and priced)
 
 ## Verification
-- [x] pytest unit green including cost math, fallback order and embeddings adapter. (199 collected, 198 passed, 1 honestly skipped smoke in the default suite)
+- [x] pytest unit green including cost math, fallback order and embeddings adapter. (200 collected, 199 passed, 1 honestly skipped smoke in the default suite)
 - [x] One real-provider smoke test marked integration, runs when a key exists. (runs live outside the hermetic suite with the owner key, recorded above. Skipped in CI without the repository secret per ED-29)
 
 ## Definition of Done

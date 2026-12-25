@@ -19,7 +19,7 @@ The intake path: validate, dedup, order, guardrail pass-through wiring, identity
 - [x] Pending quote store on conversations (single action, TTL, deterministic affirmative match) per ED-26. (src/domain/confirmation.py, IntakeRepository set, clear and get pending quote with expiry read through, tests/unit/test_intake.py::TestConfirmationMatch)
 - [x] Supervisor pipeline skeleton with station order per ARCHITECTURE Section 5, extensible for Day 2 stations. (src/agents/supervisor.py, decision rows record the station steps, intent extraction and handlers are named seams for t-v1-llm-layer and t-v1-actions)
 - [x] Rate limiting hook point (limiter lands with t-v1-cache-limits). (src/api/main.py::check_rate_limit pass through hook at intake)
-- [x] App startup wiring: the api lifespan must NOT run ingestion itself (the compose app service already runs python -m src.cli.ingest at startup behind SEED_INGEST_ON_START), so no double ingestion path exists. (src/api/main.py lifespan acquires resources through src/composition.py, compose command is the single ingestion path)
+- [x] App startup wiring: the api lifespan must NOT run ingestion itself (the compose app service already runs python -m src.cli.ingest at startup behind SEED_INGEST_ON_START), so no double ingestion path exists. (src/api/main.py exports the uvicorn app and acquires resources through src/composition.py, the compose command is the single ingestion path behind SEED_INGEST_ON_START)
 - [x] Unit tests: every EC-M case mapped, integration tests: dedup race, ordering with the seed events, confirmation store. (tests/unit/test_intake.py 29 tests, tests/integration/test_webhook.py 25 tests, the EC-M mapping below)
 
 ## EC-M case mapping
@@ -43,7 +43,7 @@ The intake path: validate, dedup, order, guardrail pass-through wiring, identity
 - A cancelled request must never leave an idle in transaction connection holding row locks: build_engine sets idle_in_transaction_session_timeout to 30 seconds as the database level safety net, verified live when a deadlocked test run was killed (2026-12-25).
 
 ## Verification
-- [x] pytest green with the EC-M case names present. (199 collected, 198 passed, 1 skipped real-provider smoke at the Day 1 completion run)
+- [x] pytest green with the EC-M case names present. (200 collected, 199 passed, 1 skipped real-provider smoke at the Day 1 completion run)
 - [x] curl with an events.jsonl line returns the 200 shape of SPEC 4.1. (verified live through the integration tests over the real app: event_id, status, duplicate, language, reply, actions and decision_id all asserted)
 
 ## Definition of Done
