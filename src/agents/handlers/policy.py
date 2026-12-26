@@ -51,6 +51,16 @@ CANCELLATION_KEYWORDS: tuple[str, ...] = (
 SALEE_KEYWORDS: tuple[str, ...] = ("saree", "sarees", "শাড়ি", "saree")
 KURTI_KEYWORDS: tuple[str, ...] = ("kurti", "কুর্তি")
 DAMAGE_KEYWORDS: tuple[str, ...] = ("damage", "damaged", "expired", "chhera", "ছেঁড়া")
+EXCHANGE_KEYWORDS: tuple[str, ...] = (
+    "exchange",
+    "replacement",
+    "replace",
+    "bodle",
+    "binimoy",
+    "এক্সচেঞ্জ",
+    "বদল",
+    "রিপ্লেসমেন্ট",
+)
 
 
 def looks_like_policy_question(text: str) -> bool:
@@ -62,6 +72,7 @@ def looks_like_policy_question(text: str) -> bool:
             *RETURN_KEYWORDS,
             *DELIVERY_KEYWORDS,
             *WARRANTY_KEYWORDS,
+            *EXCHANGE_KEYWORDS,
         )
     )
 
@@ -274,6 +285,52 @@ async def handle_policy_question(
             text=text,
             event_db_id=event_db_id,
             policy_version_id=policy_facts.policy_version_id,
+        )
+    if any(keyword in lowered for keyword in EXCHANGE_KEYWORDS):
+        if not policy_facts.damaged_full_refund_or_exchange:
+            return await handle_handover(
+                connection,
+                tenant_code=tenant_code,
+                phone_e164=phone_e164,
+                language=language,
+                reason="policy_silent_exchange_question",
+                text=text,
+                event_db_id=event_db_id,
+                policy_version_id=policy_facts.policy_version_id,
+            )
+        reply = {
+            Language.EN: (
+                "For damaged items we can offer a full refund or an exchange."
+                + (
+                    " A photo of the damaged item is required."
+                    if policy_facts.photo_required
+                    else ""
+                )
+            ),
+            Language.BANGLISH: (
+                "Damaged item er jonno full refund ba exchange dutoi paoa jay."
+                + (
+                    " Damaged item er ekta photo lagbe."
+                    if policy_facts.photo_required
+                    else ""
+                )
+            ),
+            Language.BN: (
+                "ক্ষতিগ্রস্ত পণ্যের জন্য সম্পূর্ণ রিফান্ড বা এক্সচেঞ্জ দুটোই পাওয়া যায়।"
+                + (
+                    " ক্ষতিগ্রস্ত পণ্যের একটি ছবি প্রয়োজন।"
+                    if policy_facts.photo_required
+                    else ""
+                )
+            ),
+        }[language]
+        return HandlerOutcome(
+            reply=reply,
+            intent="policy_question",
+            outcome="answered",
+            resolved_facts_text=facts_text,
+            check_warranty_duration=policy_facts.warranty_duration_forbidden,
+            cacheable_generic=generic,
         )
     if any(keyword in lowered for keyword in RETURN_KEYWORDS) or any(
         keyword in lowered for keyword in DAMAGE_KEYWORDS

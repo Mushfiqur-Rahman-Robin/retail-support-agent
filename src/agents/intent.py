@@ -82,7 +82,7 @@ async def extract_intent(
     try:
         parsed, _ = await llm_client.complete_structured(
             "intent-extractor",
-            "v1",
+            "v2",
             (ChatMessage(role="user", content=content),),
             IntentExtraction,
             max_output_tokens=300,
@@ -119,6 +119,8 @@ HANDOVER_KEYWORDS: tuple[str, ...] = (
 )
 REFUND_KEYWORDS: tuple[str, ...] = (
     "refund",
+    "return money",
+    "money back",
     "ferot",
     "taka ferot",
     "ফেরত",
@@ -131,17 +133,24 @@ POLICY_KEYWORDS: tuple[str, ...] = (
     "delivery",
     "warranty",
     "deliver",
+    "exchange",
+    "replacement",
     "kobe",
     "koto din",
     "কবে",
     "কত দিন",
     "ডেলিভারি",
     "ওয়ারেন্টি",
+    "এক্সচেঞ্জ",
+    "বদল",
+    "রিপ্লেসমেন্ট",
 )
 STATUS_KEYWORDS: tuple[str, ...] = (
     "status",
     "where",
     "track",
+    "tracking",
+    "kothay",
     "কোথায়",
     "স্ট্যাটাস",
     "অবস্থা",

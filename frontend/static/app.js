@@ -573,14 +573,12 @@ function syncComposerForVoice() {
   const hint = byId("composer-hint");
   const hasVoice = Boolean(chatAttachments.voice);
   if (messageInput) {
-    messageInput.disabled = hasVoice;
-    messageInput.placeholder = hasVoice
-      ? "Voice note selected - typed text is disabled"
-      : "Message the support agent...";
+    messageInput.disabled = false;
+    messageInput.placeholder = "Message the support agent...";
   }
   if (hint) {
     hint.textContent = hasVoice
-      ? "Voice note will be sent as the message · Enter sends"
+      ? "Voice note will be transcribed and combined with any typed text · Enter sends"
       : "Enter to send · Shift + Enter for a new line";
   }
 }
@@ -605,6 +603,12 @@ function setAttachment(kind, file) {
       ? (form && form.dataset.visionMaxBytes) || 2000000
       : (form && form.dataset.voiceMaxBytes) || 2000000,
   );
+  const maxAttachments = Number(
+    (form && form.dataset.mediaMaxAttachments) || 2,
+  );
+  const maxTotalBytes = Number(
+    (form && form.dataset.mediaMaxTotalBytes) || 4000000,
+  );
   if (file.size <= 0) {
     showToast("The selected file is empty.", "error");
     return;
@@ -613,13 +617,27 @@ function setAttachment(kind, file) {
     showToast(`File is larger than the ${formatFileSize(limit)} limit.`, "error");
     return;
   }
+  const replacing = Boolean(chatAttachments[kind]);
+  const currentCount = Object.values(chatAttachments).filter(Boolean).length;
+  if (!replacing && currentCount >= maxAttachments) {
+    showToast(`Attach at most ${maxAttachments} files per message.`, "error");
+    return;
+  }
+  const otherBytes = Object.entries(chatAttachments).reduce(
+    (total, [key, attachment]) =>
+      key === kind || !attachment ? total : total + attachment.file.size,
+    0,
+  );
+  if (otherBytes + file.size > maxTotalBytes) {
+    showToast(
+      `Combined attachments must be within ${formatFileSize(maxTotalBytes)}.`,
+      "error",
+    );
+    return;
+  }
   clearAttachment(kind);
   const previewUrl = kind === "image" ? URL.createObjectURL(file) : null;
   chatAttachments[kind] = { file, previewUrl };
-  if (kind === "voice") {
-    const messageInput = byId("message");
-    if (messageInput) messageInput.value = "";
-  }
   syncComposerForVoice();
   renderAttachmentBar();
 }
@@ -810,21 +828,19 @@ function setupChat() {
     const message = messageInput.value.trim();
     const hasVoice = Boolean(chatAttachments.voice);
     const hasImage = Boolean(chatAttachments.image);
-    if (!message && !hasVoice) {
-      showToast("Write a message or attach a voice note.", "error");
+    if (!message && !hasVoice && !hasImage) {
+      showToast("Write a message or attach a photo or voice note.", "error");
       return;
-    }
-    if (chatAttachments.voice && chatAttachments.voice.file.size > 0) {
-      messageInput.value = "";
     }
 
     const attachmentParts = [];
     if (hasImage) attachmentParts.push(`Photo: ${chatAttachments.image.file.name || "image"}`);
     if (hasVoice) attachmentParts.push(`Voice note: ${chatAttachments.voice.file.name || "audio"}`);
+    const userText = message || (hasVoice ? "Voice message" : "Photo attached");
     appendChatBubble(
       stream,
       "user",
-      hasVoice ? "Voice message" : message,
+      userText,
       attachmentParts.join(" · "),
     );
     const typingBubble = appendTypingBubble(stream);
@@ -843,6 +859,9 @@ function setupChat() {
         seq: nextSequence(tenant, phone),
         sent_at: new Date().toISOString(),
       };
+      if (message) {
+        payload.text = message;
+      }
       if (hasVoice) {
         payload.voice_ref = await uploadMedia(
           "voice",
@@ -850,8 +869,6 @@ function setupChat() {
           tenant,
           phone,
         );
-      } else {
-        payload.text = message;
       }
       if (hasImage) {
         payload.image_ref = await uploadMedia(

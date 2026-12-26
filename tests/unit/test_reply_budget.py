@@ -120,7 +120,7 @@ async def test_text_slow_call_discards_and_logs_budget_exceeded() -> None:
     with capture_logs() as logs, pytest.raises(AllProvidersDownError):
         await client.complete_text(
             "reply-composer",
-            "v1",
+            "v2",
             (ChatMessage(role="user", content="hi"),),
         )
     assert any(

@@ -185,7 +185,7 @@ async def compose_reply(
         ):
             text, _ = await llm_client.complete_text(
                 "reply-composer",
-                "v1",
+                "v2",
                 (ChatMessage(role="user", content=f"Resolved facts:\n{facts_text}"),),
                 max_output_tokens=500,
                 timeout_s=timeout_s,

@@ -11,7 +11,7 @@ The AI support agent for a retail group with three brands: Aurora (fashion), Byt
 | [ARCHITECTURE](ARCHITECTURE.md) | Component map, module boundaries, data flow, deployment view |
 | [SYSTEM_DESIGN](SYSTEM_DESIGN.md) | Entity relationships and interaction sequences as diagrams |
 | [PLANNING](PLANNING.md) | Delivery phases, gates, risks |
-| [ENGINEERING_DECISIONS](ENGINEERING_DECISIONS.md) | The decision log (ED-01 to ED-61) with rationale |
+| [ENGINEERING_DECISIONS](ENGINEERING_DECISIONS.md) | The decision log (ED-01 to ED-62) with rationale |
 | [MUST_DO_CHECKS](MUST_DO_CHECKS.md) | Standing instructions and the verification gates |
 | [TASKS](TASKS.md) | The task list (tick only) |
 | [tickets/v1](tickets/v1/README.md) | One ticket per task with the coverage map |

@@ -15,6 +15,7 @@ from src.domain.language import Language
 
 TEMPLATE_KINDS: tuple[str, ...] = (
     "polite-prompt",
+    "image-received",
     "refusal",
     "error",
     "not-found",

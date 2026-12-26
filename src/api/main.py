@@ -94,6 +94,19 @@ DEGRADED: str = "degraded"
 CONTROL_CHARS_PATTERN: re.Pattern[str] = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 """Control characters stripped from stored and processed message text (EC-M-10)."""
 
+VOICE_TYPED_NOTE_PREFIX: str = "\nCustomer typed note: "
+"""Separator joining a voice transcript and accompanying typed text (ED-62)."""
+
+
+def _stored_voice_text_matches(stored_text: str, typed_text: str) -> bool:
+    """Compare a voice redelivery's typed text with the stored combined text."""
+    if VOICE_TYPED_NOTE_PREFIX in stored_text:
+        _transcript, _separator, stored_typed = stored_text.partition(
+            VOICE_TYPED_NOTE_PREFIX
+        )
+        return stored_typed == typed_text
+    return typed_text == ""
+
 
 def read_revision(settings: Settings) -> str:
     """Report the deployed revision for /health and /version (FR-22)."""
@@ -360,19 +373,30 @@ def _normalize_envelope(event: WebhookEventIn) -> WebhookEnvelope:
         raise ApiError("validation_failed", ["sent_at must carry a UTC offset"])
     settings: Settings = get_settings()
     text_content = CONTROL_CHARS_PATTERN.sub("", event.text).strip()
-    if event.voice_ref is None:
-        if not text_content or len(text_content) > settings.webhook_text_max_chars:
-            raise ApiError(
-                "validation_failed",
-                [
-                    "text must be 1 to "
-                    f"{settings.webhook_text_max_chars} characters after trimming"
-                ],
-            )
-    elif text_content:
+    attachment_count = int(event.voice_ref is not None) + int(
+        event.image_ref is not None
+    )
+    if attachment_count > settings.media_max_attachments:
         raise ApiError(
             "validation_failed",
-            ["provide either text or voice_ref, not both"],
+            [
+                "at most "
+                f"{settings.media_max_attachments} media attachments are allowed "
+                "per message"
+            ],
+        )
+    if not text_content and event.voice_ref is None and event.image_ref is None:
+        raise ApiError(
+            "validation_failed",
+            ["text, voice_ref or image_ref is required"],
+        )
+    if len(text_content) > settings.webhook_text_max_chars:
+        raise ApiError(
+            "validation_failed",
+            [
+                "text must be 1 to "
+                f"{settings.webhook_text_max_chars} characters after trimming"
+            ],
         )
     return WebhookEnvelope(
         event_id=event.event_id,
@@ -398,10 +422,12 @@ async def _resolve_media(
         same_media = (
             envelope.voice_ref == stored_voice and envelope.image_ref == stored_image
         )
-        same_text = (
-            envelope.voice_ref is not None
-            or envelope.text_content == stored.text_content
-        )
+        if stored_voice is not None:
+            same_text = _stored_voice_text_matches(
+                stored.text_content, envelope.text_content
+            )
+        else:
+            same_text = envelope.text_content == stored.text_content
         same_envelope = (
             stored.from_phone_e164 == envelope.phone_e164
             and stored.seq == envelope.seq
@@ -415,32 +441,64 @@ async def _resolve_media(
             voice_ref=None,
             image_ref=None,
         )
+    voice_upload = None
+    image_upload = None
     if envelope.voice_ref is not None:
-        upload = await load_media_content(
+        voice_upload = await load_media_content(
             engine,
             reference=envelope.voice_ref,
             tenant_code=envelope.tenant_code,
             phone_e164=envelope.phone_e164,
             kind=MediaKind.AUDIO,
         )
-        if upload is None:
+        if voice_upload is None:
             raise ApiError(
                 "not_found_in_scope",
                 ["voice reference not found for this customer"],
             )
+    if envelope.image_ref is not None:
+        image_upload = await load_media_content(
+            engine,
+            reference=envelope.image_ref,
+            tenant_code=envelope.tenant_code,
+            phone_e164=envelope.phone_e164,
+            kind=MediaKind.IMAGE,
+        )
+        if image_upload is None:
+            raise ApiError(
+                "not_found_in_scope",
+                ["image reference not found for this customer"],
+            )
+    total_bytes = sum(
+        len(upload.content)
+        for upload in (voice_upload, image_upload)
+        if upload is not None
+    )
+    if total_bytes > settings.media_max_total_bytes:
+        raise ApiError(
+            "payload_too_large",
+            [
+                "combined media exceeds "
+                f"{settings.media_max_total_bytes} bytes for one message"
+            ],
+        )
+    if voice_upload is not None:
         try:
             transcript = await transcribe_voice_upload(
                 request.app.state.asr_client,
-                content=upload.content,
-                media_type=upload.media_type,
+                content=voice_upload.content,
+                media_type=voice_upload.media_type,
                 timeout_s=settings.deep_llm_timeout_s,
             )
         except MediaProviderError:
             raise ApiError(
                 "provider_error", ["voice transcription unavailable"]
             ) from None
-        text_content = CONTROL_CHARS_PATTERN.sub("", transcript.text).strip()
-        if not text_content or len(text_content) > settings.webhook_text_max_chars:
+        transcript_text = CONTROL_CHARS_PATTERN.sub("", transcript.text).strip()
+        if (
+            not transcript_text
+            or len(transcript_text) > settings.webhook_text_max_chars
+        ):
             raise ApiError(
                 "validation_failed",
                 [
@@ -448,44 +506,46 @@ async def _resolve_media(
                     f"{settings.webhook_text_max_chars} characters"
                 ],
             )
+        typed_text = envelope.text_content
+        combined_text = (
+            f"{transcript_text}{VOICE_TYPED_NOTE_PREFIX}{typed_text}"
+            if typed_text
+            else transcript_text
+        )
+        if len(combined_text) > settings.webhook_text_max_chars:
+            raise ApiError(
+                "validation_failed",
+                [
+                    "combined typed and transcribed text must be at most "
+                    f"{settings.webhook_text_max_chars} characters"
+                ],
+            )
         envelope = replace(
             envelope,
-            text_content=text_content,
+            text_content=combined_text,
             voice_ref=None,
             voice=VoiceAttachment(
-                reference=upload.reference,
-                media_type=upload.media_type,
+                reference=voice_upload.reference,
+                media_type=voice_upload.media_type,
                 provider=transcript.provider,
                 model=transcript.model,
                 latency_ms=transcript.latency_ms,
-                characters=len(text_content),
+                characters=len(transcript_text),
             ),
         )
-    if envelope.image_ref is not None:
-        upload = await load_media_content(
-            engine,
-            reference=envelope.image_ref,
-            tenant_code=envelope.tenant_code,
-            phone_e164=envelope.phone_e164,
-            kind=MediaKind.IMAGE,
-        )
-        if upload is None:
-            raise ApiError(
-                "not_found_in_scope",
-                ["image reference not found for this customer"],
-            )
+    if image_upload is not None:
         assessment = await assess_image_upload(
             request.app.state.vision_client,
-            content=upload.content,
-            media_type=upload.media_type,
+            content=image_upload.content,
+            media_type=image_upload.media_type,
             timeout_s=settings.fast_llm_timeout_s,
         )
         envelope = replace(
             envelope,
             image_ref=None,
             image=VisionAttachment(
-                reference=upload.reference,
-                media_type=upload.media_type,
+                reference=image_upload.reference,
+                media_type=image_upload.media_type,
                 verdict=assessment.verdict,
                 reason=assessment.reason,
                 provider=assessment.provider,

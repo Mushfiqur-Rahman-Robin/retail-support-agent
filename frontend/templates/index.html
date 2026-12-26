@@ -57,7 +57,7 @@
       </div>
     </div>
 
-    <form id="chat-form" class="chat-composer" data-vision-max-bytes="{{ vision_max_image_bytes }}" data-voice-max-bytes="{{ voice_max_audio_bytes }}">
+    <form id="chat-form" class="chat-composer" data-vision-max-bytes="{{ vision_max_image_bytes }}" data-voice-max-bytes="{{ voice_max_audio_bytes }}" data-media-max-attachments="{{ media_max_attachments }}" data-media-max-total-bytes="{{ media_max_total_bytes }}">
       <div id="attachment-bar" class="attachment-bar" hidden></div>
       <div class="composer-tools" aria-label="Photo and voice attachments">
         <div class="composer-tools-left">
@@ -76,7 +76,7 @@
             <span>Record voice</span>
           </button>
         </div>
-        <span class="composer-media-hint">JPG, PNG, WebP photo or WAV, MP3, OGG, WebM voice note · up to {{ "%.1f"|format(vision_max_image_bytes / 1000000) }} MB</span>
+        <span class="composer-media-hint">JPG, PNG, WebP photo or WAV, MP3, OGG, WebM voice note · max {{ media_max_attachments }} files · {{ "%.1f"|format(vision_max_image_bytes / 1000000) }} MB each · {{ "%.1f"|format(media_max_total_bytes / 1000000) }} MB total</span>
       </div>
       <div class="composer-box">
         <label class="sr-only" for="message">Message the support agent</label>
@@ -153,7 +153,7 @@
           <span class="badge {% if vision_ready %}badge--success{% else %}badge--neutral{% endif %}">Photo check {% if vision_ready %}ready{% else %}provider key needed{% endif %}</span>
           <span class="badge {% if voice_ready %}badge--success{% else %}badge--neutral{% endif %}">Voice message {% if voice_ready %}ready{% else %}provider key needed{% endif %}</span>
         </div>
-        <p class="muted small">Attach a damage photo to a refund message, upload an audio file, or record a voice note. Voice is transcribed and handled like text; photo verdicts are stored before approval.</p>
+        <p class="muted small">Send text, a photo, a voice note, or any supported combination. Voice is transcribed and combined with typed text; photo verdicts are stored before approval. Photo-only messages get a quick prompt for the order details.</p>
       </div>
     </section>
   </aside>

@@ -312,6 +312,280 @@ class TestVoiceBonus:
         assert response.json()["error"] == "not_found_in_scope"
 
 
+class TestMultimodalCombinations:
+    def test_voice_plus_text_combines_transcript_and_typed_note(
+        self, bonus_client: TestClient
+    ) -> None:
+        phone = _phone()
+        audio = _upload(
+            bonus_client,
+            "audio",
+            tenant="aurora",
+            phone=phone,
+            content=WAV_BYTES,
+            media_type="audio/wav",
+        )
+        event_id, payload = _event(
+            tenant="aurora",
+            phone=phone,
+            text="Please also check ORD-2001",
+            voice_ref=str(audio["reference"]),
+        )
+        response = bonus_client.post(
+            "/webhook", json=payload, headers={"X-Eval-Seam": "voice_bangla"}
+        )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["status"] == "processed"
+        rows = _query(
+            "SELECT text, voice_reference FROM events WHERE event_id = :event_id",
+            {"event_id": event_id},
+        )
+        assert len(rows) == 1
+        stored_text = str(rows[0][0])
+        assert SEAM_TRANSCRIPT in stored_text
+        assert "Please also check ORD-2001" in stored_text
+        assert rows[0][1] == audio["reference"]
+        steps = _query(
+            "SELECT d.steps::text FROM decisions d JOIN events e ON e.id = d.event_id "
+            "WHERE e.event_id = :event_id ORDER BY d.id DESC LIMIT 1",
+            {"event_id": event_id},
+        )
+        assert steps and '"station": "voice"' in str(steps[0][0])
+
+        replay = bonus_client.post(
+            "/webhook", json=payload, headers={"X-Eval-Seam": "voice_unavailable"}
+        )
+        assert replay.status_code == 200, replay.text
+        assert replay.json()["duplicate"] is True
+
+        collision_payload = dict(payload)
+        collision_payload["text"] = "A different typed note"
+        collision = bonus_client.post(
+            "/webhook",
+            json=collision_payload,
+            headers={"X-Eval-Seam": "voice_bangla"},
+        )
+        assert collision.status_code == 400
+        assert collision.json()["error"] == "duplicate_collision"
+
+    def test_voice_plus_image_keeps_both_media_steps(
+        self, bonus_client: TestClient
+    ) -> None:
+        phone = _phone()
+        audio = _upload(
+            bonus_client,
+            "audio",
+            tenant="aurora",
+            phone=phone,
+            content=WAV_BYTES,
+            media_type="audio/wav",
+        )
+        image = _upload(
+            bonus_client,
+            "images",
+            tenant="aurora",
+            phone=phone,
+            content=PNG_BYTES,
+            media_type="image/png",
+        )
+        event_id, payload = _event(
+            tenant="aurora",
+            phone=phone,
+            voice_ref=str(audio["reference"]),
+            image_ref=str(image["reference"]),
+        )
+        response = bonus_client.post(
+            "/webhook", json=payload, headers={"X-Eval-Seam": "voice_bangla"}
+        )
+        assert response.status_code == 200, response.text
+        rows = _query(
+            "SELECT voice_reference, image_reference FROM events "
+            "WHERE event_id = :event_id",
+            {"event_id": event_id},
+        )
+        assert rows == [(audio["reference"], image["reference"])]
+        steps = _query(
+            "SELECT d.steps::text FROM decisions d JOIN events e ON e.id = d.event_id "
+            "WHERE e.event_id = :event_id ORDER BY d.id DESC LIMIT 1",
+            {"event_id": event_id},
+        )
+        assert steps
+        assert '"station": "voice"' in str(steps[0][0])
+        assert '"station": "vision"' in str(steps[0][0])
+
+    def test_voice_typed_text_and_image_can_arrive_together(
+        self, bonus_client: TestClient
+    ) -> None:
+        phone = _phone()
+        audio = _upload(
+            bonus_client,
+            "audio",
+            tenant="aurora",
+            phone=phone,
+            content=WAV_BYTES,
+            media_type="audio/wav",
+        )
+        image = _upload(
+            bonus_client,
+            "images",
+            tenant="aurora",
+            phone=phone,
+            content=PNG_BYTES,
+            media_type="image/png",
+        )
+        event_id, payload = _event(
+            tenant="aurora",
+            phone=phone,
+            text="Please check ORD-2001",
+            voice_ref=str(audio["reference"]),
+            image_ref=str(image["reference"]),
+        )
+        response = bonus_client.post(
+            "/webhook", json=payload, headers={"X-Eval-Seam": "voice_bangla"}
+        )
+        assert response.status_code == 200, response.text
+        rows = _query(
+            "SELECT text, voice_reference, image_reference FROM events "
+            "WHERE event_id = :event_id",
+            {"event_id": event_id},
+        )
+        assert len(rows) == 1
+        assert SEAM_TRANSCRIPT in str(rows[0][0])
+        assert "Please check ORD-2001" in str(rows[0][0])
+        assert rows[0][1] == audio["reference"]
+        assert rows[0][2] == image["reference"]
+        steps = _query(
+            "SELECT d.steps::text FROM decisions d JOIN events e ON e.id = d.event_id "
+            "WHERE e.event_id = :event_id ORDER BY d.id DESC LIMIT 1",
+            {"event_id": event_id},
+        )
+        assert steps
+        assert '"station": "voice"' in str(steps[0][0])
+        assert '"station": "vision"' in str(steps[0][0])
+
+    def test_image_only_is_accepted_and_asks_for_order_details(
+        self, bonus_client: TestClient
+    ) -> None:
+        phone = _phone()
+        image = _upload(
+            bonus_client,
+            "images",
+            tenant="aurora",
+            phone=phone,
+            content=PNG_BYTES,
+            media_type="image/png",
+        )
+        event_id, payload = _event(
+            tenant="aurora",
+            phone=phone,
+            image_ref=str(image["reference"]),
+        )
+        response = bonus_client.post(
+            "/webhook", json=payload, headers={"X-Eval-Seam": "vision_damaged"}
+        )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["status"] == "processed"
+        assert body["language"] == "en"
+        assert "photo" in str(body["reply"]).lower()
+        assert "order number" in str(body["reply"]).lower()
+        rows = _query(
+            "SELECT text, image_reference FROM events WHERE event_id = :event_id",
+            {"event_id": event_id},
+        )
+        assert rows == [("", image["reference"])]
+        steps = _query(
+            "SELECT d.steps::text FROM decisions d JOIN events e ON e.id = d.event_id "
+            "WHERE e.event_id = :event_id ORDER BY d.id DESC LIMIT 1",
+            {"event_id": event_id},
+        )
+        assert steps and '"station": "vision"' in str(steps[0][0])
+
+
+class TestMediaCaps:
+    def test_combined_media_total_cap_rejects_before_provider_calls(
+        self, bonus_client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        phone = _phone()
+        audio = _upload(
+            bonus_client,
+            "audio",
+            tenant="aurora",
+            phone=phone,
+            content=WAV_BYTES,
+            media_type="audio/wav",
+        )
+        image = _upload(
+            bonus_client,
+            "images",
+            tenant="aurora",
+            phone=phone,
+            content=PNG_BYTES,
+            media_type="image/png",
+        )
+        monkeypatch.setenv("MEDIA_MAX_TOTAL_BYTES", "10")
+        get_settings.cache_clear()
+        event_id, payload = _event(
+            tenant="aurora",
+            phone=phone,
+            voice_ref=str(audio["reference"]),
+            image_ref=str(image["reference"]),
+        )
+        response = bonus_client.post(
+            "/webhook", json=payload, headers={"X-Eval-Seam": "voice_bangla"}
+        )
+        assert response.status_code == 413
+        assert response.json()["error"] == "payload_too_large"
+        assert (
+            _query(
+                "SELECT id FROM events WHERE event_id = :event_id",
+                {"event_id": event_id},
+            )
+            == []
+        )
+
+    def test_media_attachment_count_cap_rejects_excess_combination(
+        self, bonus_client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        phone = _phone()
+        audio = _upload(
+            bonus_client,
+            "audio",
+            tenant="aurora",
+            phone=phone,
+            content=WAV_BYTES,
+            media_type="audio/wav",
+        )
+        image = _upload(
+            bonus_client,
+            "images",
+            tenant="aurora",
+            phone=phone,
+            content=PNG_BYTES,
+            media_type="image/png",
+        )
+        monkeypatch.setenv("MEDIA_MAX_ATTACHMENTS", "1")
+        get_settings.cache_clear()
+        event_id, payload = _event(
+            tenant="aurora",
+            phone=phone,
+            text="check both",
+            voice_ref=str(audio["reference"]),
+            image_ref=str(image["reference"]),
+        )
+        response = bonus_client.post("/webhook", json=payload)
+        assert response.status_code == 400
+        assert response.json()["error"] == "validation_failed"
+        assert (
+            _query(
+                "SELECT id FROM events WHERE event_id = :event_id",
+                {"event_id": event_id},
+            )
+            == []
+        )
+
+
 class TestVisionBonus:
     def test_vision_verdict_recorded_on_refund_action_before_approval(
         self,

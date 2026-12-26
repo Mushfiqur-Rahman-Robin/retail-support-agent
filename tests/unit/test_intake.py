@@ -89,6 +89,54 @@ class TestEnvelopeParsing:
                 }
             )
 
+    @pytest.mark.parametrize(
+        "content",
+        [
+            {"text": "hello"},
+            {"voice_ref": "voice-reference"},
+            {"image_ref": "image-reference"},
+            {"text": "hello", "image_ref": "image-reference"},
+            {"text": "hello", "voice_ref": "voice-reference"},
+            {"voice_ref": "voice-reference", "image_ref": "image-reference"},
+            {
+                "text": "hello",
+                "voice_ref": "voice-reference",
+                "image_ref": "image-reference",
+            },
+        ],
+    )
+    def test_every_supported_content_combination_parses(
+        self, content: dict[str, str]
+    ) -> None:
+        event = WebhookEventIn.model_validate(
+            {
+                "event_id": "e-combo",
+                "tenant": "aurora",
+                "from": "+8801711000001",
+                "seq": 1,
+                "sent_at": "2026-12-21T10:00:00+06:00",
+                **content,
+            }
+        )
+        assert event.event_id == "e-combo"
+
+    @pytest.mark.parametrize(
+        "content",
+        [{}, {"text": "   "}, {"text": "\n\t"}],
+    )
+    def test_empty_content_is_rejected(self, content: dict[str, str]) -> None:
+        with pytest.raises(ValidationError):
+            WebhookEventIn.model_validate(
+                {
+                    "event_id": "e-empty",
+                    "tenant": "aurora",
+                    "from": "+8801711000001",
+                    "seq": 1,
+                    "sent_at": "2026-12-21T10:00:00+06:00",
+                    **content,
+                }
+            )
+
 
 class TestLanguageTiers:
     def test_bengali_script_detects_bn(self) -> None:
@@ -141,6 +189,7 @@ class TestTemplates:
     def test_all_kinds_render_in_all_registers(self) -> None:
         for kind in (
             "polite-prompt",
+            "image-received",
             "refusal",
             "error",
             "not-found",

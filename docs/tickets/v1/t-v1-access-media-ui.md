@@ -26,7 +26,7 @@ The deployed HTML interface is protected from random visitors while the machine 
 ## Edge cases
 - Gate disabled when both keys empty in local dev and tests. Partial pair or short password fails fast.
 - Open redirect attempts through `next` fall back to `/`. `/access` loops back to `/` after successful sign-in.
-- Voice note replaces typed text and disables textarea until removed. Image upload can accompany text or a voice note.
+- Voice note combines with typed text and can accompany a photo. Image upload can accompany text or a voice note, and photo-only messages get a clarifying prompt (updated by ED-62).
 - Missing vision or speech provider key shows a clear error or `unavailable` verdict and never creates an unsafe action.
 
 ## Verification
