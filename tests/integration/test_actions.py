@@ -674,6 +674,27 @@ class TestPolicyQuestionsAndCache:
         assert "order date" in reply
         assert body["policy_version"] == "aurora-2026-11-15"
 
+    def test_aurora_exchange_question_requests_photo_advisory(
+        self, client: TestClient, offline_llm: OfflineLlmClient
+    ) -> None:
+        _script(offline_llm, IntentExtraction(intent="policy_question", order_refs=[]))
+        body = _post(
+            client,
+            _event(
+                "pol-exchange-photo",
+                "aurora",
+                _fresh_phone(),
+                1,
+                "Can I exchange a damaged item?",
+            ),
+        )
+        assert body["language"] == "en"
+        reply = str(body["reply"]).lower()
+        assert "exchange" in reply
+        assert "photo" in reply
+        assert "if you have one" in reply
+        assert "required" not in reply
+
     def test_aurora_kurti_notice_window_is_10_days_banglish(
         self, client: TestClient, offline_llm: OfflineLlmClient
     ) -> None:

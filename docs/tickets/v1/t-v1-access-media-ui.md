@@ -20,7 +20,7 @@ The deployed HTML interface is protected from random visitors while the machine 
 - [x] Documentation and ticket refresh: ED-61, PRD surfaces and FR-26 note, SPEC API pages and configuration table, ARCHITECTURE overview and deployment view, RUNBOOK local/production/staff/media sections, README frontend tour, quick start, configuration and media scope, CHANGELOG Unreleased, TASKS, coverage map, TRACEABILITY_MATRIX, MUST_DO_CHECKS lessons, AI_TOOLING, VIDEO_SCRIPT and owner actions. Evidence: docs/ENGINEERING_DECISIONS.md, docs/PRD.md, docs/SPEC.md, docs/ARCHITECTURE.md, docs/RUNBOOK.md, README.md, docs/CHANGELOG.md, docs/TASKS.md, docs/tickets/v1/README.md, docs/TRACEABILITY_MATRIX.md, docs/MUST_DO_CHECKS.md, docs/AI_TOOLING.md, docs/VIDEO_SCRIPT.md, `.owner-actions.local.md`.
 
 ## Out of scope
-- Live VPS deployment, DNS changes, certbot execution, repository push approval and main merge (owner gates in t-v1-release).
+- Live VPS deployment, DNS changes, certbot execution and main merge (owner gates in t-v1-release). Dev push was completed on 2026-12-26.
 - Real time telephone voice calling (still out of scope, ED-53).
 
 ## Edge cases

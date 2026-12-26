@@ -11,7 +11,7 @@ Self-maintaining session checklist. When the product owner corrects behavior or 
 5. Every decision that needs the product owner's output gets asked. Common ground trade-offs are decided by engineering and recorded as EDs.
 6. Ask before every push. Never push unprompted. Feature branch into dev, explicit merges to main, main is sacred.
 7. No secrets ever. Read key names, never key values. `.env` untracked, placeholders inert, scans green, history clean.
-8. The repository stays publishable: no engagement origin, no recruiting context, no external brief framing in any committed file or history item (U-19).
+8. The repository stays publishable: no engagement origin, no recruiting context, no external brief framing in any committed file or new history item (U-19). On 2026-12-26 the product owner decided to keep the one existing ancestral history phrase as is without a history rewrite (ED-66), while tracked files stay clean and the e2e scan passes.
 9. Tests, docs, and tickets are part of done. Coverage gates 80 overall, 85 money and identity core. Lint, types, security scans clean.
 10. Grill and regrill. Fresh independent review passes for documents and implementations. Honest gaps reported straight.
 11. Use Context7 or official docs before writing code against any library API.
@@ -154,6 +154,12 @@ Never hand edit schema or destroy volumes to fix migration drift. Stop and ask.
 3. Every event persists `message_type` (text, image, voice, mixed) and `message_kinds` from the original customer inputs before internal transcription. Voice only stays `voice` even though the event text stores the transcript, and mixed kinds remain in canonical text, image, voice order. Backfills must recognize the voice typed note marker so historical rows do not misclassify.
 4. PRD FR-09, the PRD media provider note and SPEC 4.9 state that Aurora damaged claims request a damage photo with an advisory vision verdict in v1, per the owner decision recorded in ED-63 and ED-65. The original client policy file still carries `photo required` as source policy context, and the parser extracts that fact, but enforcement is never a hard gate. Do not hard block refund acceptance or staff approval on a missing or non damaging verdict without a new owner decision, an approved ED amendment and revised evaluation and load fixtures. Keep the docs explicit that enforcement is advisory so PRD, SPEC and code agree.
 5. Additive schema changes for bounded message types use PostgreSQL enums, a consistency check, NOT NULL defaults and an index in one migration. Test both full upgrade and downgrade and the backfill from the previous revision before treating the migration as done.
+
+## 6i. Session lessons (2026-12-26, advisory photo wording and U-19 closeout)
+
+1. When docs say a damage photo is requested with an advisory vision verdict, customer-facing replies must not say the photo is required in any register. Keep reply wording advisory in English, Banglish and Bangla, and test both the flagship refund reply and the exchange policy reply so required wording cannot return.
+2. The U-19 owner decision of 2026-12-26 keeps the existing git history as is with no rewrite or force push. Keep tracked files clean, keep the e2e publishable scan passing, and record the accepted ancestral phrase honestly instead of claiming history is clean or that a rewrite is pending.
+3. Before pushing a closeout pass, grep every status row across PRD, PLANNING, TASKS, tickets, TRACEABILITY_MATRIX, AI_TOOLING and AGENTS.md plus CLAUDE.md for resolved owner gates and stale ticket counts, and update every copy in the same change.
 
 ## 7. Self-maintenance protocol
 

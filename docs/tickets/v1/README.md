@@ -34,6 +34,7 @@ One ticket per TASKS.md task. A task is done only when its ticket's subtickets a
 | MED-1 | t-v1-media-chain.md | ED-63, FR-09, FR-13, FR-14, FR-18, U-05, U-06, bonus vision and voice providers |
 | MED-2 | t-v1-gemini-transcribe-costs.md | ED-64, FR-09, FR-13, FR-14, FR-23, FR-25, U-05, U-06, Gemini Transcribe 1 fallback and media cost metrics |
 | MSG-1 | t-v1-message-types.md | ED-65, FR-04, FR-09, FR-19, FR-23, persisted event message types and photo gate clarification |
+| ALN-1 | t-v1-alignment-closeout.md | ED-66, FR-09, advisory photo reply wording alignment and U-19 history owner decision |
 | RET-1 | t-v1-retro.md | ED-31, PRD Section 16 after delivery row |
 
 Every PRD FR (01 to 26), every U mandate (01 to 20), and every companion deliverable (D1 to D5) maps to at least one ticket. FR-15 policy versioning is owned by t-v1-policy together with FR-14. The full matrix lives in docs/TRACEABILITY_MATRIX.md.

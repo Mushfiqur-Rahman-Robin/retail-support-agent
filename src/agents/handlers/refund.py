@@ -196,22 +196,22 @@ def _policy_note(policy_facts: PolicyFacts, language: Language) -> str:
     if policy_facts.damaged_full_refund_or_exchange and policy_facts.photo_required:
         return {
             Language.EN: (
-                "You may also choose an exchange, and please keep a photo of "
-                "the damaged item ready."
+                "You may also choose an exchange, and please share a photo of "
+                "the damaged item if you have one."
             ),
             Language.BANGLISH: (
-                "Apni chaile exchange o nite paren, ebong damaged item er ekta "
-                "photo ready rakhben."
+                "Apni chaile exchange o nite paren, ebong somvob hole damaged "
+                "item er ekta photo pathaben."
             ),
             Language.BN: (
-                "আপনি চাইলে এক্সচেঞ্জও নিতে পারেন, এবং ক্ষতিগ্রস্ত পণ্যের একটি ছবি প্রস্তুত রাখুন।"
+                "আপনি চাইলে এক্সচেঞ্জও নিতে পারেন, এবং সম্ভব হলে ক্ষতিগ্রস্ত পণ্যের একটি ছবি পাঠাবেন।"
             ),
         }[language]
     if policy_facts.photo_required:
         return {
-            Language.EN: "Please keep a photo of the damaged item ready.",
-            Language.BANGLISH: "Damaged item er ekta photo ready rakhben.",
-            Language.BN: "ক্ষতিগ্রস্ত পণ্যের একটি ছবি প্রস্তুত রাখুন।",
+            Language.EN: "Please share a photo of the damaged item if you have one.",
+            Language.BANGLISH: "Somvob hole damaged item er ekta photo pathaben.",
+            Language.BN: "সম্ভব হলে ক্ষতিগ্রস্ত পণ্যের একটি ছবি পাঠাবেন।",
         }[language]
     return ""
 
