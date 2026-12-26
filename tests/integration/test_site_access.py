@@ -12,7 +12,7 @@ from tests.integration.conftest import OfflineLlmClient
 
 pytestmark = pytest.mark.integration
 
-SITE_USERNAME = "markopolo_ai"
+SITE_USERNAME = "site_access_user"
 SITE_PASSWORD = "a" * 64  # pragma: allowlist secret - test-only placeholder
 SESSION_SIGNING_KEY = "integration-site-gate-signing-secret"  # pragma: allowlist secret
 

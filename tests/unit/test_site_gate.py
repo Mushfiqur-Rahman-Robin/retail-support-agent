@@ -14,20 +14,20 @@ DIFFERENT_SIGNING_KEY = "different-signing-key"  # pragma: allowlist secret
 def test_token_round_trip_returns_claims() -> None:
     token = create_site_access_token(
         secret=SIGNING_KEY,
-        username="markopolo_ai",
+        username="site_access_user",
         ttl_seconds=120,
         now=1_000,
     )
     claims = verify_site_access_token(token, secret=SIGNING_KEY, now=1_010)
     assert claims is not None
-    assert claims.sub == "markopolo_ai"
+    assert claims.sub == "site_access_user"
     assert claims.exp == 1_120
 
 
 def test_expired_tampered_and_wrong_secret_tokens_are_rejected() -> None:
     token = create_site_access_token(
         secret=SIGNING_KEY,
-        username="markopolo_ai",
+        username="site_access_user",
         ttl_seconds=10,
         now=1_000,
     )

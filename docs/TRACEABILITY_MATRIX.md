@@ -29,7 +29,7 @@ Every requirement source maps to the ticket that implements it and the verificat
 | R3 | FR-21 load test | t-v1-load | docs/reports/load-test-report.md all invariants PASS | done (LOD-1) |
 | ED-55 | OpenRouter fallback credential rotation | t-v1-llm-layer, t-v1-release | settings and adapter tests, CI accepts either secret | done (ED-55) |
 | ED-56 | Single production .env convention | t-v1-release, t-v1-docker-ci | prod compose, deploy.sh, check-env.sh, architecture test | done (ED-56) |
-| ED-61 | Production interface access gate, media UI, matrix green theme, manual test sheet | t-v1-access-media-ui | settings and gate helper unit tests, gated page integration tests, media UI markup checks, matrix green CSS sweep, local test sheet | done locally (ED-61; live deploy owner gate) |
+| ED-61 | Production interface access gate, media UI, matrix green theme, manual test sheet | t-v1-access-media-ui | settings and gate helper unit tests, gated page integration tests, media UI markup checks, matrix green CSS sweep, local test sheet | done locally (ED-61, live deploy owner gate) |
 | R6 | FR-22 release pipeline | t-v1-docker-ci, t-v1-release | CI v1 green run 51664158238, CI v2 eval gate and deploy workflow committed, live deploy and rollback drill owner gated | partial (live owner gate) |
 | U-07 | FR-23 KPIs and tracing | t-v1-observability | tests/unit/test_observability.py, tests/integration/test_observability.py | done (OBS-1) |
 | U-07 | FR-24 analytics page | t-v1-analytics | page and API tests in tests/integration/test_analytics.py, server rendered provenance page, error rate user visible semantics (ED-57, ED-58) | done (ANL-1, ED-57, ED-58) |
