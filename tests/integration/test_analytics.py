@@ -834,7 +834,20 @@ class TestAnalyticsPage:
         assert demo.status_code == 200
         assert "AI Agent Chat" in demo.text
         assert "Talk to your support agent" in demo.text
+        assert (
+            "Send a message to experience the live support agent end to end"
+            in demo.text
+        )
+        assert "not a mock form" not in demo.text
+        assert "data-theme-toggle" in demo.text
+        assert "prefers-color-scheme: dark" in demo.text
         assert "chat-form" in demo.text
+        css_response = analytics_client.get("/static/style.css")
+        assert css_response.status_code == 200
+        assert ':root[data-theme="dark"]' in css_response.text
+        script_response = analytics_client.get("/static/app.js")
+        assert script_response.status_code == 200
+        assert "setupTheme" in script_response.text
         assert "/static/style.css?v=" in demo.text
         assert "/static/app.js?v=" in demo.text
         assert demo.headers.get("cache-control") == "no-store"
