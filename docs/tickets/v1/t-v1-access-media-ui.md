@@ -27,7 +27,7 @@ The deployed HTML interface is protected from random visitors while the machine 
 - Gate disabled when both keys empty in local dev and tests. Partial pair or short password fails fast.
 - Open redirect attempts through `next` fall back to `/`. `/access` loops back to `/` after successful sign-in.
 - Voice note combines with typed text and can accompany a photo. Image upload can accompany text or a voice note, and photo-only messages get a clarifying prompt (updated by ED-62).
-- Missing vision or speech provider key shows a clear error or `unavailable` verdict and never creates an unsafe action.
+- When both configured media providers are unavailable, the UI shows a clear error or `unavailable` verdict and never creates an unsafe action. The readiness badges reflect the selected media provider credentials (ED-63).
 
 ## Verification
 - [x] Unit and integration tests cover settings defaults and validation, token round trip, expiry, tamper, open redirect blocking, public path bypass, 303 page gating, login/logout cookie flow, media UI markup present and no purple CSS token. Evidence: tests/unit/test_site_gate.py, tests/unit/test_config.py, tests/integration/test_site_access.py.

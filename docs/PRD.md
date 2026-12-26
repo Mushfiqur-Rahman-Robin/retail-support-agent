@@ -158,6 +158,8 @@ Owner instruction 2026-12-24: the four bonus items are in scope for this deliver
 | Dashboard with cost, latency, failures, pending approvals per brand, with alerts | 2 | The analytics page covers most of this. Alerts are the incremental part |
 | Automated red team generator for injection and data leak attacks | 2 | Same gate |
 
+Media provider note (owner instruction 2026-12-26, ED-63): vision and voice use OpenRouter primary with Gemini direct fallback, reusing the existing multimodal models and provider keys. Dedicated OpenAI compatible media providers remain optional. The damage photo check remains an advisory verdict recorded for staff and is not a hard refund gate. No exchange action executes automatically.
+
 The product owner plans all four. The attempt order, strictly behind a green core, is: alerts increment, vision, voice, red team generator. Bonus items never offset a safety failure. If the timebox threatens the core, bonuses drop in the reverse order.
 
 ## 6. Functional requirements

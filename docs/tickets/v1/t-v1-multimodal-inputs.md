@@ -23,7 +23,7 @@ Every supported combination of text, photo and voice is accepted safely with exp
 ## Out of scope
 - New money actions such as partial refunds or a separate exchange workflow.
 - Real time telephony voice calling.
-- Using the OpenRouter text key automatically for speech transcription.
+- Separate dedicated speech-to-text endpoints or telephony streaming beyond the multimodal media chain (ED-63).
 
 ## Edge cases
 - Partial attachments: text only, image only, voice only and every two or three input combination are valid. Empty or whitespace-only content is rejected.

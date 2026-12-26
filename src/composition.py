@@ -13,7 +13,7 @@ import redis.asyncio as redis
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.config import Settings
-from src.config.enums import LlmProvider
+from src.config.enums import LlmProvider, MediaProvider
 from src.domain.ports import (
     AsrPort,
     CompletionPort,
@@ -29,6 +29,10 @@ from src.llm.asr_adapter import OpenAiCompatibleAsrAdapter
 from src.llm.client import LlmClient
 from src.llm.embeddings_adapter import GeminiEmbeddingsAdapter
 from src.llm.gemini_adapter import GeminiAdapter
+from src.llm.media_chain import (
+    OpenRouterGeminiAsrAdapter,
+    OpenRouterGeminiVisionAdapter,
+)
 from src.llm.openrouter_adapter import OpenRouterAdapter
 from src.llm.vision_adapter import OpenAiCompatibleVisionAdapter
 
@@ -65,6 +69,22 @@ def build_provider_pair(
     )
 
 
+def build_vision_client(
+    settings: Settings, provider_client: httpx.AsyncClient
+) -> VisionPort:
+    """Build the configured vision adapter or OpenRouter-Gemini chain (ED-63)."""
+    if settings.vision_provider is MediaProvider.OPENAI_COMPATIBLE:
+        return OpenAiCompatibleVisionAdapter(settings, provider_client)
+    return OpenRouterGeminiVisionAdapter(settings, provider_client)
+
+
+def build_asr_client(settings: Settings, provider_client: httpx.AsyncClient) -> AsrPort:
+    """Build the configured speech adapter or OpenRouter-Gemini chain (ED-63)."""
+    if settings.asr_provider is MediaProvider.OPENAI_COMPATIBLE:
+        return OpenAiCompatibleAsrAdapter(settings, provider_client)
+    return OpenRouterGeminiAsrAdapter(settings, provider_client)
+
+
 def build_runtime(settings: Settings) -> ApplicationRuntime:
     """Build the full application runtime from typed settings only."""
     engine = build_engine(settings)
@@ -79,8 +99,8 @@ def build_runtime(settings: Settings) -> ApplicationRuntime:
     )
     embeddings_adapter = GeminiEmbeddingsAdapter(settings, provider_client)
     payments_client = PaymentsClient(settings, provider_client)
-    vision_client = OpenAiCompatibleVisionAdapter(settings, provider_client)
-    asr_client = OpenAiCompatibleAsrAdapter(settings, provider_client)
+    vision_client = build_vision_client(settings, provider_client)
+    asr_client = build_asr_client(settings, provider_client)
     return ApplicationRuntime(
         settings=settings,
         engine=engine,

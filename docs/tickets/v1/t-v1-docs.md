@@ -16,7 +16,7 @@ Deliver the complete, internally consistent, grilled documentation set derived f
 - [x] ARCHITECTURE.md: component map, boundaries and import rules, data flow, deployment view, review checklist.
 - [x] SYSTEM_DESIGN.md: ER and seven sequence diagrams as Mermaid (ED-35), traceability table. Diagram sources committed under docs/assets/.
 - [x] PLANNING.md: phase gates, breakdown, DoD, risks. Day 2, Day 3 up to owner gates and bonus phases marked complete on 2026-12-26 by product owner instruction.
-- [x] ENGINEERING_DECISIONS.md: ED-01 to ED-62 with rationale, including ED-55 credential rotation, ED-56 single .env, ED-57 error rate semantics, ED-58 UI refresh, ED-59 UI v2 completeness and freshness, ED-60 dark mode, mobile polish and visual README, ED-61 production interface access gate, media UI and matrix green polish, and ED-62 multimodal inputs, media caps and Bangladeshi Bangla prompts.
+- [x] ENGINEERING_DECISIONS.md: ED-01 to ED-63 with rationale, including ED-55 credential rotation, ED-56 single .env, ED-57 error rate semantics, ED-58 UI refresh, ED-59 UI v2 completeness and freshness, ED-60 dark mode, mobile polish and visual README, ED-61 production interface access gate, media UI and matrix green polish, ED-62 multimodal inputs, media caps and Bangladeshi Bangla prompts, and ED-63 OpenRouter primary with Gemini fallback vision and speech media chain.
 - [x] MUST_DO_CHECKS.md: standing instructions and gates.
 - [x] TASKS.md and docs/tickets/v1/ with 100 percent task to ticket coverage (29 tickets including t-v1-retro, verified by the e2e gate).
 - [x] TRACEABILITY_MATRIX.md, RUNBOOK.md, CHANGELOG.md, index.md.

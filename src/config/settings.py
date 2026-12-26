@@ -40,7 +40,7 @@ DEFAULT_OPENROUTER_BASE_URL: str = "https://openrouter.ai/api/v1"
 """OpenRouter endpoint used when OPENROUTER_BASE_URL is not configured."""
 
 DEFAULT_OPENAI_BASE_URL: str = "https://api.openai.com/v1"
-"""OpenAI compatible endpoint used for vision and speech by default (ED-52, ED-53)."""
+"""OpenAI compatible endpoint for optional media provider overrides (ED-52, ED-53, ED-63)."""
 
 DEFAULT_AFFIRMATIVE_TOKENS: tuple[str, ...] = ("yes", "y", "confirm")
 """Deterministic confirmation tokens (ED-26), the SPEC Section 18 default."""
@@ -213,13 +213,13 @@ class Settings(BaseSettings):
     site_access_username: str = ""
     site_access_password: SecretStr = SecretStr("")
 
-    # --- Bonus media adapters (ED-52, ED-53) -------------------------------
-    vision_provider: MediaProvider = MediaProvider.OPENAI_COMPATIBLE
+    # --- Bonus media adapters (ED-52, ED-53, ED-63) -------------------------
+    vision_provider: MediaProvider = MediaProvider.OPENROUTER_GEMINI
     vision_api_key: SecretStr = SecretStr("")
     vision_model: str = "gpt-4o-mini"
     vision_base_url: str = ""
     vision_max_image_bytes: int = Field(default=2_000_000, ge=1)
-    asr_provider: MediaProvider = MediaProvider.OPENAI_COMPATIBLE
+    asr_provider: MediaProvider = MediaProvider.OPENROUTER_GEMINI
     asr_api_key: SecretStr = SecretStr("")
     asr_model: str = "whisper-1"
     asr_base_url: str = ""
@@ -507,6 +507,29 @@ class Settings(BaseSettings):
         return (
             self.asr_api_key.get_secret_value()
             or self.openai_api_key.get_secret_value()
+        )
+
+    @property
+    def is_vision_provider_ready(self) -> bool:
+        """Whether the configured vision provider has usable credentials.
+
+        The default OpenRouter primary and Gemini fallback chain is usable
+        when either provider credential exists. A dedicated OpenAI compatible
+        adapter override needs its own key or the shared OpenAI key (ED-63).
+        """
+        if self.vision_provider is MediaProvider.OPENAI_COMPATIBLE:
+            return bool(self.effective_vision_api_key)
+        return bool(self.openrouter_api_key_values) or bool(
+            self.gemini_api_key.get_secret_value()
+        )
+
+    @property
+    def is_voice_provider_ready(self) -> bool:
+        """Whether the configured speech provider has usable credentials."""
+        if self.asr_provider is MediaProvider.OPENAI_COMPATIBLE:
+            return bool(self.effective_asr_api_key)
+        return bool(self.openrouter_api_key_values) or bool(
+            self.gemini_api_key.get_secret_value()
         )
 
     @property

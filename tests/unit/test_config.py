@@ -76,12 +76,12 @@ class TestDefaults:
         assert settings.outbox_lease_s == 60
         assert settings.outbox_prune_interval_s == 600
         assert settings.outbox_retention_hours == 24
-        assert settings.vision_provider.value == "openai_compatible"
+        assert settings.vision_provider.value == "openrouter_gemini"
         assert settings.vision_api_key.get_secret_value() == ""
         assert settings.vision_model == "gpt-4o-mini"
         assert settings.vision_base_url == ""
         assert settings.vision_max_image_bytes == 2_000_000
-        assert settings.asr_provider.value == "openai_compatible"
+        assert settings.asr_provider.value == "openrouter_gemini"
         assert settings.asr_api_key.get_secret_value() == ""
         assert settings.asr_model == "whisper-1"
         assert settings.asr_base_url == ""
@@ -249,6 +249,62 @@ class TestProviderRequirements:
         with pytest.raises(ValidationError) as error_info:
             Settings(_env_file=None)
         assert "pricing table" in str(error_info.value)
+
+
+# ---------------------------------------------------------------------------
+# Media provider readiness (ED-63)
+# ---------------------------------------------------------------------------
+
+
+class TestMediaProviderReadiness:
+    def test_default_chain_is_ready_with_existing_provider_credentials(self) -> None:
+        settings = Settings(_env_file=None)
+        assert settings.is_vision_provider_ready is True
+        assert settings.is_voice_provider_ready is True
+
+    def test_default_chain_is_ready_with_fallback_openrouter_key(self) -> None:
+        settings = Settings(
+            _env_file=None,
+            openrouter_api_key="",
+            openrouter_fallback_api_key="unit-test-fallback-key",  # pragma: allowlist secret
+        )
+        assert settings.is_vision_provider_ready is True
+        assert settings.is_voice_provider_ready is True
+
+    def test_openai_compatible_override_needs_its_dedicated_or_shared_key(
+        self,
+    ) -> None:
+        missing = Settings(
+            _env_file=None,
+            vision_provider="openai_compatible",
+            vision_api_key="",
+            openai_api_key="",
+            asr_provider="openai_compatible",
+            asr_api_key="",
+        )
+        assert missing.is_vision_provider_ready is False
+        assert missing.is_voice_provider_ready is False
+
+        dedicated = Settings(
+            _env_file=None,
+            vision_provider="openai_compatible",
+            vision_api_key="unit-test-vision-key",  # pragma: allowlist secret
+            asr_provider="openai_compatible",
+            asr_api_key="unit-test-asr-key",  # pragma: allowlist secret
+        )
+        assert dedicated.is_vision_provider_ready is True
+        assert dedicated.is_voice_provider_ready is True
+
+        shared = Settings(
+            _env_file=None,
+            vision_provider="openai_compatible",
+            vision_api_key="",
+            openai_api_key="unit-test-openai-key",  # pragma: allowlist secret
+            asr_provider="openai_compatible",
+            asr_api_key="",
+        )
+        assert shared.is_vision_provider_ready is True
+        assert shared.is_voice_provider_ready is True
 
 
 # ---------------------------------------------------------------------------

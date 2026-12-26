@@ -26,8 +26,9 @@ class LlmProvider(StrEnum):
 
 
 class MediaProvider(StrEnum):
-    """Media adapter choice for voice and vision (ED-52, ED-53)."""
+    """Media adapter choice for voice and vision (ED-52, ED-53, ED-63)."""
 
+    OPENROUTER_GEMINI = "openrouter_gemini"
     OPENAI_COMPATIBLE = "openai_compatible"
 
 
