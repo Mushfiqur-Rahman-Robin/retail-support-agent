@@ -1,0 +1,1 @@
+I could not verify the damage photo for order {order_id} right now, so a damaged-item refund cannot be accepted yet. Please try again shortly, or ask for a human agent if you need help.

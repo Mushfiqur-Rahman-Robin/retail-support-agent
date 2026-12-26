@@ -650,19 +650,21 @@ class TestVisionBonus:
         assert response.json()["status"] == "processed"
         rows = _query(
             "SELECT status::text, vision_verdict::text, vision_reason, "
-            "image_reference, image_media_type, vision_checked_at "
+            "image_reference, image_media_type, vision_checked_at, "
+            "is_photo_required "
             "FROM action_requests WHERE order_id = :order_id "
             "ORDER BY created_at DESC LIMIT 1",
             {"order_id": order_id},
         )
         assert rows
-        status, verdict, reason, reference, media_type, checked = rows[0]
+        status, verdict, reason, reference, media_type, checked, required = rows[0]
         assert status == "pending_approval"
         assert verdict == "damaged"
         assert reason == "seam_forced_damaged"
         assert reference == image["reference"]
         assert media_type == "image/png"
         assert checked is not None
+        assert required is True
         audits = _query(
             "SELECT action, payload::text FROM audit_events "
             "WHERE action = 'vision_checked' AND action_request_id IN "
@@ -679,10 +681,20 @@ class TestVisionBonus:
         assert '"station": "vision"' in str(decisions[0][0])
         assert "seam_forced_damaged" in str(decisions[0][0])
 
-    def test_vision_unavailable_is_recorded_fail_safe(
+    @pytest.mark.parametrize(
+        "seam,expected_verdict",
+        [
+            ("vision_not_damaged", "not_damaged"),
+            ("vision_uncertain", "uncertain"),
+            ("vision_unavailable", "unavailable"),
+        ],
+    )
+    def test_vision_unconfirmed_blocks_refund_request_fail_safe(
         self,
         bonus_client: TestClient,
         offline_llm: OfflineLlmClient,
+        seam: str,
+        expected_verdict: str,
     ) -> None:
         _tenant, phone, order_id = _create_order(
             tenant="aurora",
@@ -715,16 +727,26 @@ class TestVisionBonus:
             image_ref=str(image["reference"]),
         )
         response = bonus_client.post(
-            "/webhook", json=payload, headers={"X-Eval-Seam": "vision_unavailable"}
+            "/webhook", json=payload, headers={"X-Eval-Seam": seam}
         )
         assert response.status_code == 200, response.text
+        assert response.json()["actions"] == []
+        assert "photo" in str(response.json()["reply"]).lower()
         rows = _query(
             "SELECT status::text, vision_verdict::text, vision_reason "
             "FROM action_requests WHERE order_id = :order_id "
             "ORDER BY created_at DESC LIMIT 1",
             {"order_id": order_id},
         )
-        assert rows == [("pending_approval", "unavailable", "provider_unavailable")]
+        assert rows == []
+        audits = _query(
+            "SELECT payload::text FROM audit_events "
+            "WHERE action = 'refund_photo_blocked' "
+            "ORDER BY id DESC LIMIT 1",
+            {},
+        )
+        assert audits
+        assert expected_verdict in str(audits[0][0])
 
     def test_duplicate_image_replays_without_reassessing(
         self, bonus_client: TestClient
@@ -905,7 +927,7 @@ class TestVisionBonus:
         )
         assert decisions == [(1,)]
 
-    def test_followup_photo_attaches_verdict_to_pending_refund(
+    def test_missing_photo_then_followup_creates_and_updates_request(
         self,
         bonus_client: TestClient,
         offline_llm: OfflineLlmClient,
@@ -931,15 +953,16 @@ class TestVisionBonus:
             phone=phone,
             text=f"please refund order {order_id}, item is damaged",
         )
-        initial_id = str(initial["event_id"])
         initial_response = bonus_client.post("/webhook", json=initial)
         assert initial_response.status_code == 200, initial_response.text
+        assert initial_response.json()["actions"] == []
+        assert "photo" in str(initial_response.json()["reply"]).lower()
         rows = _query(
             "SELECT status::text, vision_verdict::text FROM action_requests "
             "WHERE order_id = :order_id ORDER BY created_at DESC LIMIT 1",
             {"order_id": order_id},
         )
-        assert rows == [("pending_approval", None)]
+        assert rows == []
         image = _upload(
             bonus_client,
             "images",
@@ -969,10 +992,10 @@ class TestVisionBonus:
             "/webhook", json=followup, headers={"X-Eval-Seam": "vision_damaged"}
         )
         assert followup_response.status_code == 200, followup_response.text
-        assert initial_id != followup_id
         rows = _query(
             "SELECT status::text, vision_verdict::text, vision_reason, "
-            "image_reference FROM action_requests WHERE order_id = :order_id "
+            "image_reference, is_photo_required "
+            "FROM action_requests WHERE order_id = :order_id "
             "ORDER BY created_at DESC LIMIT 1",
             {"order_id": order_id},
         )
@@ -982,6 +1005,7 @@ class TestVisionBonus:
                 "damaged",
                 "seam_forced_damaged",
                 image["reference"],
+                True,
             )
         ]
         audits = _query(

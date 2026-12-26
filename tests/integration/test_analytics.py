@@ -20,6 +20,7 @@ from tests.integration.test_actions import (
     _fresh_phone,
     _post,
     _query,
+    _upload_image,
 )
 from tests.integration.test_money import FakeGateway, _latest_request, _run_worker
 
@@ -58,6 +59,7 @@ def analytics_client(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
         ]
     )
     monkeypatch.setenv("STAFF_USERS_JSON", staff_json)
+    monkeypatch.setenv("FAILURE_SEAM_ENABLED", "true")
     _query(
         "INSERT INTO tenants (code, name) VALUES (:code, 'Analytics Test') "
         "ON CONFLICT (code) DO NOTHING",
@@ -633,6 +635,7 @@ class TestProvenanceAndDecisionAudit:
                 claim="damaged item",
             )
         )
+        image_ref = _upload_image(client, tenant=tenant, phone=phone)
         quote = _post(
             client,
             _event(
@@ -641,7 +644,9 @@ class TestProvenanceAndDecisionAudit:
                 phone,
                 1,
                 f"please refund order {order_id}, it is damaged",
+                image_ref=image_ref,
             ),
+            headers={"X-Eval-Seam": "vision_damaged"},
         )
         assert quote["status"] == "processed"
         confirmed = _post(
@@ -681,8 +686,10 @@ class TestProvenanceAndDecisionAudit:
         assert body["final_state"] == "succeeded"
         assert body["order"]["order_id"] == order_id
         assert body["requesting_event"]["text"]
-        assert body["requesting_event"]["message_type"] == "text"
-        assert body["requesting_event"]["message_kinds"] == ["text"]
+        assert body["requesting_event"]["message_type"] == "mixed"
+        assert body["requesting_event"]["message_kinds"] == ["text", "image"]
+        assert body["action_request"]["is_photo_required"] is True
+        assert body["action_request"]["vision_verdict"] == "damaged"
         assert body["policy_version"]["version"] == 2
         assert body["decision"]["id"] == decision_id
         assert body["provider_calls"]
@@ -697,8 +704,8 @@ class TestProvenanceAndDecisionAudit:
         decision_body = decision.json()
         assert decision_body["decision"]["id"] == decision_id
         assert decision_body["event"]["event_id"]
-        assert decision_body["event"]["message_type"] == "text"
-        assert decision_body["event"]["message_kinds"] == ["text"]
+        assert decision_body["event"]["message_type"] == "mixed"
+        assert decision_body["event"]["message_kinds"] == ["text", "image"]
         assert decision_body["policy_version"]["version"] == 2
         assert any(
             str(action["id"]) == action_id
@@ -727,7 +734,8 @@ class TestProvenanceAndDecisionAudit:
         assert "Refund provenance" in page.text
         assert order_id in page.text
         assert "Message type" in page.text
-        assert "text · text" in page.text
+        assert "mixed · text, image" in page.text
+        assert "Photo requirement" in page.text
         assert "Audit timeline" in page.text
         assert "refund_request_created" in page.text
         scoped_token = _login(analytics_client, "analyst")

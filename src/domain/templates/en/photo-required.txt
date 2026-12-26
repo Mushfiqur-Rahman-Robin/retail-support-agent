@@ -1,0 +1,1 @@
+For order {order_id}, a damage photo is required for damaged-item refunds. Please attach one clear photo of the damaged item and send it with your refund or exchange request.

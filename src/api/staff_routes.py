@@ -16,6 +16,7 @@ from src.config import get_settings
 from src.config.enums import Environment, StaffRole
 from src.staff.approvals import (
     ApprovalNotFoundError,
+    PhotoVerificationRequiredError,
     StaleDecisionError,
     decide_refund,
     list_approval_queue,
@@ -131,6 +132,11 @@ def build_staff_routes() -> APIRouter:
                 "conflict_stale",
                 [error.reason, f"current_status={error.current_status}"],
             ) from None
+        except PhotoVerificationRequiredError as error:
+            raise ApiError(
+                "conflict_photo_required",
+                [error.reason, f"current_status={error.current_status}"],
+            ) from None
         return JSONResponse(content=result.model_dump(mode="json"))
 
     @router.post("/approvals/{action_request_id}/reject")
@@ -158,6 +164,11 @@ def build_staff_routes() -> APIRouter:
         except StaleDecisionError as error:
             raise ApiError(
                 "conflict_stale",
+                [error.reason, f"current_status={error.current_status}"],
+            ) from None
+        except PhotoVerificationRequiredError as error:
+            raise ApiError(
+                "conflict_photo_required",
                 [error.reason, f"current_status={error.current_status}"],
             ) from None
         return JSONResponse(content=result.model_dump(mode="json"))

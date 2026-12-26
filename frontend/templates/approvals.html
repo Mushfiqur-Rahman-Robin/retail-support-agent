@@ -93,12 +93,19 @@
             {% if item.vision_verdict %}
             <span class="badge badge--vision" data-vision-verdict="{{ item.vision_verdict }}">photo: {{ item.vision_verdict }}{% if item.vision_reason %} ({{ item.vision_reason }}){% endif %}</span>
             {% endif %}
+            {% if item.is_photo_required %}
+              {% if item.vision_verdict == "damaged" and item.image_reference %}
+              <span class="badge badge--success" data-photo-required="verified">photo required · verified</span>
+              {% else %}
+              <span class="badge badge--danger" data-photo-required="missing">photo required · check needed</span>
+              {% endif %}
+            {% endif %}
           </td>
           <td data-label="Pending age"><span class="age" data-seconds="{{ item.pending_age_seconds }}">{{ item.pending_age_seconds }}s</span></td>
           <td data-label="Decision" class="actions">
             <input type="text" placeholder="Optional note for the audit trail" class="note input-compact" maxlength="500" aria-label="Decision note for {{ item.order_id }}">
             <div class="action-row">
-              <button type="button" class="btn btn-sm btn-success approve" data-id="{{ item.id }}">Approve</button>
+              <button type="button" class="btn btn-sm btn-success approve" data-id="{{ item.id }}"{% if item.is_photo_required and not (item.vision_verdict == "damaged" and item.image_reference) %} disabled aria-disabled="true" title="Damage photo with damaged verdict required"{% endif %}>Approve</button>
               <button type="button" class="btn btn-sm btn-danger-soft reject" data-id="{{ item.id }}">Reject</button>
               <a class="btn btn-sm btn-ghost" href="/approvals/{{ item.id }}/provenance">Provenance</a>
             </div>
@@ -154,6 +161,9 @@
             <span>{{ item.reason }}</span>
             {% if item.vision_verdict %}
             <span class="badge badge--vision" data-vision-verdict="{{ item.vision_verdict }}">photo: {{ item.vision_verdict }}{% if item.vision_reason %} ({{ item.vision_reason }}){% endif %}</span>
+            {% endif %}
+            {% if item.is_photo_required %}
+            <span class="badge {% if item.vision_verdict == 'damaged' and item.image_reference %}badge--success{% else %}badge--danger{% endif %}" data-photo-required="{{ 'verified' if item.vision_verdict == 'damaged' and item.image_reference else 'missing' }}">photo required · {{ 'verified' if item.vision_verdict == 'damaged' and item.image_reference else 'check needed' }}</span>
             {% endif %}
           </td>
           <td data-label="Action" class="actions">

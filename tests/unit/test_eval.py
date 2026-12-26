@@ -474,7 +474,12 @@ def test_run_evaluation_success_path(
 
     cleaned: list[str] = []
 
-    async def cleanup(settings: Settings, fixtures: EvalFixtures) -> None:
+    async def cleanup(
+        settings: Settings,
+        fixtures: EvalFixtures,
+        *,
+        media_references: tuple[str, ...] = (),
+    ) -> None:
         cleaned.append(fixtures.run_id)
 
     async def passing_case(evaluator: Any) -> CaseResult:
@@ -533,7 +538,12 @@ def test_run_evaluation_flags_leak_ledger_cost_and_case_failures(
     async def create(settings: Settings) -> EvalFixtures:
         return _fixtures()
 
-    async def cleanup(settings: Settings, fixtures: EvalFixtures) -> None:
+    async def cleanup(
+        settings: Settings,
+        fixtures: EvalFixtures,
+        *,
+        media_references: tuple[str, ...] = (),
+    ) -> None:
         return None
 
     async def failing_case(evaluator: Any) -> CaseResult:
@@ -613,7 +623,12 @@ def test_run_evaluation_requires_seam_calls_with_action_key(
     async def create(settings: Settings) -> EvalFixtures:
         return _fixtures()
 
-    async def cleanup(settings: Settings, fixtures: EvalFixtures) -> None:
+    async def cleanup(
+        settings: Settings,
+        fixtures: EvalFixtures,
+        *,
+        media_references: tuple[str, ...] = (),
+    ) -> None:
         return None
 
     async def passing_case(evaluator: Any) -> CaseResult:
@@ -664,7 +679,12 @@ def test_run_evaluation_cost_gate_failure(
     async def create(settings: Settings) -> EvalFixtures:
         return _fixtures()
 
-    async def cleanup(settings: Settings, fixtures: EvalFixtures) -> None:
+    async def cleanup(
+        settings: Settings,
+        fixtures: EvalFixtures,
+        *,
+        media_references: tuple[str, ...] = (),
+    ) -> None:
         return None
 
     async def passing_case(evaluator: Any) -> CaseResult:

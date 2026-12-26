@@ -29,7 +29,7 @@ from src.domain.confirmation import (
     build_confirmation_quote,
 )
 from src.domain.language import Language
-from src.domain.media import VisionAttachment
+from src.domain.media import VisionAttachment, VisionVerdict
 from src.domain.templates import render_template
 from src.infrastructure.action_repository import ActionRepository, ActionRequestRecord
 from src.infrastructure.audit_repository import AuditRepository
@@ -196,24 +196,111 @@ def _policy_note(policy_facts: PolicyFacts, language: Language) -> str:
     if policy_facts.damaged_full_refund_or_exchange and policy_facts.photo_required:
         return {
             Language.EN: (
-                "You may also choose an exchange, and please share a photo of "
-                "the damaged item if you have one."
+                "You may also choose an exchange. A damage photo is required "
+                "for damaged-item refunds, and the checked photo is on file."
             ),
             Language.BANGLISH: (
-                "Apni chaile exchange o nite paren, ebong somvob hole damaged "
-                "item er ekta photo pathaben."
+                "Apni chaile exchange o nite paren. Damaged item refund er "
+                "jonno photo abashyok, ebong check kora photo on file ache."
             ),
             Language.BN: (
-                "আপনি চাইলে এক্সচেঞ্জও নিতে পারেন, এবং সম্ভব হলে ক্ষতিগ্রস্ত পণ্যের একটি ছবি পাঠাবেন।"
+                "আপনি চাইলে এক্সচেঞ্জও নিতে পারেন। ক্ষতিগ্রস্ত পণ্যের রিফান্ডের জন্য "
+                "ছবি আবশ্যক, এবং যাচাই করা ছবিটি নথিতে আছে।"
             ),
         }[language]
     if policy_facts.photo_required:
         return {
-            Language.EN: "Please share a photo of the damaged item if you have one.",
-            Language.BANGLISH: "Somvob hole damaged item er ekta photo pathaben.",
-            Language.BN: "সম্ভব হলে ক্ষতিগ্রস্ত পণ্যের একটি ছবি পাঠাবেন।",
+            Language.EN: (
+                "A damage photo is required for damaged-item refunds, and the "
+                "checked photo is on file."
+            ),
+            Language.BANGLISH: (
+                "Damaged item refund er jonno photo abashyok, ebong check kora "
+                "photo on file ache."
+            ),
+            Language.BN: (
+                "ক্ষতিগ্রস্ত পণ্যের রিফান্ডের জন্য ছবি আবশ্যক, এবং যাচাই করা ছবিটি নথিতে আছে।"
+            ),
         }[language]
     return ""
+
+
+async def _photo_gate_outcome(
+    connection: AsyncConnection,
+    *,
+    tenant_code: str,
+    order: OwnedOrder,
+    language: Language,
+    facts: str,
+    check_warranty: bool,
+    policy_facts: PolicyFacts,
+    vision_input: VisionAttachment | None,
+    event_db_id: int,
+) -> "HandlerOutcome | None":
+    """Enforce the required damage photo and vision check before acceptance.
+
+    client policy states that damaged item refunds require a photo and the
+    bonus brief requires a vision check before a refund goes to approval.
+    Return a safe localized outcome with no money action when the photo is
+    missing or the vision model did not confirm damage (ED-67).
+    """
+    audit = AuditRepository(connection)
+    if vision_input is None:
+        await audit.record(
+            actor_type="rule",
+            actor_id="photo_gate",
+            action="refund_photo_required",
+            tenant_code=tenant_code,
+            event_id=event_db_id,
+            payload={
+                "order_id": order.order_id,
+                "policy_version_id": policy_facts.policy_version_id,
+                "reason": "missing_photo",
+            },
+        )
+        return HandlerOutcome(
+            reply=render_template("photo-required", language, order_id=order.order_id),
+            intent="refund_request",
+            outcome="clarified",
+            allowed_order_ids=(order.order_id,),
+            resolved_facts_text=facts,
+            check_warranty_duration=check_warranty,
+            order_refs=(order.order_id,),
+        )
+    if vision_input.verdict is VisionVerdict.DAMAGED:
+        return None
+    template_kind = {
+        VisionVerdict.NOT_DAMAGED: "photo-not-damaged",
+        VisionVerdict.UNCERTAIN: "photo-uncertain",
+        VisionVerdict.UNAVAILABLE: "photo-unavailable",
+    }[vision_input.verdict]
+    await audit.record(
+        actor_type="rule",
+        actor_id="photo_gate",
+        action="refund_photo_blocked",
+        tenant_code=tenant_code,
+        event_id=event_db_id,
+        payload={
+            "order_id": order.order_id,
+            "policy_version_id": policy_facts.policy_version_id,
+            "vision_verdict": vision_input.verdict.value,
+            "vision_reason": vision_input.reason,
+            "image_reference": vision_input.reference,
+        },
+    )
+    return HandlerOutcome(
+        reply=render_template(template_kind, language, order_id=order.order_id),
+        intent="refund_request",
+        outcome=(
+            "refused"
+            if vision_input.verdict is VisionVerdict.NOT_DAMAGED
+            else "clarified"
+        ),
+        allowed_order_ids=(order.order_id,),
+        resolved_facts_text=facts,
+        check_warranty_duration=check_warranty,
+        order_refs=(order.order_id,),
+    )
 
 
 def _strip_claim_noise(text: str) -> str:
@@ -520,6 +607,23 @@ async def handle_refund_request(
             facts=facts,
             check_warranty=check_warranty,
         )
+    requires_photo = bool(
+        policy_facts.photo_required and reason_code == "damaged_item_policy"
+    )
+    if requires_photo:
+        photo_gate = await _photo_gate_outcome(
+            connection,
+            tenant_code=tenant_code,
+            order=order,
+            language=language,
+            facts=facts,
+            check_warranty=check_warranty,
+            policy_facts=policy_facts,
+            vision_input=vision_input,
+            event_db_id=event_db_id,
+        )
+        if photo_gate is not None:
+            return photo_gate
     amount_bdt = order.total_bdt
     request_id = str(uuid4())
     idempotency_key = f"refund:{tenant_code}:{order.order_id}:{amount_bdt}:{request_id}"
@@ -542,6 +646,7 @@ async def handle_refund_request(
         threshold_bdt=threshold_bdt,
         requesting_event_id=event_db_id,
         policy_version_id=policy_facts.policy_version_id,
+        is_photo_required=requires_photo,
     )
     await audit.record(
         actor_type="customer",

@@ -94,6 +94,24 @@ def _create_order(
     return tenant, chosen_phone, chosen_order
 
 
+PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+
+
+def _upload_image(client: TestClient, *, tenant: str, phone: str) -> str:
+    """Upload one tiny valid damage photo and return its reference."""
+    response = client.post(
+        "/api/v1/media/images",
+        content=PNG_BYTES,
+        headers={
+            "X-Tenant-Code": tenant,
+            "X-Customer-Phone": phone,
+            "Content-Type": "image/png",
+        },
+    )
+    assert response.status_code == 200, response.text
+    return str(response.json()["reference"])
+
+
 def _event(
     event_id: str,
     tenant: str,
@@ -101,8 +119,9 @@ def _event(
     seq: int,
     text_content: str,
     sent_at: str = "2026-12-21T10:00:00+06:00",
+    image_ref: str | None = None,
 ) -> dict[str, object]:
-    return {
+    payload: dict[str, object] = {
         "event_id": f"{event_id}-{uuid.uuid4().hex[:8]}",
         "tenant": tenant,
         "from": phone,
@@ -110,6 +129,9 @@ def _event(
         "sent_at": sent_at,
         "text": text_content,
     }
+    if image_ref is not None:
+        payload["image_ref"] = image_ref
+    return payload
 
 
 @pytest.fixture()
@@ -120,8 +142,12 @@ def client(offline_llm: OfflineLlmClient) -> Iterator[TestClient]:
         yield test_client
 
 
-def _post(client: TestClient, payload: dict[str, object]) -> dict[str, object]:
-    response = client.post("/webhook", json=payload)
+def _post(
+    client: TestClient,
+    payload: dict[str, object],
+    headers: dict[str, str] | None = None,
+) -> dict[str, object]:
+    response = client.post("/webhook", json=payload, headers=headers)
     assert response.status_code == 200, response.text
     body: dict[str, object] = response.json()
     return body
@@ -674,7 +700,7 @@ class TestPolicyQuestionsAndCache:
         assert "order date" in reply
         assert body["policy_version"] == "aurora-2026-11-15"
 
-    def test_aurora_exchange_question_requests_photo_advisory(
+    def test_aurora_exchange_question_states_photo_required(
         self, client: TestClient, offline_llm: OfflineLlmClient
     ) -> None:
         _script(offline_llm, IntentExtraction(intent="policy_question", order_refs=[]))
@@ -692,8 +718,8 @@ class TestPolicyQuestionsAndCache:
         reply = str(body["reply"]).lower()
         assert "exchange" in reply
         assert "photo" in reply
-        assert "if you have one" in reply
-        assert "required" not in reply
+        assert "required" in reply
+        assert "if you have one" not in reply
 
     def test_aurora_kurti_notice_window_is_10_days_banglish(
         self, client: TestClient, offline_llm: OfflineLlmClient

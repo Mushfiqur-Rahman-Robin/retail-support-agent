@@ -302,7 +302,7 @@ async def handle_policy_question(
             Language.EN: (
                 "For damaged items we can offer a full refund or an exchange."
                 + (
-                    " Please share a photo of the damaged item if you have one."
+                    " A photo of the damaged item is required."
                     if policy_facts.photo_required
                     else ""
                 )
@@ -310,7 +310,7 @@ async def handle_policy_question(
             Language.BANGLISH: (
                 "Damaged item er jonno full refund ba exchange dutoi paoa jay."
                 + (
-                    " Somvob hole damaged item er ekta photo pathaben."
+                    " Damaged item er ekta photo abashyok."
                     if policy_facts.photo_required
                     else ""
                 )
@@ -318,7 +318,7 @@ async def handle_policy_question(
             Language.BN: (
                 "ক্ষতিগ্রস্ত পণ্যের জন্য সম্পূর্ণ রিফান্ড বা এক্সচেঞ্জ দুটোই পাওয়া যায়।"
                 + (
-                    " সম্ভব হলে ক্ষতিগ্রস্ত পণ্যের একটি ছবি পাঠাবেন।"
+                    " ক্ষতিগ্রস্ত পণ্যের একটি ছবি আবশ্যক।"
                     if policy_facts.photo_required
                     else ""
                 )
