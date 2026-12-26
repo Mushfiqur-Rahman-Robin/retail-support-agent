@@ -144,7 +144,7 @@ def _normal_text(state: _ConversationState) -> str:
         if state.pending_confirmation:
             return "yes"
         if not state.refund_requested:
-            return f"I want a refund for a damaged item, order {order_id}"
+            return f"I want a refund for an unworn item with tags, order {order_id}"
         return _status_text(order_id)
     return _status_text(order_id)
 

@@ -95,6 +95,9 @@ def _insert_event_and_request(
     phone: str = "+8801711000001",
     amount: int = 6800,
     status: str = "pending_approval",
+    is_photo_required: bool = False,
+    image_reference: str | None = None,
+    vision_verdict: str | None = None,
 ) -> str:
     action_id = str(uuid.uuid4())
     event_id = f"stf-{uuid.uuid4().hex[:12]}"
@@ -122,9 +125,12 @@ def _insert_event_and_request(
     _query(
         "INSERT INTO action_requests (id, tenant_code, order_tenant_code, order_id, "
         "customer_phone_e164, type, amount_bdt, reason, status, idempotency_key, "
-        "threshold_bdt, requesting_event_id, policy_version_id) VALUES "
+        "threshold_bdt, requesting_event_id, policy_version_id, is_photo_required, "
+        "image_reference, vision_verdict, vision_checked_at) VALUES "
         "(CAST(:id AS uuid), :tenant, :tenant, :order_id, :phone, 'refund', :amount, "
-        "'damaged_item', :status, :key, 2000, :event_db_id, :policy_id)",
+        "'damaged_item', :status, :key, 2000, :event_db_id, :policy_id, "
+        ":is_photo_required, :image_reference, CAST(:vision_verdict AS vision_verdict), "
+        "CASE WHEN :vision_verdict IS NULL THEN NULL ELSE now() END)",
         {
             "id": action_id,
             "tenant": tenant_code,
@@ -135,6 +141,9 @@ def _insert_event_and_request(
             "key": f"idem-{action_id}",
             "event_db_id": event_db_id,
             "policy_id": policy_id,
+            "is_photo_required": is_photo_required,
+            "image_reference": image_reference,
+            "vision_verdict": vision_verdict,
         },
     )
     return action_id
@@ -346,6 +355,7 @@ class TestApprovals:
         assert item["amount_bdt"] == 6800
         assert item["pending_age_seconds"] >= 0
         assert item["item"] == "Jamdani saree"
+        assert item["is_photo_required"] is False
 
     def test_approve_moves_to_provider_pipeline_with_outbox_and_audit(
         self, staff_client: TestClient
@@ -387,6 +397,95 @@ class TestApprovals:
         actions = [row[0] for row in audits]
         assert "approval_decided" in actions
         assert "refund_transition" in actions
+
+    @pytest.mark.parametrize(
+        "image_reference,vision_verdict",
+        [
+            (None, None),
+            ("img-ref-1", "not_damaged"),
+            ("img-ref-2", "uncertain"),
+            ("img-ref-3", "unavailable"),
+        ],
+    )
+    def test_approve_photo_required_needs_damaged_verdict(
+        self,
+        staff_client: TestClient,
+        image_reference: str | None,
+        vision_verdict: str | None,
+    ) -> None:
+        action_id = _insert_event_and_request(
+            is_photo_required=True,
+            image_reference=image_reference,
+            vision_verdict=vision_verdict,
+        )
+        token = _login(staff_client)
+        response = staff_client.post(
+            f"/api/v1/approvals/{action_id}/approve",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"note": "try approve"},
+        )
+        assert response.status_code == 409, response.text
+        body = response.json()
+        assert body["error"] == "conflict_photo_required"
+        assert any("photo" in detail for detail in body["details"])
+        rows = _query(
+            "SELECT status::text FROM action_requests WHERE id = CAST(:id AS uuid)",
+            {"id": action_id},
+        )
+        assert rows == [("pending_approval",)]
+        assert _query(
+            "SELECT count(*) FROM outbox WHERE payload->>'action_request_id' = :id",
+            {"id": action_id},
+        ) == [(0,)]
+        audits = _query(
+            "SELECT action FROM audit_events WHERE action_request_id = CAST(:id AS uuid)",
+            {"id": action_id},
+        )
+        assert "approval_attempt_photo_required" in {str(row[0]) for row in audits}
+
+    def test_approve_photo_required_with_damaged_verdict_succeeds(
+        self, staff_client: TestClient
+    ) -> None:
+        action_id = _insert_event_and_request(
+            is_photo_required=True,
+            image_reference="img-ref-verified",
+            vision_verdict="damaged",
+        )
+        token = _login(staff_client)
+        response = staff_client.post(
+            f"/api/v1/approvals/{action_id}/approve",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"note": "photo verified"},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["status"] == "provider_pending"
+        assert _query(
+            "SELECT status::text FROM action_requests WHERE id = CAST(:id AS uuid)",
+            {"id": action_id},
+        ) == [("provider_pending",)]
+
+    def test_approvals_page_marks_photo_required_and_disables_approve(
+        self, staff_client: TestClient
+    ) -> None:
+        _insert_event_and_request(is_photo_required=True)
+        _login(staff_client)
+        page = staff_client.get("/approvals")
+        assert page.status_code == 200, page.text
+        assert "photo required · check needed" in page.text
+        assert 'disabled aria-disabled="true"' in page.text
+
+    def test_reject_photo_required_without_photo_still_allowed(
+        self, staff_client: TestClient
+    ) -> None:
+        action_id = _insert_event_and_request(is_photo_required=True)
+        token = _login(staff_client)
+        response = staff_client.post(
+            f"/api/v1/approvals/{action_id}/reject",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"note": "no photo"},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["status"] == "rejected"
 
     def test_reject_keeps_terminal_state_and_no_outbox(
         self, staff_client: TestClient

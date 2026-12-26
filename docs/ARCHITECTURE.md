@@ -8,7 +8,7 @@
 
 ## 1. System overview
 
-A modular monolith: one FastAPI service, one PostgreSQL database, one Redis, the payment provider mock, and background workers inside the same service process pool. Seven server rendered pages are served by the same application: the production interface sign-in at `/access` (ED-61), the chat workspace at `/` with text, damage photo and Bangla voice controls supporting every supported input combination (ED-62), staff login at `/login`, refund approvals at `/approvals`, refund provenance at `/approvals/{action_request_id}/provenance`, analytics at `/analytics`, and policy versions at `/policies`. No separate frontend build, no agent framework, no message broker. Every external capability sits behind an adapter (LLM providers, media providers, embeddings, payment provider) so swaps are configuration. Damage photo and voice transcription use the OpenRouter primary and Gemini direct fallback media chain by default (ED-63). Gemini voice fallback uses the dedicated Gemini Transcribe 1 model and successful media calls record token usage and cost in `llm_usage` (ED-64). Every event stores its message type (text, image, voice or mixed) and included kinds (ED-65).
+A modular monolith: one FastAPI service, one PostgreSQL database, one Redis, the payment provider mock, and background workers inside the same service process pool. Seven server rendered pages are served by the same application: the production interface sign-in at `/access` (ED-61), the chat workspace at `/` with text, damage photo and Bangla voice controls supporting every supported input combination (ED-62), staff login at `/login`, refund approvals at `/approvals`, refund provenance at `/approvals/{action_request_id}/provenance`, analytics at `/analytics`, and policy versions at `/policies`. No separate frontend build, no agent framework, no message broker. Every external capability sits behind an adapter (LLM providers, media providers, embeddings, payment provider) so swaps are configuration. Damage photo and voice transcription use the OpenRouter primary and Gemini direct fallback media chain by default (ED-63). Gemini voice fallback uses the dedicated Gemini Transcribe 1 model and successful media calls record token usage and cost in `llm_usage` (ED-64). Every event stores its message type (text, image, voice or mixed) and included kinds (ED-65). Aurora damaged-item refunds require a damage photo and a damaged vision verdict before request acceptance and staff approval (ED-67), with missing or unconfirmed photo outcomes creating no refund request.
 
 ```
                  ┌────────────────────────────────────────────────┐
@@ -87,13 +87,13 @@ Summaries only, full rationale in docs/ENGINEERING_DECISIONS.md.
 6. Contentless pre-screen: no alphabetic content, templated prompt, zero model calls. Image-only messages still run the vision check and return the localized image-received template asking for the order details (ED-62).
 7. Language: heuristic tiers, classifier only for mixed, fallback chain.
 8. Intent: extractor with strict schema. Fail closed after one repair attempt.
-9. Route: handler per intent. Handlers verify claims against the database, apply policy facts, and either answer (reads), quote (confirmation gate), execute-and-quote (address change), create request (refund, handover), or refuse.
+9. Route: handler per intent. Handlers verify claims against the database, apply policy facts, and either answer (reads), quote (confirmation gate), execute-and-quote (address change), create request (refund, handover), or refuse. An Aurora damaged-item refund checks the required photo gate first and creates no request when the photo is missing or the vision verdict is not damaged (ED-67).
 10. Money writes: the action_requests row is created in the same transaction as the decision. No outbox row exists yet: the refund gate (customer confirmation on the auto path, staff approval above the limit) must pass first. The reply returns immediately.
 11. Output guardrail: draft checked against resolved facts. Blocked drafts replaced by templates.
 12. Compose: composer phrases in the resolved language from resolved facts. Timeout falls back to the deterministic template.
 13. Audit: decision row, audit_events rows, llm_usage rows including vision and speech media calls with Decimal cost, kpi_messages row, same transaction as the state change.
 14. Workers: claim outbox batch (SKIP LOCKED), execute refund via provider adapter with idempotency key, classify outcome, advance state machine, reconcile unknowns via ledger, write provider_calls and audit rows.
-15. Approvals: staff approves (version guard), state moves to provider_pending, outbox row enqueued in the same transaction.
+15. Approvals: staff approves (version guard). An is_photo_required request must have an image reference and a damaged vision verdict or the approval returns conflict_photo_required. State moves to provider_pending and the outbox row is enqueued in the same transaction.
 16. Recovery: refund_recover sweep on startup and schedule resumes pending and unknown requests.
 17. Prune: outbox_prune deletes completed rows older than retention.
 
@@ -104,7 +104,7 @@ Summaries only, full rationale in docs/ENGINEERING_DECISIONS.md.
 | OpenRouter (LLM) | HTTP adapter, strict timeouts | Fallback to Gemini, then templates |
 | Gemini direct (LLM fallback) | HTTP adapter | Templates (EC-F-02) |
 | OpenRouter media chain primary (ED-63) | HTTP chat completions adapter with image_url or input_audio, bounded retries, credential rotation on 401/402/403, strict timeouts | Fallback to Gemini direct media chain |
-| Gemini direct media chain fallback (ED-63, ED-64) | HTTP generateContent adapter with inlineData, bounded retries, strict timeouts, GEMINI_MODEL for vision and GEMINI_TRANSCRIBE_MODEL default gemini-transcribe-1 for voice | Fail closed: vision records unavailable, voice returns 502 provider_error |
+| Gemini direct media chain fallback (ED-63, ED-64) | HTTP generateContent adapter with inlineData, bounded retries, strict timeouts, GEMINI_MODEL for vision and GEMINI_TRANSCRIBE_MODEL default gemini-transcribe-1 for voice | Fail closed: vision records unavailable which blocks required-photo refund requests and approval, voice returns 502 provider_error |
 | Embedding provider | HTTP adapter | Cache disabled, flows continue |
 | mock_payments.py | HTTP adapter, idempotency keys | Classification per Section 12.2, recovery sweep |
 | PostgreSQL | asyncpg via repositories | Health degraded, intake returns retryable 5xx (EC-F-06) |

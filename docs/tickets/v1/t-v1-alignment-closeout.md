@@ -17,11 +17,14 @@ Remove every remaining customer-facing contradiction with the advisory damage ph
 - [x] Record U-19 owner decision to keep existing git history as is without a rewrite across status docs, decision log, ticket tree, planning, traceability, AI tooling, changelog, agent instructions and local owner notes. Evidence: docs/ENGINEERING_DECISIONS.md ED-66, docs/PRD.md, docs/PLANNING.md, docs/TASKS.md, docs/tickets/v1/t-v1-docs.md, docs/tickets/v1/t-v1-release.md, docs/tickets/v1/t-v1-access-media-ui.md, docs/tickets/v1/t-v1-media-chain.md, docs/tickets/v1/README.md, docs/TRACEABILITY_MATRIX.md, docs/AI_TOOLING.md, docs/MUST_DO_CHECKS.md, docs/CHANGELOG.md, docs/index.md, AGENTS.md, CLAUDE.md, `.owner-actions.local.md`.
 - [x] Keep the soft gate behavior unchanged and keep data/seed/policies/aurora.md byte identical as source policy context. Evidence: PRD FR-09, SPEC 4.9, ED-65, ED-66.
 
+## Follow-up note
+- The advisory reply wording from ALN-1 was superseded on 2026-12-26 by the hard damage photo gate in ED-67 and t-v1-photo-gate-hardening, which aligns with the client data pack Photo required policy and vision check before approval.
+
 ## Out of scope
-- History rewrite or force push, hard photo gating, exchange action execution, modifying seed data, spending provider credits or live deployment.
+- History rewrite or force push, exchange action execution, modifying seed data, spending provider credits or live deployment. Hard photo gating was out of scope for ALN-1 and was added later under ED-67.
 
 ## Edge cases
-- The source seed policy still says Photo required, which is documented as source policy context while v1 enforcement and reply wording are advisory.
+- The source seed policy says Photo required, which was advisory during ALN-1 and is now enforced as a hard gate by ED-67.
 - All three reply registers stay within the existing policy facts and fail closed behavior.
 - Existing tracked file scan and secrets baseline remain green with the accepted ancestral history phrase left untouched.
 

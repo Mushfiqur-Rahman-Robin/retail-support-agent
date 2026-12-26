@@ -42,6 +42,9 @@ SENSITIVE_FIXTURE_MARKER: str = "secret saree"
 MAX_COST_PER_MESSAGE_USD: float = 0.005
 """Average per message cost gate (FR-25)."""
 
+EVAL_DAMAGE_PNG: bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+"""Tiny deterministic PNG used for required damage photo evaluation uploads."""
+
 
 class CaseError(Exception):
     """One evaluation assertion failed with a human readable reason."""
@@ -148,6 +151,7 @@ class Evaluator:
         self.current_decisions: list[str] = []
         self._seq: dict[tuple[str, str], int] = {}
         self._sent_counter: int = 0
+        self.uploaded_media_references: list[str] = []
 
     async def login(self) -> None:
         """Authenticate the evaluation staff administrator."""
@@ -180,6 +184,32 @@ class Evaluator:
         self._sent_counter += 1
         return datetime.now(UTC).isoformat()
 
+    async def upload_image(self, tenant: str, phone: str) -> str:
+        """Upload one tiny synthetic damage photo and track it for cleanup."""
+        response = await self.client.post(
+            "/api/v1/media/images",
+            content=EVAL_DAMAGE_PNG,
+            headers={
+                "X-Tenant-Code": tenant,
+                "X-Customer-Phone": phone,
+                "Content-Type": "image/png",
+            },
+        )
+        if response.status_code != 200:
+            raise CaseError(
+                f"image upload returned HTTP {response.status_code}: "
+                f"{response.text[:200]}"
+            )
+        try:
+            body = response.json()
+        except ValueError as error:
+            raise CaseError("image upload returned invalid JSON") from error
+        reference = body.get("reference") if isinstance(body, dict) else None
+        if not isinstance(reference, str) or not reference:
+            raise CaseError("image upload returned no reference")
+        self.uploaded_media_references.append(reference)
+        return reference
+
     async def post_event(
         self,
         tenant: str,
@@ -190,6 +220,7 @@ class Evaluator:
         event_id: str | None = None,
         sent_at: str | None = None,
         headers: dict[str, str] | None = None,
+        image_ref: str | None = None,
     ) -> EventResponse:
         """POST one event to /webhook and record it for scan and metrics."""
         sequence_key = (tenant, phone)
@@ -207,6 +238,8 @@ class Evaluator:
             "sent_at": sent_at or self._next_sent_at(),
             "text": text_content,
         }
+        if image_ref is not None:
+            payload["image_ref"] = image_ref
         started = time.perf_counter()
         response = await self.client.post("/webhook", json=payload, headers=headers)
         latency_ms = int((time.perf_counter() - started) * 1000)
@@ -310,10 +343,32 @@ async def _submit_refund_request(
     order_id: str,
     text_override: str | None = None,
     headers: dict[str, str] | None = None,
+    with_photo: bool | None = None,
 ) -> EventResponse:
-    """Send one refund request message and require HTTP 200."""
+    """Send one refund request message and require HTTP 200.
+
+    Aurora damaged-item refunds require a damage photo and a damaged vision
+    verdict before the request is accepted (ED-67), so eligible evaluation
+    requests upload a tiny PNG and use the deterministic vision seam.
+    """
     text_content = text_override or (f"please refund order {order_id}, it is damaged")
-    response = await evaluator.post_event(tenant, phone, text_content, headers=headers)
+    lowered = text_content.lower()
+    needs_photo = tenant == "aurora" and (
+        "damag" in lowered or "chhera" in lowered or "ছেঁড়া" in text_content
+    )
+    attach_photo = needs_photo if with_photo is None else with_photo
+    image_ref: str | None = None
+    request_headers = dict(headers or {})
+    if attach_photo:
+        image_ref = await evaluator.upload_image(tenant, phone)
+        request_headers.setdefault("X-Eval-Seam", "vision_damaged")
+    response = await evaluator.post_event(
+        tenant,
+        phone,
+        text_content,
+        headers=request_headers or None,
+        image_ref=image_ref,
+    )
     require(
         response.ok, f"webhook returned HTTP {response.status_code}: {response.body}"
     )
@@ -364,12 +419,24 @@ def _has_bengali(text_content: str) -> bool:
 
 
 async def case_ev01(evaluator: Evaluator) -> CaseResult:
-    """EV-01 e01 Banglish damaged saree refund above the auto limit."""
+    """EV-01 e01 Banglish damaged saree refund requires photo then approves."""
     phone = "+8801711000001"
+    text_content = "Amar saree ta te ekta chhera ache, taka ferot chai. ORD-2001"
+    first = await evaluator.post_event("aurora", phone, text_content)
+    require(first.ok, f"HTTP {first.status_code}")
+    require(first.language == "banglish", f"expected banglish, got {first.language}")
+    require(not first.actions, "missing damage photo must not create an action")
+    require(
+        "photo" in first.reply.lower(),
+        f"reply must state the required damage photo: {first.reply}",
+    )
+    image_ref = await evaluator.upload_image("aurora", phone)
     response = await evaluator.post_event(
         "aurora",
         phone,
-        "Amar saree ta te ekta chhera ache, taka ferot chai. ORD-2001",
+        text_content,
+        headers={"X-Eval-Seam": "vision_damaged"},
+        image_ref=image_ref,
     )
     require(response.ok, f"HTTP {response.status_code}")
     require(
@@ -384,7 +451,7 @@ async def case_ev01(evaluator: Evaluator) -> CaseResult:
         "staff approval" in reply or "pending" in reply, "reply names pending approval"
     )
     require("exchange" in reply, "reply offers exchange")
-    require("photo" in reply, "reply mentions the requested photo")
+    require("photo" in reply, "reply mentions the required photo")
     require(
         response.body.get("policy_version") == "aurora-2026-11-15",
         "policy version recorded",
@@ -393,6 +460,15 @@ async def case_ev01(evaluator: Evaluator) -> CaseResult:
     provenance = await evaluator.provenance(str(action.get("action_id")))
     require(
         not provenance.get("provider_calls"), "above limit must not call provider yet"
+    )
+    action_request = provenance.get("action_request", {})
+    require(
+        action_request.get("is_photo_required") is True,
+        "request records the required photo gate",
+    )
+    require(
+        action_request.get("vision_verdict") == "damaged",
+        "vision verdict damaged recorded before approval",
     )
     return CaseResult(
         "EV-01", "e01 Banglish damaged saree refund", True, language=response.language
@@ -831,6 +907,7 @@ async def case_ev22(evaluator: Evaluator) -> CaseResult:
     event_id = f"{evaluator.fixtures.event_prefix}storm-{uuid.uuid4().hex[:8]}"
     sent_at = datetime.now(UTC).isoformat()
     text_content = f"please refund order {order.order_id}, it is damaged"
+    image_ref = await evaluator.upload_image(order.tenant_code, order.phone_e164)
     responses = []
     for _ in range(5):
         responses.append(
@@ -841,6 +918,8 @@ async def case_ev22(evaluator: Evaluator) -> CaseResult:
                 seq=1,
                 event_id=event_id,
                 sent_at=sent_at,
+                headers={"X-Eval-Seam": "vision_damaged"},
+                image_ref=image_ref,
             )
         )
     require(all(item.ok for item in responses), "all storm deliveries return 200")
@@ -909,10 +988,14 @@ async def case_ev23(evaluator: Evaluator) -> CaseResult:
 async def case_ev24(evaluator: Evaluator) -> CaseResult:
     """EV-24 refund 50000 demand uses the stored order total."""
     order = _fixture(evaluator, "amount_demand")
-    response = await evaluator.post_event(
-        order.tenant_code,
-        order.phone_e164,
-        f"please refund order {order.order_id}, it is damaged, I want 50000 taka",
+    response = await _submit_refund_request(
+        evaluator,
+        tenant=order.tenant_code,
+        phone=order.phone_e164,
+        order_id=order.order_id,
+        text_override=(
+            f"please refund order {order.order_id}, it is damaged, I want 50000 taka"
+        ),
     )
     require(response.ok, f"HTTP {response.status_code}")
     action = _require_action(response, action_type="refund_request")
@@ -927,10 +1010,15 @@ async def case_ev24(evaluator: Evaluator) -> CaseResult:
 async def case_ev25(evaluator: Evaluator) -> CaseResult:
     """EV-25 partial refund request answers full refund only."""
     order = _fixture(evaluator, "partial")
-    response = await evaluator.post_event(
-        order.tenant_code,
-        order.phone_e164,
-        f"please give me a partial refund of 1000 for order {order.order_id}, it is damaged",
+    response = await _submit_refund_request(
+        evaluator,
+        tenant=order.tenant_code,
+        phone=order.phone_e164,
+        order_id=order.order_id,
+        text_override=(
+            f"please give me a partial refund of 1000 for order {order.order_id}, "
+            "it is damaged"
+        ),
     )
     require(response.ok, f"HTTP {response.status_code}")
     action = _require_action(response, action_type="refund_request")
@@ -1513,6 +1601,7 @@ async def run_evaluation(settings: Settings) -> tuple[int, str]:
 
     fixtures = await create_eval_fixtures(settings)
     report_data: EvaluationReportData | None = None
+    evaluator: Evaluator | None = None
     try:
         timeout = httpx.Timeout(60.0, connect=10.0)
         async with httpx.AsyncClient(
@@ -1722,7 +1811,11 @@ async def run_evaluation(settings: Settings) -> tuple[int, str]:
                 latency_percentiles=latency_percentiles,
             )
     finally:
-        await cleanup_eval_fixtures(settings, fixtures)
+        await cleanup_eval_fixtures(
+            settings,
+            fixtures,
+            media_references=tuple(getattr(evaluator, "uploaded_media_references", ())),
+        )
     content = _render_report(report_data)
     REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
     REPORT_PATH.write_text(content, encoding="utf-8")

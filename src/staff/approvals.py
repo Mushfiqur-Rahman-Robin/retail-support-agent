@@ -12,6 +12,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from src.domain.media import VisionVerdict
 from src.infrastructure.action_repository import (
     ActionRepository,
     ActionRequestRecord,
@@ -61,6 +62,24 @@ class StaleDecisionError(StaffServiceError):
         super().__init__(reason)
         self.current_status = current_status
         self.reason = reason
+
+
+class PhotoVerificationRequiredError(StaffServiceError):
+    """Approval needs the required, verified damage photo (ED-67)."""
+
+    def __init__(self, current_status: str, reason: str) -> None:
+        """Store the current state and the required photo reason."""
+        super().__init__(reason)
+        self.current_status = current_status
+        self.reason = reason
+
+
+def _has_verified_damage_photo(request: ActionRequestRecord) -> bool:
+    """Whether a required damage photo exists with a damaged verdict."""
+    return (
+        request.image_reference is not None
+        and request.vision_verdict == VisionVerdict.DAMAGED.value
+    )
 
 
 class ApprovalDecision(BaseModel):
@@ -181,6 +200,31 @@ async def decide_refund(
                 },
             )
             failure = StaleDecisionError(current_status=request.status, reason=reason)
+        elif (
+            decision == "approved"
+            and request.is_photo_required
+            and not _has_verified_damage_photo(request)
+        ):
+            reason = (
+                "a damage photo with a damaged vision verdict is required "
+                "before this refund can be approved"
+            )
+            await audit.record(
+                actor_type="staff",
+                actor_id=principal.username,
+                action="approval_attempt_photo_required",
+                tenant_code=request.tenant_code,
+                action_request_id=request.id,
+                payload={
+                    "decision": decision,
+                    "current_status": request.status,
+                    "vision_verdict": request.vision_verdict,
+                    "has_image_reference": request.image_reference is not None,
+                },
+            )
+            failure = PhotoVerificationRequiredError(
+                current_status=request.status, reason=reason
+            )
         else:
             outcome = await _apply_decision(
                 connection,

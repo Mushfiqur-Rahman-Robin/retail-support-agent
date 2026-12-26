@@ -185,8 +185,8 @@ ACTION_REQUEST_SCOPED_SQL = text(
            a.customer_phone_e164, a.type, a.amount_bdt, a.reason, a.status,
            a.idempotency_key, a.attempts, a.next_retry_at, a.threshold_bdt,
            a.requesting_event_id, a.policy_version_id, a.created_at, a.updated_at,
-           a.vision_verdict::text, a.vision_reason, a.image_reference,
-           a.image_media_type, a.vision_checked_at
+           a.is_photo_required, a.vision_verdict::text, a.vision_reason,
+           a.image_reference, a.image_media_type, a.vision_checked_at
     FROM action_requests a
     WHERE a.id = CAST(:action_id AS text)::uuid
       AND (CAST(:tenant AS text) IS NULL OR a.tenant_code = CAST(:tenant AS text))
@@ -304,7 +304,7 @@ DECISION_EVENT_SQL = text(
 DECISION_ACTIONS_SQL = text(
     """
     SELECT id::text, tenant_code, order_id, customer_phone_e164, type,
-           amount_bdt, reason, status, attempts, created_at,
+           amount_bdt, reason, status, attempts, created_at, is_photo_required,
            vision_verdict::text, vision_reason, image_reference,
            image_media_type, vision_checked_at
     FROM action_requests

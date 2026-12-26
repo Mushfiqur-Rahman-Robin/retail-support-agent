@@ -48,6 +48,9 @@
       {% if provenance.requesting_event %}
       <div><dt>Message type</dt><dd>{{ provenance.requesting_event.message_type }} · {{ provenance.requesting_event.message_kinds|join(", ") }}</dd></div>
       {% endif %}
+      {% if action.is_photo_required %}
+      <div><dt>Photo requirement</dt><dd><span class="badge badge--danger">required</span> verified damage photo required before approval</dd></div>
+      {% endif %}
       {% if action.vision_verdict %}
       <div><dt>Photo check</dt><dd><span class="badge badge--vision">{{ action.vision_verdict }}</span> {{ action.vision_reason or "" }}</dd></div>
       {% endif %}

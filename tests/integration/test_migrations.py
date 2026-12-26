@@ -300,6 +300,28 @@ async def _llm_call_type_labels(database_url: URL) -> set[str]:
         await engine.dispose()
 
 
+async def _photo_required_schema_exists(database_url: URL) -> bool:
+    engine = create_async_engine(database_url)
+    try:
+        async with engine.connect() as connection:
+            rows = await connection.execute(
+                text(
+                    "SELECT data_type, is_nullable, column_default "
+                    "FROM information_schema.columns "
+                    "WHERE table_name = 'action_requests' "
+                    "AND column_name = 'is_photo_required'"
+                )
+            )
+            row = rows.first()
+            return row is not None and tuple(str(value) for value in row) == (
+                "boolean",
+                "NO",
+                "false",
+            )
+    finally:
+        await engine.dispose()
+
+
 @pytest.mark.integration
 def test_upgrade_head_creates_the_full_schema_and_downgrade_clears_it(
     monkeypatch: pytest.MonkeyPatch,
@@ -331,6 +353,7 @@ def test_upgrade_head_creates_the_full_schema_and_downgrade_clears_it(
             assert await _staff_tenant_column_exists(url) is True
             assert await _bonus_media_schema_exists(url) is True
             assert await _message_type_schema_exists(url) is True
+            assert await _photo_required_schema_exists(url) is True
             assert await _llm_call_type_labels(url) >= {
                 "language",
                 "intent",

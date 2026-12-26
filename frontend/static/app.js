@@ -9,6 +9,7 @@ const ERROR_MESSAGES = {
   unknown_tenant: "Choose one of the supported brands.",
   provider_error: "The media provider is unavailable right now. Try again later.",
   conflict_stale: "This request changed while you were working. Refresh to see the latest state.",
+  conflict_photo_required: "A damage photo with a damaged vision verdict is required before this refund can be approved.",
   not_found_in_scope: "That item is not in your scope.",
   forbidden: "Your role does not allow this action.",
   internal_error: "Something went wrong on the server. Try again.",

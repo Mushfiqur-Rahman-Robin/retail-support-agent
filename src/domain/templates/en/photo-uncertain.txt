@@ -1,0 +1,1 @@
+The photo for order {order_id} is not clear enough to confirm the damage, so a damaged-item refund cannot be accepted yet. Please send a clearer photo of the damaged item, or ask for a human agent if you need help.

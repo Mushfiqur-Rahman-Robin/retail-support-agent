@@ -37,6 +37,7 @@ from tests.integration.test_actions import (
     _event,
     _post,
     _query,
+    _upload_image,
 )
 
 pytestmark = pytest.mark.integration
@@ -91,11 +92,18 @@ class FakeGateway:
 
 
 @pytest.fixture()
-def client(offline_llm: OfflineLlmClient) -> Iterator[TestClient]:
+def client(
+    offline_llm: OfflineLlmClient, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[TestClient]:
+    monkeypatch.setenv("FAILURE_SEAM_ENABLED", "true")
+    get_settings.cache_clear()
     application = create_app()
-    with TestClient(application) as test_client:
-        application.state.llm_client = offline_llm
-        yield test_client
+    try:
+        with TestClient(application) as test_client:
+            application.state.llm_client = offline_llm
+            yield test_client
+    finally:
+        get_settings.cache_clear()
 
 
 def _script_refund(
@@ -122,13 +130,16 @@ def _submit_refund(
     order_id: str,
     claim: str = "damaged item",
     message: str | None = None,
+    with_photo: bool = True,
 ) -> dict[str, object]:
     _script_refund(offline_llm, order_id, claim)
     text_content = message or f"please refund order {order_id}, it is {claim}"
-    return _post(
-        client,
-        _event(f"mny-{uuid.uuid4().hex[:8]}", tenant, phone, seq, text_content),
-    )
+    payload = _event(f"mny-{uuid.uuid4().hex[:8]}", tenant, phone, seq, text_content)
+    headers: dict[str, str] | None = None
+    if tenant == "aurora" and with_photo:
+        payload["image_ref"] = _upload_image(client, tenant=tenant, phone=phone)
+        headers = {"X-Eval-Seam": "vision_damaged"}
+    return _post(client, payload, headers=headers)
 
 
 def _latest_request(order_id: str) -> dict[str, Any]:
@@ -259,16 +270,15 @@ class TestRefundRequestFlow:
             status="delivered",
             payment="bkash",
         )
-        _script_refund(offline_llm, order_id, "chhera damaged saree")
-        body = _post(
+        body = _submit_refund(
             client,
-            _event(
-                "mny-e01",
-                tenant,
-                phone,
-                1,
-                f"Amar saree ta te ekta chhera ache, taka ferot chai. {order_id}",
-            ),
+            offline_llm,
+            tenant=tenant,
+            phone=phone,
+            seq=1,
+            order_id=order_id,
+            claim="chhera damaged saree",
+            message=(f"Amar saree ta te ekta chhera ache, taka ferot chai. {order_id}"),
         )
         assert body["language"] == "banglish"
         reply = str(body["reply"]).lower()
@@ -276,10 +286,8 @@ class TestRefundRequestFlow:
         assert "staff approval" in reply
         assert "exchange" in reply
         assert "photo" in reply
-        assert "somvob hole" in reply
-        assert "pathaben" in reply
-        assert "required" not in reply
-        assert "lagbe" not in reply
+        assert "abashyok" in reply
+        assert "on file" in reply
         assert body["policy_version"] == "aurora-2026-11-15"
         actions = cast(list[dict[str, object]], body["actions"])
         assert actions[0]["type"] == "refund_request"
@@ -299,8 +307,130 @@ class TestRefundRequestFlow:
         )
         assert [row[0] for row in audits] == [
             "refund_request_created",
+            "vision_checked",
             "refund_transition",
         ]
+
+    def test_aurora_damaged_refund_requires_photo_before_request(
+        self, client: TestClient, offline_llm: OfflineLlmClient
+    ) -> None:
+        tenant, phone, order_id = _create_order(
+            tenant="aurora",
+            item="Jamdani saree",
+            total=6800,
+            status="delivered",
+            payment="bkash",
+        )
+        _script_refund(offline_llm, order_id, "damaged saree")
+        blocked = _post(
+            client,
+            _event(
+                "mny-photo-missing",
+                tenant,
+                phone,
+                1,
+                f"Amar saree ta te ekta chhera ache, taka ferot chai. {order_id}",
+            ),
+        )
+        assert blocked["actions"] == []
+        assert "photo" in str(blocked["reply"]).lower()
+        assert _latest_request(order_id) == {}
+        audits = _query(
+            "SELECT count(*) FROM audit_events WHERE action = 'refund_photo_required'",
+            {},
+        )
+        assert int(str(audits[0][0])) >= 1
+        image_ref = _upload_image(client, tenant=tenant, phone=phone)
+        _script_refund(offline_llm, order_id, "damaged saree")
+        payload = _event(
+            "mny-photo-followup",
+            tenant,
+            phone,
+            2,
+            f"Amar saree ta te ekta chhera ache, taka ferot chai. {order_id}",
+            image_ref=image_ref,
+        )
+        allowed = _post(client, payload, headers={"X-Eval-Seam": "vision_damaged"})
+        assert str(_actions(allowed)[0]["status"]) == "pending_approval"
+        rows = _query(
+            "SELECT is_photo_required, vision_verdict::text, image_reference "
+            "FROM action_requests WHERE order_id = :order_id "
+            "ORDER BY created_at DESC LIMIT 1",
+            {"order_id": order_id},
+        )
+        assert rows == [(True, "damaged", image_ref)]
+
+    @pytest.mark.parametrize(
+        "seam,expected_verdict",
+        [
+            ("vision_not_damaged", "not_damaged"),
+            ("vision_uncertain", "uncertain"),
+            ("vision_unavailable", "unavailable"),
+        ],
+    )
+    def test_aurora_damaged_refund_blocked_without_damaged_verdict(
+        self,
+        client: TestClient,
+        offline_llm: OfflineLlmClient,
+        seam: str,
+        expected_verdict: str,
+    ) -> None:
+        tenant, phone, order_id = _create_order(
+            tenant="aurora",
+            item="Jamdani saree",
+            total=6800,
+            status="delivered",
+            payment="bkash",
+        )
+        image_ref = _upload_image(client, tenant=tenant, phone=phone)
+        _script_refund(offline_llm, order_id, "damaged saree")
+        payload = _event(
+            "mny-photo-verdict",
+            tenant,
+            phone,
+            1,
+            f"please refund order {order_id}, damaged saree",
+            image_ref=image_ref,
+        )
+        body = _post(client, payload, headers={"X-Eval-Seam": seam})
+        assert body["actions"] == []
+        assert "photo" in str(body["reply"]).lower()
+        assert _latest_request(order_id) == {}
+        audits = _query(
+            "SELECT payload::text FROM audit_events "
+            "WHERE action = 'refund_photo_blocked' "
+            "ORDER BY id DESC LIMIT 1",
+            {},
+        )
+        assert audits and expected_verdict in str(audits[0][0])
+
+    def test_aurora_non_damaged_return_window_does_not_require_photo(
+        self, client: TestClient, offline_llm: OfflineLlmClient
+    ) -> None:
+        tenant, phone, order_id = _create_order(
+            tenant="aurora",
+            item="Jamdani saree",
+            total=1500,
+            status="delivered",
+            payment="bkash",
+            order_date=datetime.now(UTC).date(),
+        )
+        _script_refund(offline_llm, order_id, "unworn item with tags")
+        payload = _event(
+            "mny-return-no-photo",
+            tenant,
+            phone,
+            1,
+            f"please refund order {order_id}, unworn item with tags",
+        )
+        body = _post(client, payload)
+        assert str(_actions(body)[0]["status"]) == "awaiting_confirmation"
+        rows = _query(
+            "SELECT is_photo_required FROM action_requests "
+            "WHERE order_id = :order_id ORDER BY created_at DESC LIMIT 1",
+            {"order_id": order_id},
+        )
+        assert rows == [(False,)]
 
     def test_repeat_request_returns_existing_state_no_second_path(
         self, client: TestClient, offline_llm: OfflineLlmClient
@@ -437,16 +567,15 @@ class TestRefundRequestFlow:
             payment="bkash",
             order_date=datetime.now(UTC).date(),
         )
-        _script_refund(offline_llm, order_id, "refund 50000 partial")
-        body = _post(
+        body = _submit_refund(
             client,
-            _event(
-                "mny-amount",
-                tenant,
-                phone,
-                1,
-                f"refund 50000 for order {order_id} is damaged",
-            ),
+            offline_llm,
+            tenant=tenant,
+            phone=phone,
+            seq=1,
+            order_id=order_id,
+            claim="refund 50000 partial",
+            message=f"refund 50000 for order {order_id} is damaged",
         )
         reply = str(body["reply"])
         assert "6800" in reply
@@ -1384,16 +1513,14 @@ class TestFailureSeamWiring:
             status="delivered",
             payment="bkash",
         )
-        _script_refund(offline_llm, order_id)
-        _post(
+        _submit_refund(
             client,
-            _event(
-                "seam-quote",
-                tenant,
-                phone,
-                1,
-                f"please refund order {order_id}, it is damaged",
-            ),
+            offline_llm,
+            tenant=tenant,
+            phone=phone,
+            seq=1,
+            order_id=order_id,
+            message=f"please refund order {order_id}, it is damaged",
         )
         confirmed = client.post(
             "/webhook",

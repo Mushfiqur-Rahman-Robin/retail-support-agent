@@ -9,7 +9,7 @@ driving the service strictly over HTTP, and removes them after the run.
 
 import json
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Protocol, cast
 
@@ -155,6 +155,13 @@ DELETE_KPI_SQL = text(
     WHERE event_id IN (SELECT id FROM events WHERE event_id LIKE :prefix)
     """
 )
+DELETE_MEDIA_UPLOADS_SQL = text(
+    """
+    DELETE FROM media_uploads
+    WHERE id::text IN :media_refs
+    """
+).bindparams(bindparam("media_refs", expanding=True))
+
 
 DELETE_ACTIONS_SQL = text(
     """
@@ -403,8 +410,13 @@ async def create_eval_fixtures(settings: Settings) -> EvalFixtures:
     )
 
 
-async def cleanup_eval_fixtures(settings: Settings, fixtures: EvalFixtures) -> None:
-    """Remove the run's fixture orders and events after report generation."""
+async def cleanup_eval_fixtures(
+    settings: Settings,
+    fixtures: EvalFixtures,
+    *,
+    media_references: Sequence[str] = (),
+) -> None:
+    """Remove the run's fixture orders, events and uploaded media references."""
     engine = _build_engine(settings)
     order_ids = [fixture.order_id for fixture in fixtures.orders.values()]
     params: dict[str, object] = {
@@ -417,6 +429,11 @@ async def cleanup_eval_fixtures(settings: Settings, fixtures: EvalFixtures) -> N
             await connection.execute(
                 text("SET LOCAL session_replication_role = 'replica'")
             )
+            if media_references:
+                await connection.execute(
+                    DELETE_MEDIA_UPLOADS_SQL,
+                    {"media_refs": list(media_references)},
+                )
             for statement in (
                 DELETE_OUTBOX_SQL,
                 DELETE_APPROVALS_SQL,

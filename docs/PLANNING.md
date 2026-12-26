@@ -71,6 +71,7 @@ The PRD is approved and locked. This plan turns it into ordered, gated work. Eve
 | Gemini Transcribe 1 voice fallback and media call cost metrics (2026-12-26, ED-64) | t-v1-gemini-transcribe-costs |
 | Persisted event message types and kinds plus advisory photo gate clarification (2026-12-26, ED-65) | t-v1-message-types |
 | Advisory damage photo reply wording alignment and U-19 history owner decision (2026-12-26, ED-66) | t-v1-alignment-closeout |
+| Hard damage photo gate for Aurora damaged item refunds per client data pack (2026-12-26, ED-67) | t-v1-photo-gate-hardening |
 
 ### Stretch: bonuses (ED-14, complete)
 
