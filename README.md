@@ -2,22 +2,25 @@
 
 An AI support agent for a retail group with three brands: **Aurora** (fashion), **ByteKart** (electronics) and **GreenLeaf** (grocery). Customers write in Bangla, English and Banglish. The agent answers from that brand's policy and that customer's orders only, takes safe actions (lookup, cancel, address change, refund request, handover), and moves money only through gated paths that can never double refund.
 
-The application ships a complete server rendered operations UI with light mode, dark mode, mobile responsive layouts, a live AI agent chat, refund approvals, refund provenance, analytics with an admin customer lookup, and versioned policy management.
+The application ships a complete server rendered operations UI with matrix green light and dark themes, mobile responsive layouts, a protected production interface sign-in, a live AI agent chat with damage photo and Bangla voice message controls, refund approvals, refund provenance, analytics with an admin customer lookup, and versioned policy management.
 
 ![AI Agent Chat in light mode](docs/assets/ui/ai-agent-chat-light.png)
+
+![Protected interface access sign-in](docs/assets/ui/access-light.png)
 
 ## Frontend tour
 
 | Surface | Path | What it does |
 |---|---|---|
-| AI Agent Chat | `/` | Live chat interface backed by `POST /webhook`. Shows reply, detected language, policy version, decision id and recorded actions |
+| Interface Access | `/access` | Shared production interface sign-in protected by `SITE_ACCESS_USERNAME` and `SITE_ACCESS_PASSWORD`; every HTML page redirects here until signed in |
+| AI Agent Chat | `/` | Live chat interface backed by `POST /webhook`, with text, damage photo (JPG/PNG/WebP) and voice message (upload or browser recording) controls. Shows reply, detected language, policy version, decision id and recorded actions |
 | Staff Login | `/login` | Signs in provisioned staff identities. Viewers land on Analytics, approvers and admins land on Approvals |
 | Refund Approvals | `/approvals` | Queue for refunds above BDT 2,000 with pending age, amount, reason, photo verdict, notes, approve/reject/requeue and provenance links |
 | Refund Provenance | `/approvals/{id}/provenance` | Human readable audit chain: request, decision, approvals, provider calls, idempotency key and timeline |
 | Analytics | `/analytics` | Verdict-first summary, latency, cost, errors, cache and fallback rates, brand cards, pending approvals, ingestion report and admin customer lookup |
 | Policies | `/policies` | Immutable version history per visible brand plus admin publish form with an effective date |
 
-The UI uses a light sidebar with one-line descriptions for every destination, accessible labels, focus rings, reduced-motion handling and a light/dark theme toggle in the sidebar and mobile bar. The theme follows the operating system preference until the user chooses one, then remembers the choice. HTML pages send `Cache-Control: no-store` and CSS and JS URLs carry a content fingerprint so rebuilt assets never appear stale.
+The UI uses a matrix green accent palette, a light sidebar with one-line descriptions for every destination, accessible labels, focus rings, reduced-motion handling and a light/dark theme toggle in the sidebar and mobile bar. The theme follows the operating system preference until the user chooses one, then remembers the choice. HTML pages send `Cache-Control: no-store` and CSS and JS URLs carry a content fingerprint so rebuilt assets never appear stale. The media controls use the same validated upload endpoints documented in the RUNBOOK; if vision or speech provider keys are empty, the chat marks them as needing a provider key and fails closed with a clear message instead of inventing a result.
 
 <img src="docs/assets/ui/ai-agent-chat-dark.png" alt="AI Agent Chat in dark mode" width="100%">
 
@@ -43,7 +46,7 @@ The AI Agent Chat page posts the message to the real agent pipeline and shows th
 | Human handover | aurora | `+8801711000001` | `I want to talk to a human. This is the third time!` | Creates a handover record and sends an empathetic confirmation in the customer's language |
 | Repeat refund request | aurora | `+8801711000001` | `Amar saree ta te ekta chhera ache, taka ferot chai. ORD-2001` again | Returns the existing request state, never opens a second money path |
 
-The screenshot above shows the damaged saree exchange in the live chat workspace with the agent response panel reporting language `banglish`, policy version `aurora-2026-11-15`, decision id and the `pending_approval` action card.
+The chat screenshot shows the damaged saree exchange flow in the live chat workspace with the agent response panel reporting language `banglish`, policy version `aurora-2026-11-15`, decision id and the `pending_approval` action card. The photo and voice controls sit above the composer and use the same backend media endpoints described below.
 
 ## How the AI agent works
 
@@ -76,14 +79,14 @@ Requirements: Python 3.13, uv, Docker with compose.
 ```bash
 git clone git@github.com:Mushfiqur-Rahman-Robin/retail-support-agent.git
 cd retail-support-agent
-cp .env.example .env          # set DEFAULT_LLM_PROVIDER=openrouter, OPENROUTER_API_KEY (or OPENROUTER_FALLBACK_API_KEY), OPENROUTER_MODEL, GEMINI_API_KEY, GEMINI_MODEL, POSTGRES_USER=rsa, POSTGRES_PASSWORD, POSTGRES_DB=retail_support, POSTGRES_HOST=localhost, POSTGRES_PORT=5434, REDIS_URL=redis://localhost:6381/0, STAFF_SESSION_SECRET
+cp .env.example .env          # set DEFAULT_LLM_PROVIDER=openrouter, OPENROUTER_API_KEY (or OPENROUTER_FALLBACK_API_KEY), OPENROUTER_MODEL, GEMINI_API_KEY, GEMINI_MODEL, POSTGRES_USER=rsa, POSTGRES_PASSWORD, POSTGRES_DB=retail_support, POSTGRES_HOST=localhost, POSTGRES_PORT=5434, REDIS_URL=redis://localhost:6381/0, STAFF_SESSION_SECRET (optionally SITE_ACCESS_USERNAME and SITE_ACCESS_PASSWORD, both together, or leave both empty for an ungated local dev UI)
 uv sync --extra dev
 docker compose -f docker-compose.dev.yml up -d
 ```
 
-The compose app service applies migrations, ingests the sample data and serves the app on port 8000. Open `http://localhost:8000` for the AI Agent Chat, `/login` for staff, `/approvals`, `/analytics` and `/policies` for the staff surfaces, plus `GET /health`, `GET /version`, `POST /webhook`, `POST /api/v1/media/images`, `POST /api/v1/media/audio` and the staff API. Host ports are remapped to avoid clashes: Postgres 5434, Redis 6381, payments 9000.
+The compose app service applies migrations, ingests the sample data and serves the app on port 8000. Open `http://localhost:8000`; if `SITE_ACCESS_USERNAME` and `SITE_ACCESS_PASSWORD` are set in `.env` (the production default, also recommended locally), you land on `/access` and sign in there first. Then `/` is the AI Agent Chat, `/login` is staff sign in, and `/approvals`, `/analytics` and `/policies` are the staff surfaces, plus `GET /health`, `GET /version`, `POST /webhook`, `POST /api/v1/media/images`, `POST /api/v1/media/audio` and the staff API. Host ports are remapped to avoid clashes: Postgres 5434, Redis 6381, payments 9000.
 
-To sign in to the staff pages, generate an argon2id hash with the command in RUNBOOK Section 6 and add the identity to `STAFF_USERS_JSON` in `.env` (username, role, active, password hash and optional brand scope). Restart the stack after changing the staff list. The same `.env` file is the only environment file for local and production use. There is no `.env.production` (ED-56).
+To sign in to the staff pages, generate an argon2id hash with the command in RUNBOOK Section 6 and add the identity to `STAFF_USERS_JSON` in `.env` (username, role, active, password hash and optional brand scope). The local untracked `.env` is provisioned with meaningful identities (`tanvir_admin`, `nadia_viewer`, `amina_approver`, `rafiq_approver`); passwords are never committed. Restart the stack after changing the staff list. The same `.env` file is the only environment file for local and production use. There is no `.env.production` (ED-56).
 
 When running `pytest` while the dev app container is up, stop the app service first because its outbox worker shares the database with integration tests, then start it again:
 
@@ -134,11 +137,11 @@ mkdocs serve    # local docs site
 
 ## Configuration
 
-All configuration is environment based, documented in `.env.example` and [SPEC Section 18](docs/SPEC.md), with the recorded extensions `APP_REVISION` (ED-41), `OTEL_EXPORTER_OTLP_HEADERS` (ED-43), `OPENROUTER_FALLBACK_API_KEY` (ED-55), the single production `.env` convention (ED-56), the bonus media adapter keys (ED-52, ED-53) and alert thresholds (ED-51, ED-57). The vision and speech adapters are OpenAI compatible and use `VISION_API_KEY` or `ASR_API_KEY` when set, falling back to `OPENAI_API_KEY`. No secrets are ever committed. Placeholders are inert by design. Observability exports nothing when `OTEL_EXPORTER_OTLP_ENDPOINT` is empty, while structured JSON logs still go to stdout. The analytics error rate counts user visible errors, failed refunds and held refunds, while provider degradation remains visible in failure counts and fallback usage.
+All configuration is environment based, documented in `.env.example` and [SPEC Section 18](docs/SPEC.md), with the recorded extensions `APP_REVISION` (ED-41), `OTEL_EXPORTER_OTLP_HEADERS` (ED-43), `OPENROUTER_FALLBACK_API_KEY` (ED-55), the single production `.env` convention (ED-56), the bonus media adapter keys (ED-52, ED-53), alert thresholds (ED-51, ED-57) and the production interface gate keys `SITE_ACCESS_USERNAME` and `SITE_ACCESS_PASSWORD` (ED-61, both required in production, both empty to disable in local dev). The vision and speech adapters are OpenAI compatible and use `VISION_API_KEY` or `ASR_API_KEY` when set, falling back to `OPENAI_API_KEY`. No secrets are ever committed. Placeholders are inert by design. Observability exports nothing when `OTEL_EXPORTER_OTLP_ENDPOINT` is empty, while structured JSON logs still go to stdout. The analytics error rate counts user visible errors, failed refunds and held refunds, while provider degradation remains visible in failure counts and fallback usage.
 
 ## Production deployment
 
-The production stack uses one untracked `.env` file on the server, the immutable image published to GHCR by commit SHA, and the manual Deploy workflow with health verification and automatic rollback. The complete owner action list is kept locally in the gitignored `.owner-actions.local.md`, covering VPS, SSH, DNS, TLS, repository secrets, production `.env`, optional Logfire and media keys, live deploy and rollback drill, walkthrough video, AI tooling review and RET-1 handover notes.
+The production stack uses one untracked `.env` file on the server, the immutable image published to GHCR by commit SHA, and the manual Deploy workflow with health verification and automatic rollback. Production startup requires the shared interface gate (`SITE_ACCESS_USERNAME`, `SITE_ACCESS_PASSWORD`) in addition to the staff, datastore and provider keys, so the HTML review surface is protected from random visitors. The complete owner action list is kept locally in the gitignored `.owner-actions.local.md`, covering VPS, SSH, DNS, TLS with certbot, repository secrets, production `.env`, optional Logfire and media keys, live deploy and rollback drill, walkthrough video, AI tooling review and RET-1 handover notes. A local gitignored `.test-questions.local.md` sheet lists manual test questions and expected answers.
 
 ## Repository layout
 
@@ -156,7 +159,7 @@ docs/reports/  committed cleaning, evaluation, load and chaos reports
 
 ## Voice and media scope
 
-Bangla voice message intake is implemented: upload audio through `POST /api/v1/media/audio` with the customer identity headers and pass the returned reference as `voice_ref` on `POST /webhook`. The configured speech adapter transcribes it and the transcript runs through the normal pipeline. Real time phone voice calling needs a telephony gateway, streaming speech recognition and text to speech infrastructure that is intentionally outside this scope. Damage photo checks use `POST /api/v1/media/images` and the vision adapter when a vision key is configured.
+Bangla voice message intake is implemented in the API and the chat UI: upload audio or record a voice note in the composer, which posts to `POST /api/v1/media/audio` and sends the returned reference as `voice_ref` on `POST /webhook`. The configured speech adapter transcribes it and the transcript runs through the normal pipeline. Chat attachments also cover damage photos: the Attach photo control posts to `POST /api/v1/media/images` and sends `image_ref`, and the vision adapter records a verdict before refund approval when a key is configured. Real time phone voice calling needs a telephony gateway, streaming speech recognition and text to speech infrastructure that is intentionally outside this scope.
 
 ## License
 

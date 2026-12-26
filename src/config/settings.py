@@ -45,6 +45,9 @@ DEFAULT_OPENAI_BASE_URL: str = "https://api.openai.com/v1"
 DEFAULT_AFFIRMATIVE_TOKENS: tuple[str, ...] = ("yes", "y", "confirm")
 """Deterministic confirmation tokens (ED-26), the SPEC Section 18 default."""
 
+MIN_SITE_ACCESS_PASSWORD_CHARS: int = 32
+"""Minimum shared interface password length (ED-61), 64 hex chars recommended."""
+
 FAST_LLM_TIMEOUT_CAP_S: int = 5
 """The fast screen cap: language and guardrail agents use 5s (SPEC 8)."""
 
@@ -206,6 +209,10 @@ class Settings(BaseSettings):
     staff_session_secret: SecretStr
     staff_session_ttl_minutes: int = Field(default=240, ge=1)
 
+    # --- Production interface access gate (ED-61) ---------------------------
+    site_access_username: str = ""
+    site_access_password: SecretStr = SecretStr("")
+
     # --- Bonus media adapters (ED-52, ED-53) -------------------------------
     vision_provider: MediaProvider = MediaProvider.OPENAI_COMPATIBLE
     vision_api_key: SecretStr = SecretStr("")
@@ -273,6 +280,29 @@ class Settings(BaseSettings):
         if any(not token for token in value):
             raise ValueError("configured token lists must not contain empty strings")
         return value
+
+    @field_validator("site_access_username")
+    @classmethod
+    def normalize_site_access_username(cls, value: str) -> str:
+        """Trim surrounding whitespace from the shared interface username."""
+        return value.strip()
+
+    @model_validator(mode="after")
+    def validate_site_access_pair(self) -> "Settings":
+        """Require both shared interface gate keys together (ED-61)."""
+        password = self.site_access_password.get_secret_value()
+        has_username = bool(self.site_access_username)
+        has_password = bool(password)
+        if has_username != has_password:
+            raise ValueError(
+                "SITE_ACCESS_USERNAME and SITE_ACCESS_PASSWORD must be set together"
+            )
+        if has_password and len(password) < MIN_SITE_ACCESS_PASSWORD_CHARS:
+            raise ValueError(
+                "SITE_ACCESS_PASSWORD must be at least "
+                f"{MIN_SITE_ACCESS_PASSWORD_CHARS} characters"
+            )
+        return self
 
     @model_validator(mode="after")
     def parse_staff_users(self) -> "Settings":
@@ -409,7 +439,19 @@ class Settings(BaseSettings):
             raise ValueError(
                 "DEBUG must not be enabled in production (SPEC Section 18)"
             )
+        if not self.site_access_enabled:
+            raise ValueError(
+                "SITE_ACCESS_USERNAME and SITE_ACCESS_PASSWORD are required in "
+                "production to protect the interface (ED-61)"
+            )
         return self
+
+    @property
+    def site_access_enabled(self) -> bool:
+        """Whether the production interface access gate is configured."""
+        return bool(self.site_access_username) and bool(
+            self.site_access_password.get_secret_value()
+        )
 
     @property
     def staff_users(self) -> tuple[StaffUserSpec, ...]:

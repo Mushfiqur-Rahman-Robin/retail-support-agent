@@ -430,6 +430,7 @@ Acceptance criteria:
 - All staff pages and APIs 401 without a session, 403 on insufficient role (EC-S-07).
 - Login rate limited. Logins and staff actions audited.
 - Customers never authenticate (FR-04 identity is the only customer identity model).
+- Production interface gate (ED-61): SITE_ACCESS_USERNAME and SITE_ACCESS_PASSWORD protect every HTML page with a signed `/access` sign-in cookie, while `/health`, `/version`, `/webhook`, static assets and APIs keep their documented boundaries.
 
 Acceptance criteria:
 
@@ -495,8 +496,10 @@ Versioned under `/api/v1`. All errors: `{"error": code, "details": [...]}`.
 | GET | /api/v1/analytics/customer/{phone} | admin | Per customer drilldown |
 | POST | /api/v1/policies/{tenant}/versions | admin | Publish version {content, effective_from} |
 | GET | /api/v1/policies/{tenant}/versions | viewer+ | Version list |
+| POST | /api/v1/site/session | public when gate configured | Shared interface gate sign-in (sets signed HttpOnly cookie, ED-61) |
+| DELETE | /api/v1/site/session | gate cookie | Shared interface gate sign-out |
 
-Pages (server rendered, session gated except the demo chat and login): `/` AI agent chat demo, `/login`, `/approvals`, `/approvals/{action_request_id}/provenance`, `/analytics`, `/policies`. The analytics page carries the group-only ingestion report view (FR-05) and an admin-only customer drilldown panel. HTML pages are served with `Cache-Control: no-store` and fingerprinted CSS and JS asset URLs (ED-59).
+Pages (server rendered): `/access` shared production interface sign-in, `/` AI agent chat with text, photo and voice controls, `/login`, `/approvals`, `/approvals/{action_request_id}/provenance`, `/analytics`, `/policies`. In production (when `SITE_ACCESS_USERNAME` and `SITE_ACCESS_PASSWORD` are configured) every HTML page requires the signed interface cookie and redirects with HTTP 303 to `/access`; `/health`, `/version`, `/webhook`, `/static/*` and `/api/*` stay reachable under their own authentication boundaries (ED-61). Staff pages additionally require a staff session and role (FR-26). The demo chat page is public in local dev when the interface gate keys are empty. The analytics page carries the group-only ingestion report view (FR-05) and an admin-only customer drilldown panel. HTML pages are served with `Cache-Control: no-store`, use the matrix green accent theme with light and dark modes, and carry fingerprinted CSS and JS asset URLs (ED-59, ED-61).
 
 Stable error codes: validation_failed, unknown_tenant, bad_phone, payload_too_large, rate_limited, unauthorized, forbidden, conflict_stale, not_found_in_scope, duplicate_collision, provider_error, internal_error.
 
@@ -728,6 +731,8 @@ Tool: Locust (dev extra). File: `load/locustfile.py` (release task). Scenarios: 
 
 ## 18. Configuration reference
 
+The full configuration surface includes the recorded extensions in the table below and the `.env.example` template carries exactly the typed Settings fields (tested by `tests/unit/test_config.py::TestEnvExampleAlignment`).
+
 | Key | Default | Meaning |
 |---|---|---|
 | ENVIRONMENT | dev | dev, staging, production |
@@ -755,8 +760,9 @@ Tool: Locust (dev extra). File: `load/locustfile.py` (release task). Scenarios: 
 | WEBHOOK_MAX_BODY_BYTES | 65536 | Body cap |
 | WEBHOOK_SHARED_TOKEN | empty | Optional auth, off default |
 | STAFF_USERS_JSON | required in production | Identities with argon2id hashes (ED-25) |
-| STAFF_SESSION_SECRET | required | Session signing |
-| STAFF_SESSION_TTL_MINUTES | 240 | Session life |
+| STAFF_SESSION_SECRET | required | Session signing and interface gate cookie derivation |
+| STAFF_SESSION_TTL_MINUTES | 240 | Session and interface gate cookie life |
+| SITE_ACCESS_USERNAME / SITE_ACCESS_PASSWORD | empty in dev, required in production | Shared HTML interface sign-in gate; both must be set, password at least 32 chars (ED-61) |
 | LLM_CALL_TIMEOUT_S | 12 | Base LLM timeout (per agent constants derive from it, Section 8) |
 | SEED_INGEST_ON_START | true | Ingest at startup |
 | OUTBOX_CLAIM_BATCH / _LEASE_S / _PRUNE_INTERVAL_S / _RETENTION_HOURS | 10 / 60 / 600 / 24 | Outbox ops (ED-34) |

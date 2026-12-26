@@ -90,7 +90,8 @@ Surfaces in v1:
 | Surface | Path | Audience |
 |---|---|---|
 | Webhook | `POST /webhook` | The channel provider, one events.jsonl line per call |
-| Demo chat page | `/` (HTML page posting to the webhook) | Reviewers and staff, labeled as a demo |
+| Interface access | `/access` (shared production gate, ED-61) | Reviewers and staff with the shared access credentials |
+| Demo chat page | `/` (HTML page posting to the webhook, with damage photo and voice message controls) | Reviewers and staff, labeled as a demo |
 | Approvals | `/approvals` page and `/api/v1/approvals` | Staff with approver role |
 | Refund provenance | `/approvals/{id}/provenance` page and `GET /api/v1/refunds/{id}/provenance` | Staff with viewer role or higher |
 | Analytics | `/analytics` page and `/api/v1/analytics` | Staff with viewer role or higher, customer drilldown admin |
@@ -376,6 +377,7 @@ Each requirement lists acceptance criteria and its source. Sources: S1 to S8 are
 - Every staff page and API requires a valid session, returns 401 without one, and checks the role per endpoint (403 when the role is insufficient, EC-S-07).
 - Login attempts are rate limited. Every login and every staff action (approval, rejection, policy publish) is audited with the acting identity (FR-19, FR-11).
 - Customers never authenticate. Their identity is the webhook envelope pair (FR-04), which stays the only customer identity model.
+- Production interface protection (owner instruction 2026-12-26, ED-61): the HTML interface sits behind a shared access sign-in (`/access`, `SITE_ACCESS_USERNAME` and `SITE_ACCESS_PASSWORD`, both required in production). `/health`, `/version`, `/webhook`, static assets and APIs keep their documented machine boundaries.
 - Source: S4 (give that person a simple page or API), product owner instruction on strict role based access control.
 
 ## 7. Product owner mandated engineering requirements
@@ -797,7 +799,7 @@ GET    /api/v1/policies/{tenant}/versions        (viewer or higher)
 GET    /health, GET /version                     (public)
 ```
 
-Pages: `/` AI agent chat demo, `/login`, `/approvals`, `/approvals/{id}/provenance`, `/analytics`, `/policies`. Server rendered with a small shared CSS and script, no Node toolchain. HTML pages carry no-store headers and fingerprinted static asset URLs (ED-59).
+Pages: `/access` shared interface sign-in (production gate), `/` AI agent chat demo with text, damage photo and Bangla voice message controls, `/login`, `/approvals`, `/approvals/{id}/provenance`, `/analytics`, `/policies`. Server rendered with a small shared CSS and script, no Node toolchain, matrix green accent theme with light and dark modes. HTML pages carry no-store headers and fingerprinted static asset URLs (ED-59, ED-61).
 
 ## 15. Evaluation and load test design
 

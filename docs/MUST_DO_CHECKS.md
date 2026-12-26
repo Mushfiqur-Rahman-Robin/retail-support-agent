@@ -131,6 +131,14 @@ Never hand edit schema or destroy volumes to fix migration drift. Stop and ask.
 3. A first impressions UI needs an explicit job statement per page. The chat demo must show an agent identity, welcome message, suggested prompts and a short explanation of what the agent does. Analytics must state the verdict before the metric cards. Operations pages must label who the user is and what each action does.
 4. Verify UI changes in a real browser screenshot at desktop and mobile widths before claiming them done. Use the local staff session token to screenshot protected pages without logging in through the password form.
 
+## 6f. Session lessons (2026-12-26, production access gate and media UI polish)
+
+1. The production HTML interface is protected by the shared `/access` gate (`SITE_ACCESS_USERNAME`, `SITE_ACCESS_PASSWORD`, required in production, both empty disables in dev/tests). Machine interfaces keep their documented boundaries: `/health`, `/version`, `/webhook`, `/static/*` and `/api/*` are not behind the interface cookie. Never paste the generated password into docs, tickets, chat or committed files; the owner reads it from the untracked `.env` when needed.
+2. `env_ignore_empty=True` means setting `SITE_ACCESS_USERNAME=""` in the environment does not override a `.env` value; the integration test session therefore disables the `.env` settings source (`Settings.model_config["env_file"] = None`) after setting the hermetic test environment, instead of relying on empty environment values. Keep `tests/integration/conftest.py` hermetic from the owner's `.env`.
+3. UI media controls use the existing media endpoints and strict CLI-visible contracts: photo upload sends `image_ref` alongside text, voice upload/recording sends `voice_ref` without text, and the browser only previews local files. Provider gaps fail closed with clear messages and never invent a vision verdict or transcript.
+4. The accent theme is matrix green in both light and dark modes. One design token set in `frontend/static/style.css` drives buttons, focus rings, active navigation, chat bubbles, avatars, meters, vision badges and the `/access` page; check new UI tokens against that palette rather than reintroducing purple hexes.
+5. Manual test questions live in the gitignored `.test-questions.local.md` sheet. Keep its expected outcomes grounded in the seed data, policy versions and documented contracts, and never commit it.
+
 ## 7. Self-maintenance protocol
 
 This file updates itself in the same session a new repeated instruction appears, and prunes what no longer applies. The PRD's U-14 (ask before every push), U-19 (publishable repo), U-20 (AI tooling disclosure upkeep) and the key-name-only secret rule are examples of instructions that arrived in session and became standing.

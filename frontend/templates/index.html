@@ -57,17 +57,37 @@
       </div>
     </div>
 
-    <form id="chat-form" class="chat-composer">
+    <form id="chat-form" class="chat-composer" data-vision-max-bytes="{{ vision_max_image_bytes }}" data-voice-max-bytes="{{ voice_max_audio_bytes }}">
+      <div id="attachment-bar" class="attachment-bar" hidden></div>
+      <div class="composer-tools" aria-label="Photo and voice attachments">
+        <div class="composer-tools-left">
+          <input type="file" id="image-input" accept="image/jpeg,image/png,image/webp" hidden>
+          <button type="button" class="btn btn-sm btn-secondary attachment-button" id="image-button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.5"/><path d="m5 17 4.2-4 3.3 3 2.3-2.2L19 18" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span>Attach photo</span>
+          </button>
+          <input type="file" id="voice-input" accept="audio/wav,audio/x-wav,audio/mpeg,audio/mp3,audio/ogg,audio/webm" hidden>
+          <button type="button" class="btn btn-sm btn-secondary attachment-button" id="voice-button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 4.5a3 3 0 0 0-3 3v4.5a3 3 0 0 0 6 0V7.5a3 3 0 0 0-3-3Z"/><path d="M6.5 11.5a5.5 5.5 0 0 0 11 0M12 17v2.5m-3 0h6" stroke-linecap="round"/></svg>
+            <span>Upload voice</span>
+          </button>
+          <button type="button" class="btn btn-sm btn-secondary attachment-button" id="record-button" aria-pressed="false">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="8.5"/></svg>
+            <span>Record voice</span>
+          </button>
+        </div>
+        <span class="composer-media-hint">JPG, PNG, WebP photo or WAV, MP3, OGG, WebM voice note · up to {{ "%.1f"|format(vision_max_image_bytes / 1000000) }} MB</span>
+      </div>
       <div class="composer-box">
         <label class="sr-only" for="message">Message the support agent</label>
-        <textarea id="message" name="message" rows="1" maxlength="4000" placeholder="Message the support agent..." required>status of ORD-1000 please?</textarea>
+        <textarea id="message" name="message" rows="1" maxlength="4000" placeholder="Message the support agent...">status of ORD-1000 please?</textarea>
         <button type="submit" class="btn btn-primary send-button" id="send-button">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4.5 12 20 5l-4.2 15-4.2-6.1L4.5 12Z" stroke-linejoin="round"/><path d="m11.6 13.9 3.9-4" stroke-linecap="round"/></svg>
           <span>Send</span>
         </button>
       </div>
       <div class="composer-foot">
-        <span class="key-hint">Enter to send · Shift + Enter for a new line</span>
+        <span class="key-hint" id="composer-hint">Enter to send · Shift + Enter for a new line</span>
         <span class="composer-scope" id="composer-scope">Aurora · +8801716252221</span>
       </div>
     </form>
@@ -103,7 +123,7 @@
       <div class="card-header">
         <div>
           <h2 id="result-heading">Agent response</h2>
-          <p class="muted">Language, policy version and recorded actions.</p>
+          <p class="muted">Language, policy version, media and recorded actions.</p>
         </div>
         <span class="badge badge--neutral" id="result-status-badge">Waiting</span>
       </div>
@@ -128,6 +148,13 @@
         <li><span class="step-number">3</span><div><strong>Policy &amp; orders</strong><p>Reads only this brand's policy and this customer's own records.</p></div></li>
         <li><span class="step-number">4</span><div><strong>Reply or action</strong><p>Quotes or executes actions with approval gates where money moves.</p></div></li>
       </ol>
+      <div class="media-capabilities">
+        <div class="media-status-row">
+          <span class="badge {% if vision_ready %}badge--success{% else %}badge--neutral{% endif %}">Photo check {% if vision_ready %}ready{% else %}provider key needed{% endif %}</span>
+          <span class="badge {% if voice_ready %}badge--success{% else %}badge--neutral{% endif %}">Voice message {% if voice_ready %}ready{% else %}provider key needed{% endif %}</span>
+        </div>
+        <p class="muted small">Attach a damage photo to a refund message, upload an audio file, or record a voice note. Voice is transcribed and handled like text; photo verdicts are stored before approval.</p>
+      </div>
     </section>
   </aside>
 </div>

@@ -49,6 +49,7 @@ from src.api.media_routes import build_media_routes
 from src.api.page_routes import FRONTEND_ROOT, build_page_routes
 from src.api.policy_routes import build_policy_routes
 from src.api.schemas import WebhookEventIn, WebhookReplyAction, WebhookResponse
+from src.api.site_gate import build_site_access_routes, site_access_redirect
 from src.api.staff_routes import build_staff_routes
 from src.cache import DedupMarker, SemanticCache, TokenBucketRateLimiter
 from src.composition import ApplicationRuntime, build_runtime, close_runtime
@@ -183,6 +184,7 @@ def create_app() -> FastAPI:
     )
     application.add_exception_handler(Exception, unhandled_error_handler)
     application.include_router(_build_routes())
+    application.include_router(build_site_access_routes())
     application.include_router(build_staff_routes())
     application.include_router(build_page_routes())
     application.include_router(build_policy_routes())
@@ -205,17 +207,24 @@ def create_app() -> FastAPI:
         request.state.request_id = request_id
         bind_request_context(request_id=request_id)
         try:
-            try:
-                response = await call_next(request)
-            except Exception:
-                logger.error(
-                    "http.request.failed",
-                    method=request.method,
-                    path=request.url.path,
-                    duration_ms=int((time.perf_counter_ns() - started_ns) / 1_000_000),
-                    request_id=request_id,
-                )
-                raise
+            gate_response = site_access_redirect(request, get_settings())
+            response: Response
+            if gate_response is not None:
+                response = gate_response
+            else:
+                try:
+                    response = await call_next(request)
+                except Exception:
+                    logger.error(
+                        "http.request.failed",
+                        method=request.method,
+                        path=request.url.path,
+                        duration_ms=int(
+                            (time.perf_counter_ns() - started_ns) / 1_000_000
+                        ),
+                        request_id=request_id,
+                    )
+                    raise
             logger.info(
                 "http.request.completed",
                 method=request.method,
@@ -227,6 +236,7 @@ def create_app() -> FastAPI:
             _apply_common_headers(response, request_id)
             if request.url.path in {
                 "/",
+                "/access",
                 "/login",
                 "/approvals",
                 "/analytics",

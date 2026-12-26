@@ -10,7 +10,7 @@ theme:
     - navigation.sections
     - content.code.copy
   palette:
-    primary: indigo
+    primary: green
 
 strict: true
 
