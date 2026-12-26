@@ -53,6 +53,62 @@ function setButtonBusy(button, busy, label) {
   }
 }
 
+let storedTheme = null;
+try {
+  storedTheme = window.localStorage.getItem("rsa-theme");
+} catch (_error) {
+  storedTheme = null;
+}
+
+function applyTheme(theme, persist = false) {
+  const resolved = theme === "dark" ? "dark" : "light";
+  document.documentElement.dataset.theme = resolved;
+  document.querySelectorAll(".theme-label").forEach((label) => {
+    label.textContent = resolved === "dark" ? "Light mode" : "Dark mode";
+  });
+  document
+    .querySelectorAll("[data-theme-toggle]")
+    .forEach((button) =>
+      button.setAttribute(
+        "aria-label",
+        resolved === "dark" ? "Switch to light mode" : "Switch to dark mode",
+      ),
+    );
+  if (persist) {
+    try {
+      window.localStorage.setItem("rsa-theme", resolved);
+    } catch (_error) {
+      storedTheme = null;
+    }
+  }
+}
+
+function setupTheme() {
+  const media = window.matchMedia("(prefers-color-scheme: dark)");
+  const initial = storedTheme || (media.matches ? "dark" : "light");
+  applyTheme(initial);
+  document.querySelectorAll("[data-theme-toggle]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const next =
+        document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+      applyTheme(next, true);
+    });
+  });
+  if (typeof media.addEventListener === "function") {
+    media.addEventListener("change", (event) => {
+      let preference = null;
+      try {
+        preference = window.localStorage.getItem("rsa-theme");
+      } catch (_error) {
+        preference = null;
+      }
+      if (!preference) {
+        applyTheme(event.matches ? "dark" : "light");
+      }
+    });
+  }
+}
+
 function setupNavigation() {
   const sidebar = byId("sidebar");
   const openButton = byId("nav-open");
@@ -670,6 +726,7 @@ function setupCustomerLookup() {
 }
 
 document.addEventListener("DOMContentLoaded", () => {
+  setupTheme();
   setupNavigation();
   setupLogout();
   setupAges();
