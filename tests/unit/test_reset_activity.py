@@ -36,7 +36,7 @@ def test_reset_target_accepts_local_dev_only(
                     '[{"username":"admin","role":"admin","active":true,'
                     '"password_hash":"$argon2id$x"}]'
                 ),
-                "SITE_ACCESS_USERNAME": "markopolo_ai",
+                "SITE_ACCESS_USERNAME": "site_access_user",
                 "SITE_ACCESS_PASSWORD": "d" * 64,
             },
             "ENVIRONMENT=dev",
@@ -65,7 +65,7 @@ def test_reset_refuses_production_before_touching_the_database(
             '[{"username":"admin","role":"admin","active":true,'
             '"password_hash":"$argon2id$x"}]'
         ),
-        SITE_ACCESS_USERNAME="markopolo_ai",
+        SITE_ACCESS_USERNAME="site_access_user",
         SITE_ACCESS_PASSWORD="d" * 64,
     )
     with pytest.raises(RuntimeError, match="ENVIRONMENT=dev"):

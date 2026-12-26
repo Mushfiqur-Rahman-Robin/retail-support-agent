@@ -406,10 +406,10 @@ class TestProductionHardening:
             '[{"username":"tanvir_admin","role":"admin","active":true,'
             '"password_hash":"$argon2id$x"}]',
         )
-        monkeypatch.setenv("SITE_ACCESS_USERNAME", " markopolo_ai ")
+        monkeypatch.setenv("SITE_ACCESS_USERNAME", " site_access_user ")
         monkeypatch.setenv("SITE_ACCESS_PASSWORD", "a" * 64)
         settings = Settings(_env_file=None)
-        assert settings.site_access_username == "markopolo_ai"
+        assert settings.site_access_username == "site_access_user"
         assert settings.site_access_enabled is True
 
 
@@ -417,7 +417,7 @@ class TestSiteAccessGateSettings:
     def test_username_and_password_must_be_configured_together(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setenv("SITE_ACCESS_USERNAME", "markopolo_ai")
+        monkeypatch.setenv("SITE_ACCESS_USERNAME", "site_access_user")
         with pytest.raises(ValidationError) as error_info:
             Settings(_env_file=None)
         assert "SITE_ACCESS_USERNAME" in str(error_info.value)
@@ -430,7 +430,7 @@ class TestSiteAccessGateSettings:
     def test_password_must_meet_minimum_length(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setenv("SITE_ACCESS_USERNAME", "markopolo_ai")
+        monkeypatch.setenv("SITE_ACCESS_USERNAME", "site_access_user")
         monkeypatch.setenv("SITE_ACCESS_PASSWORD", "too-short")
         with pytest.raises(ValidationError) as error_info:
             Settings(_env_file=None)
@@ -439,10 +439,10 @@ class TestSiteAccessGateSettings:
     def test_configured_gate_normalizes_username(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setenv("SITE_ACCESS_USERNAME", "  markopolo_ai  ")
+        monkeypatch.setenv("SITE_ACCESS_USERNAME", "  site_access_user  ")
         monkeypatch.setenv("SITE_ACCESS_PASSWORD", "c" * 64)
         settings = Settings(_env_file=None)
-        assert settings.site_access_username == "markopolo_ai"
+        assert settings.site_access_username == "site_access_user"
         assert settings.site_access_enabled is True
 
 

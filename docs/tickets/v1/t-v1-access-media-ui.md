@@ -3,8 +3,8 @@
 Phase: Day 3 (owner polish, complete locally)
 
 ## Source
-- Owner instruction 2026-12-26 (continuing `ses_d51838aedffeaBxYQBs2tJH6h3`): protect the production interface with a shared password sign-in (`markopolo_ai` plus random 64 hex password), update staff credentials with meaningful names in `.env`, expose voice and image capabilities in the UI, switch the UI accent to matrix green, keep a gitignored manual test question sheet, keep docs and tests fresh and keep owner actions current.
-- SPEC Section 7, Section 18, FR-26; ED-61; ED-52, ED-53, ED-58, ED-59, ED-60; U-17.
+- Owner instruction 2026-12-26 (continuing the prior working session): protect the production interface with a shared password sign-in (configured shared username plus a random 64 hex password), update staff credentials with meaningful names in `.env`, expose voice and image capabilities in the UI, switch the UI accent to matrix green, keep a gitignored manual test question sheet, keep docs and tests fresh and keep owner actions current.
+- SPEC Section 7, Section 18, FR-26, ED-61, ED-52, ED-53, ED-58, ED-59, ED-60 and U-17.
 
 ## Goal
 The deployed HTML interface is protected from random visitors while the machine interfaces stay compatible, the chat workspace exposes the implemented photo and Bangla voice bonus paths, the UI uses a matrix green theme, local staff identities are meaningful, and the owner can test the system with an accurate gitignored question sheet.
@@ -24,15 +24,15 @@ The deployed HTML interface is protected from random visitors while the machine 
 - Real time telephone voice calling (still out of scope, ED-53).
 
 ## Edge cases
-- Gate disabled when both keys empty in local dev and tests; partial pair or short password fails fast.
-- Open redirect attempts through `next` fall back to `/`; `/access` loops back to `/` after successful sign-in.
-- Voice note replaces typed text and disables textarea until removed; image upload can accompany text or a voice note.
+- Gate disabled when both keys empty in local dev and tests. Partial pair or short password fails fast.
+- Open redirect attempts through `next` fall back to `/`. `/access` loops back to `/` after successful sign-in.
+- Voice note replaces typed text and disables textarea until removed. Image upload can accompany text or a voice note.
 - Missing vision or speech provider key shows a clear error or `unavailable` verdict and never creates an unsafe action.
 
 ## Verification
 - [x] Unit and integration tests cover settings defaults and validation, token round trip, expiry, tamper, open redirect blocking, public path bypass, 303 page gating, login/logout cookie flow, media UI markup present and no purple CSS token. Evidence: tests/unit/test_site_gate.py, tests/unit/test_config.py, tests/integration/test_site_access.py.
 - [x] Local quality gates pass on the final tree. Evidence: recorded in final verification output and docs/CHANGELOG.md.
-- [x] Browser verification of the gated UI, matrix green theme, media controls and mobile layout. Evidence: Google Chrome headless smoke passed `/access` form login, photo attach (`image_ref` payload), voice attach (`voice_ref` without text), theme toggle persistence, new conversation reset and mobile drawer open/Escape close; refreshed screenshots committed under `docs/assets/ui/` including `access-light.png`; no provider credits spent (webhook and upload calls stubbed in browser only for screenshot and payload smoke).
+- [x] Browser verification of the gated UI, matrix green theme, media controls and mobile layout. Evidence: Google Chrome headless smoke passed `/access` form login, photo attach (`image_ref` payload), voice attach (`voice_ref` without text), theme toggle persistence, new conversation reset and mobile drawer open/Escape close. Refreshed screenshots were committed under `docs/assets/ui/` including `access-light.png`. No provider credits were spent (webhook and upload calls stubbed in browser only for screenshot and payload smoke).
 
 ## Definition of Done
 - [x] All subticket checkboxes checked with evidence
