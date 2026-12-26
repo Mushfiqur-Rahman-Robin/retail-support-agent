@@ -29,6 +29,7 @@ One ticket per TASKS.md task. A task is done only when its ticket's subtickets a
 | CMP-1 | t-v1-companion.md | D1 to D5 |
 | RDM-1 | t-v1-readme-demo.md | U-17 (demo page), PRD Section 17 item 9 |
 | BON-1..4 | t-v1-bonus-*.md | Bonus backlog, ED-14 |
+| ACC-1 | t-v1-access-media-ui.md | ED-61, FR-11, FR-19, FR-26, U-17, bonus media UI |
 | RET-1 | t-v1-retro.md | ED-31, PRD Section 16 after delivery row |
 
 Every PRD FR (01 to 26), every U mandate (01 to 20), and every companion deliverable (D1 to D5) maps to at least one ticket. FR-15 policy versioning is owned by t-v1-policy together with FR-14. The full matrix lives in docs/TRACEABILITY_MATRIX.md.

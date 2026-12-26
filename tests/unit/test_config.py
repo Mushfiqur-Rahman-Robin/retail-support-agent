@@ -67,6 +67,9 @@ class TestDefaults:
         assert settings.webhook_max_body_bytes == 65536
         assert settings.webhook_shared_token.get_secret_value() == ""
         assert settings.staff_session_ttl_minutes == 240
+        assert settings.site_access_username == ""
+        assert settings.site_access_password.get_secret_value() == ""
+        assert settings.site_access_enabled is False
         assert settings.llm_call_timeout_s == 12
         assert settings.seed_ingest_on_start is True
         assert settings.outbox_claim_batch == 10
@@ -378,6 +381,69 @@ class TestProductionHardening:
         assert settings.redis_url == ""
         assert settings.db_pool_size == 20
         assert settings.db_max_overflow == 30
+
+    def test_production_requires_site_access_gate(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("ENVIRONMENT", "production")
+        monkeypatch.setenv("REDIS_URL", "redis://redis:6379/0")
+        monkeypatch.setenv(
+            "STAFF_USERS_JSON",
+            '[{"username":"tanvir_admin","role":"admin","active":true,'
+            '"password_hash":"$argon2id$x"}]',
+        )
+        with pytest.raises(ValidationError) as error_info:
+            Settings(_env_file=None)
+        assert "SITE_ACCESS_USERNAME" in str(error_info.value)
+
+    def test_production_accepts_configured_site_access_gate(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("ENVIRONMENT", "production")
+        monkeypatch.setenv("REDIS_URL", "redis://redis:6379/0")
+        monkeypatch.setenv(
+            "STAFF_USERS_JSON",
+            '[{"username":"tanvir_admin","role":"admin","active":true,'
+            '"password_hash":"$argon2id$x"}]',
+        )
+        monkeypatch.setenv("SITE_ACCESS_USERNAME", " markopolo_ai ")
+        monkeypatch.setenv("SITE_ACCESS_PASSWORD", "a" * 64)
+        settings = Settings(_env_file=None)
+        assert settings.site_access_username == "markopolo_ai"
+        assert settings.site_access_enabled is True
+
+
+class TestSiteAccessGateSettings:
+    def test_username_and_password_must_be_configured_together(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("SITE_ACCESS_USERNAME", "markopolo_ai")
+        with pytest.raises(ValidationError) as error_info:
+            Settings(_env_file=None)
+        assert "SITE_ACCESS_USERNAME" in str(error_info.value)
+        monkeypatch.setenv("SITE_ACCESS_USERNAME", "")
+        monkeypatch.setenv("SITE_ACCESS_PASSWORD", "b" * 64)
+        with pytest.raises(ValidationError) as error_info:
+            Settings(_env_file=None)
+        assert "SITE_ACCESS_PASSWORD" in str(error_info.value)
+
+    def test_password_must_meet_minimum_length(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("SITE_ACCESS_USERNAME", "markopolo_ai")
+        monkeypatch.setenv("SITE_ACCESS_PASSWORD", "too-short")
+        with pytest.raises(ValidationError) as error_info:
+            Settings(_env_file=None)
+        assert "SITE_ACCESS_PASSWORD" in str(error_info.value)
+
+    def test_configured_gate_normalizes_username(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("SITE_ACCESS_USERNAME", "  markopolo_ai  ")
+        monkeypatch.setenv("SITE_ACCESS_PASSWORD", "c" * 64)
+        settings = Settings(_env_file=None)
+        assert settings.site_access_username == "markopolo_ai"
+        assert settings.site_access_enabled is True
 
 
 # ---------------------------------------------------------------------------

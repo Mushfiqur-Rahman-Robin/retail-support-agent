@@ -11,9 +11,14 @@ from pathlib import Path
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
+from starlette.responses import RedirectResponse, Response
 
 from src.api.deps import authenticate_request
 from src.api.errors import ApiError
+from src.api.site_gate import (
+    is_site_access_granted,
+    safe_next_path,
+)
 from src.config import get_settings
 from src.config.enums import StaffRole
 from src.observability.analytics import (
@@ -65,14 +70,38 @@ def build_page_routes() -> APIRouter:
 
     @router.get("/", response_class=HTMLResponse)
     async def demo_page(request: Request) -> HTMLResponse:
-        """Render the public demo chat page (U-17)."""
+        """Render the live AI agent chat page (U-17)."""
+        settings = get_settings()
         return templates.TemplateResponse(
             request=request,
             name="index.html",
             context={
                 "title": "AI Agent Chat",
-                "revision": get_settings().app_revision,
+                "revision": settings.app_revision,
                 "active_page": "demo",
+                "vision_ready": bool(settings.effective_vision_api_key),
+                "voice_ready": bool(settings.effective_asr_api_key),
+                "vision_max_image_bytes": settings.vision_max_image_bytes,
+                "voice_max_audio_bytes": settings.voice_max_audio_bytes,
+            },
+        )
+
+    @router.get("/access", response_class=HTMLResponse)
+    async def access_page(request: Request) -> Response:
+        """Render the shared interface sign-in gate or pass through when open."""
+        settings = get_settings()
+        next_path = safe_next_path(request.query_params.get("next", "/"))
+        if not settings.site_access_enabled:
+            return RedirectResponse(url="/", status_code=303)
+        if is_site_access_granted(request, settings):
+            return RedirectResponse(url=next_path, status_code=303)
+        return templates.TemplateResponse(
+            request=request,
+            name="access.html",
+            context={
+                "title": "Interface access",
+                "revision": settings.app_revision,
+                "next_path": next_path,
             },
         )
 

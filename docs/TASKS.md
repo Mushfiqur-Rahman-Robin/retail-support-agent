@@ -35,6 +35,7 @@ Tick only with evidence (file, commit, or test path). Every task maps to exactly
 - [ ] **REL-1** Release: CI v2 eval gate, image publish, live deploy, rollback drill (t-v1-release). Blocked on owner gates: VPS host, DNS, TLS, repository OpenRouter secret and live deploy and rollback drill.
 - [x] **CMP-1** Companion deliverables: SCALING.md, CODE_REVIEW.md, TEAM_PLAN.md, RELEASE_NOTES.md, POSTMORTEM.md (t-v1-companion). Evidence: docs/SCALING.md, docs/CODE_REVIEW.md, docs/TEAM_PLAN.md, docs/RELEASE_NOTES.md, docs/POSTMORTEM.md, docs/VIDEO_SCRIPT.md.
 - [x] **RDM-1** README verified on a fresh clone under 10 minutes, demo page polish, video script (t-v1-readme-demo). Evidence: fresh clone commit 6380e3b, 50 second quickstart, pytest 506 passed 1 skipped, eval 39/39, redteam 15/15, load exit 0 (3279 requests, p95 4100 ms, p99 5600 ms), mkdocs strict pass, docs/VIDEO_SCRIPT.md.
+- [x] **ACC-1** Production interface access gate, chat media controls, matrix green theme, meaningful local staff identities and gitignored manual test question sheet (t-v1-access-media-ui). Evidence: src/api/site_gate.py, src/config/settings.py, frontend/templates/access.html, frontend/templates/index.html, frontend/static/style.css, frontend/static/app.js, tests/unit/test_site_gate.py, tests/integration/test_site_access.py, ED-61.
 
 ## Stretch: bonuses (gated, ED-14)
 

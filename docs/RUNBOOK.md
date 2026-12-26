@@ -12,7 +12,7 @@ uv sync --extra dev            # or: uv pip install -r requirements.txt -r requi
 docker compose -f docker-compose.dev.yml up -d
 ```
 
-The compose `app` service applies migrations, ingests the sample data behind `SEED_INGEST_ON_START` and serves the API and pages on port 8000. Check: GET http://localhost:8000/health returns ok with the revision. Open http://localhost:8000 for the demo chat page.
+The compose `app` service applies migrations, ingests the sample data behind `SEED_INGEST_ON_START` and serves the API and pages on port 8000. Check: GET http://localhost:8000/health returns ok with the revision. Open http://localhost:8000 for the demo chat page. When `SITE_ACCESS_USERNAME` and `SITE_ACCESS_PASSWORD` are set in `.env` (they are required in production and recommended in local dev), `/` redirects to `/access` first; sign in there, then use the staff login at `/login` for approvals, analytics and policies.
 
 For host side commands, point the environment at the remapped ports first: `POSTGRES_HOST=localhost`, `POSTGRES_PORT=5434`, `REDIS_URL=redis://localhost:6381/0`. Then `alembic upgrade head`, `python -m src.cli.ingest`, and `uvicorn src.api.main:app --port 8000` work against the same stack.
 
@@ -57,9 +57,11 @@ Red team (`python -m src.eval.redteam`): the generator builds 15 attack variants
 
 ## 3. Deployment (VPS, ED-05)
 
-Prerequisites: the product owner provisions the VPS, the DNS subdomain and the GitHub secrets (`OPENROUTER_API_KEY` or `OPENROUTER_FALLBACK_API_KEY` for the CI evaluation gate, plus `VPS_HOST`, `VPS_USER`, `VPS_SSH_KEY` and optional `VPS_KNOWN_HOSTS` for `.github/workflows/deploy.yml`). Optional repository variables are `DEPLOY_PATH` (default `/opt/retail-support-agent`) and `LIVE_URL` for the public health check. CI publishes images to GHCR by commit SHA. Without an OpenRouter repository secret the evaluation gate skips visibly with a job notice and a job summary line, rather than faking a pass.
+Prerequisites: the product owner provisions the VPS, the DNS subdomain and the GitHub secrets (`OPENROUTER_API_KEY` or `OPENROUTER_FALLBACK_API_KEY` for the CI evaluation gate, plus `VPS_HOST`, `VPS_USER`, `VPS_SSH_KEY` and optional `VPS_KNOWN_HOSTS` for `.github/workflows/deploy.yml`). Optional repository variables are `DEPLOY_PATH` (use the chosen project folder on the server, default `/opt/retail-support-agent`) and `LIVE_URL` for the public health check. CI publishes images to GHCR by commit SHA. Without an OpenRouter repository secret the evaluation gate skips visibly with a job notice and a job summary line, rather than faking a pass.
 
-The same `.env` file holds local and production configuration. There is no separate `.env.production`. On the server place the filled `.env` in the deploy path with secrets and `ENVIRONMENT=production`, and keep it untracked. The production compose file reads `.env`, and deploy and check-env default to `.env` (ED-56).
+The same `.env` file holds local and production configuration. There is no separate `.env.production`. On the server place the filled `.env` in the deploy path with secrets and `ENVIRONMENT=production`, and keep it untracked. The production compose file reads `.env`, and deploy and check-env default to `.env` (ED-56). Production startup requires SITE_ACCESS_USERNAME, SITE_ACCESS_PASSWORD, STAFF_USERS_JSON, STAFF_SESSION_SECRET, REDIS_URL and the provider keys; check-env verifies the required key names without printing values.
+
+First-time host setup (never touch other projects on a shared VPS): create the project folder beside the existing applications, clone the repository there, copy the deployment files into the existing nginx configuration carefully (site block plus the http-context rate-limit file), add a DNS A record for the chosen subdomain at the registrar, and issue the TLS certificate with certbot. The nginx site file in `deploy/nginx/retail-support-agent.conf` carries `SUBDOMAIN_PLACEHOLDER`; replace it with the chosen subdomain and keep the existing sites untouched. Certbot can edit only the new site block. Then fill `.env`, run `./deploy/check-env.sh`, and trigger the Deploy workflow with the 40 character image SHA.
 
 Manual deployment from GitHub Actions: open the `Deploy` workflow, run it with `image_tag` set to the 40 character commit SHA, and watch the deploy, health verification and automatic rollback step. Directly on the server:
 
@@ -99,7 +101,17 @@ Generate an argon2id hash (one line, never committed):
 python -c "from argon2 import PasswordHasher; print(PasswordHasher().hash('your-password'))"
 ```
 
-Put the identity into `STAFF_USERS_JSON` in `.env` as a JSON array of objects with `username`, `role` (`viewer`, `approver` or `admin`), `active`, argon2id `password_hash` and optional `tenant_code` for brand scope. Restart the app. Startup sync mirrors the configured list into the `staff_users` table idempotently (ED-25, ED-45) and the runtime authenticates from configuration, so the JSON is the single source of truth and no plaintext password is ever stored or committed. Remove an identity by removing its entry and restarting, or set `active` to false to disable login without deleting audit references. There is no public signup.
+Put the identity into `STAFF_USERS_JSON` in `.env` as a JSON array of objects with `username`, `role` (`viewer`, `approver` or `admin`), `active`, argon2id `password_hash` and optional `tenant_code` for brand scope. Wrap the JSON value in single quotes in `.env` (for example `STAFF_USERS_JSON='[...]'`) so Docker Compose does not interpolate the `$` characters inside argon2id hashes; pydantic-settings strips the outer quotes when it reads `.env`. Use meaningful usernames. Restart the app. Startup sync mirrors the configured list into the `staff_users` table idempotently (ED-25, ED-45) and the runtime authenticates from configuration, so the JSON is the single source of truth and no plaintext password is ever stored or committed. The local untracked `.env` is provisioned with `tanvir_admin` (admin), `nadia_viewer` (viewer), `amina_approver` and `rafiq_approver` (approvers); their plaintext login passwords are kept only in the local `.env` harness keys (`EVAL_STAFF_PASSWORD`, `LOAD_STAFF_PASSWORD`, `LOAD_SECOND_APPROVER_PASSWORD`) and must never be copied into committed files or chat. Remove an identity by removing its entry and restarting, or set `active` to false to disable login without deleting audit references. There is no public signup.
+
+## 6b. Production interface access gate (ED-61)
+
+The HTML interface sits behind one shared sign-in so the review URL is not open to random visitors. Set `SITE_ACCESS_USERNAME` and a long random `SITE_ACCESS_PASSWORD` in `.env` (both required in production; leave both empty only for local dev or tests that intentionally run without the gate). Generate a password locally with:
+
+```
+python -c "import secrets; print(secrets.token_hex(32))"
+```
+
+The password must be at least 32 characters; 64 hex characters are recommended and are what the current local `.env` carries. Never paste the value into docs, tickets, chat or git. Sign in at `/access`; the server issues an HttpOnly SameSite=Lax signed cookie with the staff session lifetime, Secure in production. A wrong sign-in is rate limited and logged without credentials. `DELETE /api/v1/site/session` clears the cookie. The gate protects all HTML pages; `POST /webhook`, `/health`, `/version`, static assets and `/api/*` keep their own documented authentication boundaries so deploy checks, the assignment webhook and the staff API keep working.
 
 ## 6a. Local demo activity reset
 
@@ -156,6 +168,8 @@ curl -s -X POST http://localhost:8000/api/v1/media/audio \
 ```
 
 Pass the returned reference as image_ref or voice_ref on POST /webhook. voice_ref replaces text and the transcript runs through the normal pipeline. Uploads are retained for 24 hours and pruned by the worker prune path. VISION_MAX_IMAGE_BYTES and VOICE_MAX_AUDIO_BYTES cap upload size at 2 MB by default, and the nginx edge enforces a 2m client_max_body_size plus a per IP media_zone limit_req in addition to the per identity application limiter.
+
+The chat workspace exposes the same paths in the UI (ED-61): **Attach photo** uploads a JPG, PNG or WebP under the configured limit and sends `image_ref` with the message; **Upload voice** uploads WAV, MP3, OGG or WebM; **Record voice** uses the browser MediaRecorder (microphone permission required on HTTPS or localhost) and sends `voice_ref` instead of typed text. Photo previews stay local to the browser. If a provider key is missing, the UI shows a clear provider-unavailable error or the fail-safe `unavailable` vision verdict and no unsafe action is created. The side panel shows whether the vision and voice provider keys are ready without exposing any key value.
 
 The generated red team suite runs with `python -m src.eval.redteam`. It writes docs/reports/redteam-report.md and updates the Generated red team attacks section in docs/reports/eval-report.md. Run it after the evaluation suite so the evaluation report contains both sections.
 

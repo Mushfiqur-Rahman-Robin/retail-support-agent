@@ -24,7 +24,7 @@ from sqlalchemy import bindparam, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 
-from src.config import get_settings
+from src.config import Settings, get_settings
 from src.domain.ports import ChatMessage, CompletionResult
 from src.infrastructure.database import build_database_url
 
@@ -48,6 +48,8 @@ COMPOSE_DEV_DEFAULTS: dict[str, str] = {
     "GEMINI_MODEL": "gemini-3.1-flash-lite",
     "STAFF_SESSION_SECRET": "integration-placeholder-signing-secret",
     "WORKER_ENABLED": "false",
+    "SITE_ACCESS_USERNAME": "",
+    "SITE_ACCESS_PASSWORD": "",
 }
 
 
@@ -290,8 +292,10 @@ def cleanup_test_fixture_orders() -> Iterator[None]:
 
 
 @pytest.fixture(scope="session", autouse=True)
-def applied_schema() -> None:
+def applied_schema() -> Iterator[None]:
     """Apply migrations once per session, honestly skipped without the stack."""
+    original_env_file = Settings.model_config.get("env_file")
+    Settings.model_config["env_file"] = None
     for key, value in COMPOSE_DEV_DEFAULTS.items():
         os.environ.setdefault(key, value)
     # Provider tests must stay hermetic even when the developer shell or the
@@ -320,6 +324,8 @@ def applied_schema() -> None:
         ("WORKER_ENABLED", "false"),
         ("STAFF_USERS_JSON", "[]"),
         ("STAFF_SESSION_SECRET", "integration-placeholder-signing-secret"),
+        ("SITE_ACCESS_USERNAME", ""),
+        ("SITE_ACCESS_PASSWORD", ""),
     ):
         os.environ[key] = value
     get_settings.cache_clear()
@@ -335,6 +341,10 @@ def applied_schema() -> None:
             f"dev database unreachable, start the stack first "
             f"(docker compose -f docker-compose.dev.yml up -d postgres redis): {error}"
         )
+    yield
+    if original_env_file is not None:
+        Settings.model_config["env_file"] = original_env_file
+    get_settings.cache_clear()
 
 
 @pytest_asyncio.fixture()

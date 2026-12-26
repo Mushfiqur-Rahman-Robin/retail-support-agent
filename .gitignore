@@ -225,4 +225,5 @@ __marimo__/
 # Custom
 project_docs
 .owner-actions.local.md
+.test-questions.local.md
 .tmp_shots/

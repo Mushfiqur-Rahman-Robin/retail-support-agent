@@ -4,6 +4,10 @@ const ERROR_MESSAGES = {
   unauthorized: "Your session is missing or invalid. Sign in again.",
   rate_limited: "Too many attempts. Wait a moment and try again.",
   validation_failed: "Please check the submitted values.",
+  payload_too_large: "That file is larger than the upload limit.",
+  bad_phone: "Enter a valid Bangladeshi mobile number.",
+  unknown_tenant: "Choose one of the supported brands.",
+  provider_error: "The media provider is unavailable right now. Try again later.",
   conflict_stale: "This request changed while you were working. Refresh to see the latest state.",
   not_found_in_scope: "That item is not in your scope.",
   forbidden: "Your role does not allow this action.",
@@ -174,6 +178,41 @@ function setupLogout() {
       showToast("Could not sign out. Try again.", "error");
     }
   });
+}
+
+async function submitAccessGate(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const errorBox = byId("access-error");
+  const submitButton = form.querySelector('button[type="submit"]');
+  if (errorBox) errorBox.textContent = "";
+  setButtonBusy(submitButton, true, "Checking...");
+  try {
+    const response = await fetch("/api/v1/site/session", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username: form.username.value.trim(),
+        password: form.password.value,
+        next: byId("access-next") ? byId("access-next").value : "/",
+      }),
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      if (errorBox) {
+        errorBox.textContent =
+          body.error === "rate_limited"
+            ? "Too many attempts. Wait a moment and try again."
+            : "Invalid username or password.";
+      }
+      return;
+    }
+    window.location.href = body.redirect || "/";
+  } catch (_error) {
+    if (errorBox) errorBox.textContent = "The service could not be reached. Try again.";
+  } finally {
+    setButtonBusy(submitButton, false);
+  }
 }
 
 async function submitLogin(event) {
@@ -348,7 +387,7 @@ function nextSequence(tenant, phone) {
   return next;
 }
 
-function appendChatBubble(stream, role, content) {
+function appendChatBubble(stream, role, content, attachmentLabel) {
   const welcome = byId("chat-empty");
   if (welcome) welcome.remove();
   const bubble = makeElement("div", `chat-bubble chat-bubble--${role}`);
@@ -360,6 +399,9 @@ function appendChatBubble(stream, role, content) {
     ),
   );
   bubble.appendChild(makeElement("p", "", content));
+  if (attachmentLabel) {
+    bubble.appendChild(makeElement("span", "chat-attachment-note", attachmentLabel));
+  }
   stream.appendChild(bubble);
   stream.scrollTop = stream.scrollHeight;
   return bubble;
@@ -409,12 +451,14 @@ function renderResponseActions(actions) {
   return fragment;
 }
 
-function renderChatResult(result, body) {
+function renderChatResult(result, body, mediaInfo) {
   result.replaceChildren();
   const meta = makeElement("div", "response-meta");
   meta.appendChild(makeElement("span", "badge badge--neutral", `status ${body.status}`));
   meta.appendChild(makeElement("span", "badge badge--brand", String(body.language || "unknown")));
   if (body.duplicate) meta.appendChild(makeElement("span", "badge badge--warning", "duplicate replay"));
+  if (mediaInfo && mediaInfo.image) meta.appendChild(makeElement("span", "badge badge--vision", "photo attached"));
+  if (mediaInfo && mediaInfo.voice) meta.appendChild(makeElement("span", "badge badge--vision", "voice message"));
   result.appendChild(meta);
 
   const facts = makeElement("div", "action-card");
@@ -428,6 +472,8 @@ function renderChatResult(result, body) {
     ["Decision", body.decision_id || "none"],
     ["Actions", String(Array.isArray(body.actions) ? body.actions.length : 0)],
   ];
+  if (mediaInfo && mediaInfo.image) rows.push(["Photo", "attached and stored"]);
+  if (mediaInfo && mediaInfo.voice) rows.push(["Voice", "transcribed as text"]);
   rows.forEach(([label, value]) => {
     const cell = makeElement("div");
     cell.appendChild(makeElement("span", "", label));
@@ -456,6 +502,8 @@ function renderChatResult(result, body) {
 
 function resetConversation(stream, result) {
   conversationSequences.clear();
+  clearAttachment("image");
+  clearAttachment("voice");
   if (initialWelcome) stream.replaceChildren(initialWelcome.cloneNode(true));
   if (initialResult) {
     result.replaceChildren(...initialResult.map((node) => node.cloneNode(true)));
@@ -467,6 +515,254 @@ function resetConversation(stream, result) {
   }
   const message = byId("message");
   if (message) message.focus();
+}
+
+const chatAttachments = { image: null, voice: null };
+let mediaRecorder = null;
+let recordingChunks = [];
+
+function formatFileSize(bytes) {
+  const size = Number(bytes) || 0;
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
+  return `${(size / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function renderAttachmentBar() {
+  const bar = byId("attachment-bar");
+  if (!bar) return;
+  bar.replaceChildren();
+  const entries = [
+    ["image", chatAttachments.image, "Photo"],
+    ["voice", chatAttachments.voice, "Voice note"],
+  ];
+  entries.forEach(([kind, attachment, label]) => {
+    if (!attachment) return;
+    const chip = makeElement("div", "attachment-chip");
+    chip.dataset.attachmentKind = kind;
+    if (kind === "image" && attachment.previewUrl) {
+      const image = document.createElement("img");
+      image.src = attachment.previewUrl;
+      image.alt = "Selected damage photo preview";
+      chip.appendChild(image);
+    }
+    const copy = makeElement("div", "attachment-chip-copy");
+    copy.appendChild(
+      makeElement("strong", "", `${label}: ${attachment.file.name || "attachment"}`),
+    );
+    copy.appendChild(
+      makeElement(
+        "span",
+        "",
+        `${attachment.file.type || "unknown type"} · ${formatFileSize(attachment.file.size)}`,
+      ),
+    );
+    chip.appendChild(copy);
+    const remove = makeElement("button", "attachment-remove", "×");
+    remove.type = "button";
+    remove.setAttribute("aria-label", `Remove ${label.toLowerCase()}`);
+    remove.addEventListener("click", () => clearAttachment(kind));
+    chip.appendChild(remove);
+    bar.appendChild(chip);
+  });
+  bar.hidden = !chatAttachments.image && !chatAttachments.voice;
+}
+
+function syncComposerForVoice() {
+  const messageInput = byId("message");
+  const hint = byId("composer-hint");
+  const hasVoice = Boolean(chatAttachments.voice);
+  if (messageInput) {
+    messageInput.disabled = hasVoice;
+    messageInput.placeholder = hasVoice
+      ? "Voice note selected - typed text is disabled"
+      : "Message the support agent...";
+  }
+  if (hint) {
+    hint.textContent = hasVoice
+      ? "Voice note will be sent as the message · Enter sends"
+      : "Enter to send · Shift + Enter for a new line";
+  }
+}
+
+function clearAttachment(kind) {
+  const attachment = chatAttachments[kind];
+  if (attachment && attachment.previewUrl) {
+    URL.revokeObjectURL(attachment.previewUrl);
+  }
+  chatAttachments[kind] = null;
+  const input = byId(kind === "image" ? "image-input" : "voice-input");
+  if (input) input.value = "";
+  syncComposerForVoice();
+  renderAttachmentBar();
+}
+
+function setAttachment(kind, file) {
+  if (!file) return;
+  const form = byId("chat-form");
+  const limit = Number(
+    kind === "image"
+      ? (form && form.dataset.visionMaxBytes) || 2000000
+      : (form && form.dataset.voiceMaxBytes) || 2000000,
+  );
+  if (file.size <= 0) {
+    showToast("The selected file is empty.", "error");
+    return;
+  }
+  if (file.size > limit) {
+    showToast(`File is larger than the ${formatFileSize(limit)} limit.`, "error");
+    return;
+  }
+  clearAttachment(kind);
+  const previewUrl = kind === "image" ? URL.createObjectURL(file) : null;
+  chatAttachments[kind] = { file, previewUrl };
+  if (kind === "voice") {
+    const messageInput = byId("message");
+    if (messageInput) messageInput.value = "";
+  }
+  syncComposerForVoice();
+  renderAttachmentBar();
+}
+
+function mediaTypeForUpload(kind, file) {
+  if (file.type) return file.type;
+  const name = String(file.name || "").toLowerCase();
+  if (kind === "image") {
+    if (name.endsWith(".png")) return "image/png";
+    if (name.endsWith(".webp")) return "image/webp";
+    return "image/jpeg";
+  }
+  if (name.endsWith(".mp3")) return "audio/mpeg";
+  if (name.endsWith(".ogg")) return "audio/ogg";
+  if (name.endsWith(".webm")) return "audio/webm";
+  return "audio/wav";
+}
+
+async function uploadMedia(kind, file, tenant, phone) {
+  const endpoint = kind === "image" ? "/api/v1/media/images" : "/api/v1/media/audio";
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      "Content-Type": mediaTypeForUpload(kind, file),
+      "X-Tenant-Code": tenant,
+      "X-Customer-Phone": phone,
+    },
+    body: file,
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(errorText(body, "Media upload failed."));
+  }
+  const reference = String(body.reference || "");
+  if (!reference) throw new Error("The upload did not return a reference.");
+  return reference;
+}
+
+async function toggleVoiceRecording(button) {
+  if (mediaRecorder && mediaRecorder.state === "recording") {
+    mediaRecorder.stop();
+    return;
+  }
+  if (
+    !navigator.mediaDevices ||
+    !navigator.mediaDevices.getUserMedia ||
+    typeof window.MediaRecorder === "undefined"
+  ) {
+    showToast("Voice recording is not supported here. Use Upload voice instead.", "error");
+    return;
+  }
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (_error) {
+    showToast("Microphone permission is needed to record a voice note.", "error");
+    return;
+  }
+  const candidates = [
+    "audio/webm;codecs=opus",
+    "audio/webm",
+    "audio/ogg;codecs=opus",
+    "audio/ogg",
+  ];
+  let mimeType = "";
+  candidates.forEach((candidate) => {
+    if (
+      !mimeType &&
+      typeof window.MediaRecorder.isTypeSupported === "function" &&
+      window.MediaRecorder.isTypeSupported(candidate)
+    ) {
+      mimeType = candidate;
+    }
+  });
+  recordingChunks = [];
+  mediaRecorder = mimeType
+    ? new window.MediaRecorder(stream, { mimeType })
+    : new window.MediaRecorder(stream);
+  mediaRecorder.addEventListener("dataavailable", (event) => {
+    if (event.data && event.data.size > 0) recordingChunks.push(event.data);
+  });
+  mediaRecorder.addEventListener("stop", () => {
+    stream.getTracks().forEach((track) => track.stop());
+    const recordedType =
+      (mediaRecorder && mediaRecorder.mimeType
+        ? mediaRecorder.mimeType.split(";")[0]
+        : "audio/webm") || "audio/webm";
+    const blob = new Blob(recordingChunks, { type: recordedType });
+    const extension = recordedType === "audio/ogg" ? "ogg" : "webm";
+    const file = new File([blob], `voice-note-${Date.now()}.${extension}`, {
+      type: recordedType,
+    });
+    if (button) {
+      button.classList.remove("is-recording");
+      button.setAttribute("aria-pressed", "false");
+      const label = button.querySelector("span");
+      if (label) label.textContent = "Record voice";
+    }
+    mediaRecorder = null;
+    recordingChunks = [];
+    if (file.size > 0) {
+      setAttachment("voice", file);
+    } else {
+      showToast("No audio was recorded. Try again.", "error");
+    }
+  });
+  mediaRecorder.start();
+  if (button) {
+    button.classList.add("is-recording");
+    button.setAttribute("aria-pressed", "true");
+    const label = button.querySelector("span");
+    if (label) label.textContent = "Stop recording";
+  }
+}
+
+function setupAttachments() {
+  const imageInput = byId("image-input");
+  const imageButton = byId("image-button");
+  const voiceInput = byId("voice-input");
+  const voiceButton = byId("voice-button");
+  const recordButton = byId("record-button");
+  if (!imageInput || !voiceInput) return;
+  if (imageButton) {
+    imageButton.addEventListener("click", () => imageInput.click());
+  }
+  if (voiceButton) {
+    voiceButton.addEventListener("click", () => voiceInput.click());
+  }
+  if (recordButton) {
+    recordButton.addEventListener("click", () => toggleVoiceRecording(recordButton));
+  }
+  imageInput.addEventListener("change", () => {
+    const file = imageInput.files && imageInput.files[0];
+    if (file) setAttachment("image", file);
+    imageInput.value = "";
+  });
+  voiceInput.addEventListener("change", () => {
+    const file = voiceInput.files && voiceInput.files[0];
+    if (file) setAttachment("voice", file);
+    voiceInput.value = "";
+  });
+  syncComposerForVoice();
+  renderAttachmentBar();
 }
 
 function setupChat() {
@@ -497,6 +793,8 @@ function setupChat() {
     stream.addEventListener("click", (event) => {
       const button = event.target.closest(".chip-button");
       if (!button) return;
+      clearAttachment("image");
+      clearAttachment("voice");
       if (button.dataset.tenant) tenantSelect.value = button.dataset.tenant;
       if (button.dataset.phone) phoneInput.value = button.dataset.phone;
       if (button.dataset.message) messageInput.value = button.dataset.message;
@@ -510,9 +808,25 @@ function setupChat() {
     const tenant = tenantSelect.value;
     const phone = phoneInput.value.trim();
     const message = messageInput.value.trim();
-    if (!message) return;
+    const hasVoice = Boolean(chatAttachments.voice);
+    const hasImage = Boolean(chatAttachments.image);
+    if (!message && !hasVoice) {
+      showToast("Write a message or attach a voice note.", "error");
+      return;
+    }
+    if (chatAttachments.voice && chatAttachments.voice.file.size > 0) {
+      messageInput.value = "";
+    }
 
-    appendChatBubble(stream, "user", message);
+    const attachmentParts = [];
+    if (hasImage) attachmentParts.push(`Photo: ${chatAttachments.image.file.name || "image"}`);
+    if (hasVoice) attachmentParts.push(`Voice note: ${chatAttachments.voice.file.name || "audio"}`);
+    appendChatBubble(
+      stream,
+      "user",
+      hasVoice ? "Voice message" : message,
+      attachmentParts.join(" · "),
+    );
     const typingBubble = appendTypingBubble(stream);
     const badge = byId("result-status-badge");
     if (badge) {
@@ -528,8 +842,25 @@ function setupChat() {
         from: phone,
         seq: nextSequence(tenant, phone),
         sent_at: new Date().toISOString(),
-        text: message,
       };
+      if (hasVoice) {
+        payload.voice_ref = await uploadMedia(
+          "voice",
+          chatAttachments.voice.file,
+          tenant,
+          phone,
+        );
+      } else {
+        payload.text = message;
+      }
+      if (hasImage) {
+        payload.image_ref = await uploadMedia(
+          "image",
+          chatAttachments.image.file,
+          tenant,
+          phone,
+        );
+      }
       const response = await fetch("/webhook", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -549,11 +880,17 @@ function setupChat() {
         return;
       }
       appendChatBubble(stream, "assistant", String(body.reply || ""));
-      renderChatResult(result, body);
+      renderChatResult(result, body, { image: hasImage, voice: hasVoice });
       messageInput.value = "";
+      if (hasImage) clearAttachment("image");
+      if (hasVoice) clearAttachment("voice");
+      syncComposerForVoice();
     } catch (_error) {
       typingBubble.remove();
-      const failure = "The service could not be reached. Try again.";
+      const failure =
+        _error && _error.name === "Error" && _error.message
+          ? String(_error.message)
+          : "The service could not be reached. Try again.";
       appendChatBubble(stream, "error", failure);
       result.replaceChildren();
       result.appendChild(makeElement("div", "chat-bubble chat-bubble--error", failure));
@@ -731,9 +1068,12 @@ document.addEventListener("DOMContentLoaded", () => {
   setupLogout();
   setupAges();
   setupApprovals();
+  setupAttachments();
   setupChat();
   setupPolicyForm();
   setupCustomerLookup();
+  const accessForm = byId("access-form");
+  if (accessForm) accessForm.addEventListener("submit", submitAccessGate);
   const loginForm = byId("login-form");
   if (loginForm) loginForm.addEventListener("submit", submitLogin);
 });

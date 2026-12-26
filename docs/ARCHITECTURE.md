@@ -8,7 +8,7 @@
 
 ## 1. System overview
 
-A modular monolith: one FastAPI service, one PostgreSQL database, one Redis, the payment provider mock, and background workers inside the same service process pool. Six server rendered pages are served by the same application: the demo chat at `/`, staff login at `/login`, refund approvals at `/approvals`, refund provenance at `/approvals/{action_request_id}/provenance`, analytics at `/analytics`, and policy versions at `/policies`. No separate frontend build, no agent framework, no message broker. Every external capability sits behind an adapter (LLM providers, embeddings, payment provider) so swaps are configuration.
+A modular monolith: one FastAPI service, one PostgreSQL database, one Redis, the payment provider mock, and background workers inside the same service process pool. Seven server rendered pages are served by the same application: the production interface sign-in at `/access` (ED-61), the chat workspace at `/` with text, damage photo and Bangla voice controls, staff login at `/login`, refund approvals at `/approvals`, refund provenance at `/approvals/{action_request_id}/provenance`, analytics at `/analytics`, and policy versions at `/policies`. No separate frontend build, no agent framework, no message broker. Every external capability sits behind an adapter (LLM providers, embeddings, payment provider) so swaps are configuration.
 
 ```
                  ┌────────────────────────────────────────────────┐
@@ -28,14 +28,14 @@ A modular monolith: one FastAPI service, one PostgreSQL database, one Redis, the
         │                                                    embeddings adapter
         ▼
   mock_payments.py (unmodifiable) ◄── refund_execute workers
-  pages: /login /approvals /approvals/{id}/provenance /analytics /policies   demo: /
+  pages: /access /login /approvals /approvals/{id}/provenance /analytics /policies   demo: /
 ```
 
 ## 2. Component map
 
 | Component | Path | Responsibility | Must not do |
 |---|---|---|---|
-| api | src/api | HTTP surface: webhook, staff API, pages, health. Pydantic boundary schemas | Business rules |
+| api | src/api | HTTP surface: webhook, staff API, production interface access gate, pages, health. Pydantic boundary schemas | Business rules |
 | agents (supervisor) | src/agents | The deterministic pipeline: stations in fixed order, routing, verification of extractor claims, confirmation gate | Interpret language, decide money outcomes |
 | handlers | src/agents/handlers | Lookup, cancel, address change, refund request, handover. Policy rules and authorization per capability | Talk HTTP, read env |
 | domain | src/domain | Entities, typed exceptions, templates (bn/banglish/en), money state machine transitions | I/O |
@@ -110,7 +110,7 @@ Summaries only, full rationale in docs/ENGINEERING_DECISIONS.md.
 
 ## 7. Deployment view
 
-Single VPS: nginx (TLS, only public entrypoint) → app container (uvicorn) on 127.0.0.1, postgres and redis containers with no published ports, mock-payments container internal. Images immutable by SHA from GHCR. deploy.sh pulls by tag, runs migrations, health checks, auto rollback on failure. compose files: docker-compose.dev.yml (dev with published debug ports) and docker-compose.prod.yml (isolated, named project, log rotation, mem limits). Scale out path documented in the SCALING deliverable (Day 3).
+Single VPS: nginx (TLS, only public entrypoint) → app container (uvicorn) on 127.0.0.1, postgres and redis containers with no published ports, mock-payments container internal. Images immutable by SHA from GHCR. deploy.sh pulls by tag, runs migrations, health checks, auto rollback on failure. Production requires the shared interface gate credentials (ED-61), so the HTML review surface is not open to random visitors while `/webhook`, `/health` and `/version` stay reachable for integrations and deploy verification. compose files: docker-compose.dev.yml (dev with published debug ports) and docker-compose.prod.yml (isolated, named project, log rotation, mem limits). Scale out path documented in the SCALING deliverable (Day 3).
 
 ## 8. Non-goals
 
