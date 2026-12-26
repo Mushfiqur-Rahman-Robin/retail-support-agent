@@ -253,6 +253,24 @@ async def reset_eval_runtime_state(settings: Settings) -> None:
         await client.aclose()
 
 
+async def clear_eval_rate_limit(
+    settings: Settings, tenant_code: str, phone_e164: str
+) -> None:
+    """Clear one evaluation phone rate bucket before a long scenario chain."""
+    if not settings.redis_url:
+        return
+    client = cast(RedisScanClient, redis.from_url(settings.redis_url))
+    try:
+        await client.delete(f"rate:{tenant_code}:{phone_e164}")
+    except Exception as error:  # noqa: BLE001 - state reset is best effort
+        logger.warning(
+            "eval.rate_limit_reset_failed",
+            error_type=type(error).__name__,
+        )
+    finally:
+        await client.aclose()
+
+
 async def create_eval_fixtures(settings: Settings) -> EvalFixtures:
     """Insert run scoped orders for boundary, seam and ordering cases."""
     await reset_eval_runtime_state(settings)

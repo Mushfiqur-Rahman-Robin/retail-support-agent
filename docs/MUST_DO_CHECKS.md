@@ -167,6 +167,9 @@ Never hand edit schema or destroy volumes to fix migration drift. Stop and ask.
 2. The photo gate fails closed on a missing photo, not_damaged, uncertain and unavailable outcomes. None of them creates an action_requests row, and each returns localized next steps. Cover all four outcomes plus the non damaged return-window path that does not require a photo.
 3. Staff approval re-checks is_photo_required and requires an image reference with a damaged verdict. Return HTTP 409 conflict_photo_required with an audit row, keep reject available, and disable the Approve control in the approvals page while the requirement is unmet.
 4. When refund acceptance semantics change, update evaluation and load fixtures in the same change. Evaluation uploads a tiny synthetic photo with the deterministic vision seam and cleans uploaded references. Load auto refund fixtures use a non damaged return-window wording so load does not depend on a live vision provider. Do not claim stale live reports were regenerated after the change.
+5. Recheck the photo gate on every money authorization path, including the automatic quoted confirmation path. A follow-up photo that changes the verdict away from damaged must block auto approval and clear the pending quote until a damaged verdict returns.
+6. Drive the photo gate from the resolved policy fact, not from a hardcoded tenant list, so a published policy containing Photo required takes effect without redeploy for any brand.
+7. Evaluation seed phones share the per-phone burst of five. When a new scenario step adds webhook calls on a seed phone, clear that evaluation rate bucket before a long duplicate chain or use distinct phone fixtures, and verify the live evaluation job in CI rather than only unit tests.
 
 ## 7. Self-maintenance protocol
 

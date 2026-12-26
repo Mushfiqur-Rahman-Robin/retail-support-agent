@@ -29,7 +29,11 @@ from src.domain.confirmation import (
     build_confirmation_quote,
 )
 from src.domain.language import Language
-from src.domain.media import VisionAttachment, VisionVerdict
+from src.domain.media import (
+    VisionAttachment,
+    VisionVerdict,
+    photo_block_template_kind,
+)
 from src.domain.templates import render_template
 from src.infrastructure.action_repository import ActionRepository, ActionRequestRecord
 from src.infrastructure.audit_repository import AuditRepository
@@ -269,11 +273,9 @@ async def _photo_gate_outcome(
         )
     if vision_input.verdict is VisionVerdict.DAMAGED:
         return None
-    template_kind = {
-        VisionVerdict.NOT_DAMAGED: "photo-not-damaged",
-        VisionVerdict.UNCERTAIN: "photo-uncertain",
-        VisionVerdict.UNAVAILABLE: "photo-unavailable",
-    }[vision_input.verdict]
+    template_kind = photo_block_template_kind(
+        vision_input.reference, vision_input.verdict.value
+    )
     await audit.record(
         actor_type="rule",
         actor_id="photo_gate",
@@ -607,9 +609,7 @@ async def handle_refund_request(
             facts=facts,
             check_warranty=check_warranty,
         )
-    requires_photo = bool(
-        policy_facts.photo_required and reason_code == "damaged_item_policy"
-    )
+    requires_photo = bool(policy_facts.photo_required and _claim_is_damage(claim_text))
     if requires_photo:
         photo_gate = await _photo_gate_outcome(
             connection,
