@@ -361,6 +361,45 @@ class TestRefundRequestFlow:
         )
         assert rows == [(True, "damaged", image_ref)]
 
+    def test_repeat_refund_after_blocked_photo_reminds_photo_required(
+        self, client: TestClient, offline_llm: OfflineLlmClient
+    ) -> None:
+        tenant, phone, order_id = _create_order(
+            tenant="aurora",
+            item="Jamdani saree",
+            total=6800,
+            status="delivered",
+            payment="bkash",
+            order_date=datetime.now(UTC).date() - timedelta(days=30),
+        )
+        _script_refund(offline_llm, order_id, "damaged saree")
+        first = _post(
+            client,
+            _event(
+                "mny-photo-reminder-1",
+                tenant,
+                phone,
+                1,
+                f"please refund order {order_id}, damaged saree",
+            ),
+        )
+        assert first["actions"] == []
+        assert "photo" in str(first["reply"]).lower()
+        _script_refund(offline_llm, order_id, "full refund")
+        repeat = _post(
+            client,
+            _event(
+                "mny-photo-reminder-2",
+                tenant,
+                phone,
+                2,
+                f"please refund order {order_id}, full refund",
+            ),
+        )
+        assert repeat["actions"] == []
+        assert "photo" in str(repeat["reply"]).lower()
+        assert _latest_request(order_id) == {}
+
     @pytest.mark.parametrize(
         "seam,expected_verdict",
         [

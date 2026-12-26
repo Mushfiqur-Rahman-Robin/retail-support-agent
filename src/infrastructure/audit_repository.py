@@ -20,6 +20,21 @@ INSERT_AUDIT_SQL = text(
     """
 )
 
+PHOTO_REQUIREMENT_EXISTS_SQL = text(
+    """
+    SELECT EXISTS (
+        SELECT 1
+        FROM audit_events a
+        JOIN events e ON e.id = a.event_id
+        WHERE a.tenant_code = :tenant_code
+          AND e.tenant_code = :tenant_code
+          AND e.from_phone_e164 = :phone_e164
+          AND a.action = 'refund_photo_required'
+          AND a.payload->>'order_id' = :order_id
+    )
+    """
+)
+
 
 class AuditRepository:
     """Append only audit row writer bound to one transaction."""
@@ -54,3 +69,21 @@ class AuditRepository:
                 "payload": json.dumps(payload or {}, default=str),
             },
         )
+
+    async def has_photo_requirement_for_order(
+        self,
+        *,
+        tenant_code: str,
+        phone_e164: str,
+        order_id: str,
+    ) -> bool:
+        """Whether this customer was already asked for a photo on the order."""
+        rows = await self._connection.execute(
+            PHOTO_REQUIREMENT_EXISTS_SQL,
+            {
+                "tenant_code": tenant_code,
+                "phone_e164": phone_e164,
+                "order_id": order_id,
+            },
+        )
+        return bool(rows.scalar_one())
