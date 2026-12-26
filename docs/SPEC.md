@@ -42,7 +42,11 @@ Request fields (extra fields tolerated, never rejected for being present):
 | from | string | Required. Bangladeshi mobile number in any of the four accepted formats, normalized to E.164 |
 | seq | integer | Required. Positive |
 | sent_at | string | Required. ISO 8601 with offset. Stored as provided, ordering uses seq |
-| text | string | Required. 1 to WEBHOOK_TEXT_MAX_CHARS (default 4000) characters after trimming |
+| text | string | Optional when voice_ref or image_ref is present, 0 to WEBHOOK_TEXT_MAX_CHARS (default 4000) characters after trimming. With voice_ref it becomes the typed note appended to the transcript |
+| voice_ref | string, 1 to 64 chars | Optional upload reference from POST /api/v1/media/audio. May accompany text as voice plus typed note or image_ref as voice plus image (ED-62) |
+| image_ref | string, 1 to 64 chars | Optional upload reference from POST /api/v1/media/images. May accompany text or voice_ref. Image only is accepted and gets a localized clarifying reply (ED-62) |
+
+At least one content source among text, voice_ref and image_ref is required. Supported combinations are text only, image only, voice only, image plus text, voice plus text, voice plus image and voice plus text plus image. One event accepts at most MEDIA_MAX_ATTACHMENTS attachments (default 2, maximum one image and one voice) and at most MEDIA_MAX_TOTAL_BYTES combined upload bytes (default 4,000,000), checked before any provider call (ED-62).
 
 Accepted content types: `application/json` and `text/plain` (a pasted raw line). Bodies above WEBHOOK_MAX_BODY_BYTES (default 64 KiB) are rejected 413.
 
@@ -499,7 +503,7 @@ Versioned under `/api/v1`. All errors: `{"error": code, "details": [...]}`.
 | POST | /api/v1/site/session | public when gate configured | Shared interface gate sign-in (sets signed HttpOnly cookie, ED-61) |
 | DELETE | /api/v1/site/session | gate cookie | Shared interface gate sign-out |
 
-Pages (server rendered): `/access` shared production interface sign-in, `/` AI agent chat with text, photo and voice controls, `/login`, `/approvals`, `/approvals/{action_request_id}/provenance`, `/analytics`, `/policies`. In production (when `SITE_ACCESS_USERNAME` and `SITE_ACCESS_PASSWORD` are configured) every HTML page requires the signed interface cookie and redirects with HTTP 303 to `/access`, while `/health`, `/version`, `/webhook`, `/static/*` and `/api/*` stay reachable under their own authentication boundaries (ED-61). Staff pages additionally require a staff session and role (FR-26). The demo chat page is public in local dev when the interface gate keys are empty. The analytics page carries the group-only ingestion report view (FR-05) and an admin-only customer drilldown panel. HTML pages are served with `Cache-Control: no-store`, use the matrix green accent theme with light and dark modes, and carry fingerprinted CSS and JS asset URLs (ED-59, ED-61).
+Pages (server rendered): `/access` shared production interface sign-in, `/` AI agent chat with text, photo and voice controls supporting text only, image only, voice only, image plus text, voice plus text, voice plus image and combined inputs, `/login`, `/approvals`, `/approvals/{action_request_id}/provenance`, `/analytics`, `/policies`. In production (when `SITE_ACCESS_USERNAME` and `SITE_ACCESS_PASSWORD` are configured) every HTML page requires the signed interface cookie and redirects with HTTP 303 to `/access`, while `/health`, `/version`, `/webhook`, `/static/*` and `/api/*` stay reachable under their own authentication boundaries (ED-61). Staff pages additionally require a staff session and role (FR-26). The demo chat page is public in local dev when the interface gate keys are empty. The analytics page carries the group-only ingestion report view (FR-05) and an admin-only customer drilldown panel. HTML pages are served with `Cache-Control: no-store`, use the matrix green accent theme with light and dark modes, and carry fingerprinted CSS and JS asset URLs (ED-59, ED-61).
 
 Stable error codes: validation_failed, unknown_tenant, bad_phone, payload_too_large, rate_limited, unauthorized, forbidden, conflict_stale, not_found_in_scope, duplicate_collision, provider_error, internal_error.
 
@@ -514,11 +518,11 @@ Four LLM agents (versioned prompts, temperature 0, JSON schema outputs where app
 | Agent | Prompt id | Purpose | Output contract | Max output tokens | Timeout | Fallback |
 |---|---|---|---|---|---|---|
 | Language detector | lang-detector-v1 | Register and confidence for genuinely mixed text (heuristics decide most cases) | {language, confidence} | 50 | 5s | Heuristic result with low confidence |
-| Intent extractor | intent-extractor-v1 | Structured intent and slots from the message plus conversation facts | {intent, order_refs[], address?, claim?} strict schema | 300 | 12s | One repair attempt, then fail closed (EC-F-04) |
-| Reply composer | reply-composer-v1 | Phrase the reply in the resolved language from resolved facts | plain text | 500 | 12s | Deterministic template in language (EC-L-07) |
+| Intent extractor | intent-extractor-v2 | Structured intent and slots from the message plus conversation facts with Bangla and Banglish retail synonyms (ED-62) | {intent, order_refs[], address?, claim?} strict schema | 300 | 12s | One repair attempt, then fail closed (EC-F-04) |
+| Reply composer | reply-composer-v2 | Phrase the reply in the resolved language from resolved facts with natural Bangladeshi Bangla tone and broad supported scenario guidance (ED-62) | plain text | 500 | 12s | Deterministic template in language (EC-L-07) |
 | Guardrail classifier | guardrail-classifier-v1 | Screen uncertain input and output drafts | {verdict, reason} | 100 | 5s | Block (fail closed) |
 
-Prompt management: prompts live in `src/llm/prompts/` as versioned files. Every call records prompt id and version on the decision and the usage row (U-06). Token budget per message: TOKEN_BUDGET_PER_MESSAGE (default 4000, FR-25). Contentless pre-screen bypasses all calls.
+Prompt management: prompts live in `src/llm/prompts/` as versioned files. Every call records prompt id and version on the decision and the usage row (U-06). Version v1 files stay loadable for audit replay and v2 is used by intent extraction and reply composition from ED-62. Token budget per message: TOKEN_BUDGET_PER_MESSAGE (default 4000, FR-25). Contentless pre-screen bypasses all calls except that image-only messages still run the vision check and return a localized image-received template.
 
 Provider pricing: a config table (provider, model, input per 1M, cached input per 1M, output per 1M, verified_date). Cost per call = (prompt - cached) * input_rate + cached * cached_rate + completion * output_rate, computed in Decimal, recorded on llm_usage and kpi_messages.
 
@@ -759,6 +763,9 @@ The full configuration surface includes the recorded extensions in the table bel
 | RATE_LIMIT_PER_HOUR / _BURST | 30 / 5 | Per phone (ED-33) |
 | WEBHOOK_MAX_BODY_BYTES | 65536 | Body cap |
 | WEBHOOK_SHARED_TOKEN | empty | Optional auth, off default |
+| VISION_* / VISION_MAX_IMAGE_BYTES | openai_compatible, gpt-4o-mini, 2,000,000 bytes | Vision provider and per image cap (ED-52) |
+| ASR_* / VOICE_MAX_AUDIO_BYTES | openai_compatible, whisper-1, 2,000,000 bytes | Speech provider and per audio cap (ED-53) |
+| MEDIA_MAX_ATTACHMENTS / MEDIA_MAX_TOTAL_BYTES | 2 / 4,000,000 | Combined per event attachment count and media bytes cap (ED-62) |
 | STAFF_USERS_JSON | required in production | Identities with argon2id hashes (ED-25) |
 | STAFF_SESSION_SECRET | required | Session signing and interface gate cookie derivation |
 | STAFF_SESSION_TTL_MINUTES | 240 | Session and interface gate cookie life |

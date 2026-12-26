@@ -6,7 +6,7 @@ Target length: 3 to 4 minutes. Screen recording with the compose stack already h
 
 Show the home page. Say: "This is the Retail Support Agent for Aurora, ByteKart and GreenLeaf. It answers from the brand policy and the customer's own orders, answers in Bangla, Banglish or English, and moves money only through gated paths that cannot double refund."
 
-Point at the tenant selector, phone field, message box, and the Attach photo and voice controls in the composer. Mention that the production interface sits behind the shared access sign-in.
+Point at the tenant selector, phone field, message box, and the Attach photo and voice controls in the composer. Mention that text, photo, voice and their combinations are supported with attachment caps, and that the production interface sits behind the shared access sign-in.
 
 ## 2. Order lookup and isolation (40 seconds)
 

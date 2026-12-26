@@ -66,6 +66,7 @@ The PRD is approved and locked. This plan turns it into ordered, gated work. Eve
 | SCALING.md, CODE_REVIEW.md, TEAM_PLAN.md, RELEASE_NOTES.md, POSTMORTEM.md | t-v1-companion |
 | README verified on a fresh clone, demo page polish, video script | t-v1-readme-demo |
 | Production interface access gate, chat media controls, matrix green theme and local manual test sheet (2026-12-26, ED-61) | t-v1-access-media-ui |
+| Multimodal input combinations, combined media caps and Bangladeshi Bangla prompt v2 (2026-12-26, ED-62) | t-v1-multimodal-inputs |
 
 ### Stretch: bonuses (ED-14, complete)
 

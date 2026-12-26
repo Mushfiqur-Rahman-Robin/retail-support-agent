@@ -86,6 +86,8 @@ class TestDefaults:
         assert settings.asr_model == "whisper-1"
         assert settings.asr_base_url == ""
         assert settings.voice_max_audio_bytes == 2_000_000
+        assert settings.media_max_attachments == 2
+        assert settings.media_max_total_bytes == 4_000_000
         assert settings.alert_error_rate_threshold == 0.05
         assert settings.alert_cost_per_message_usd == 0.005
         assert settings.alert_pending_approval_age_seconds == 3600

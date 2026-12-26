@@ -30,12 +30,10 @@ class WebhookEventIn(BaseModel):
 
     @model_validator(mode="after")
     def validate_content_source(self) -> "WebhookEventIn":
-        """Require text or one voice reference, never both (ED-53)."""
+        """Require text, one voice reference or one image reference (ED-62)."""
         has_text = bool(self.text.strip())
-        if self.voice_ref is not None and has_text:
-            raise ValueError("provide either text or voice_ref, not both")
-        if self.voice_ref is None and not has_text:
-            raise ValueError("text or voice_ref is required")
+        if not has_text and self.voice_ref is None and self.image_ref is None:
+            raise ValueError("text, voice_ref or image_ref is required")
         return self
 
 

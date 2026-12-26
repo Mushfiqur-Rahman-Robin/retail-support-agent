@@ -186,6 +186,13 @@ def _record_media_steps(context: PipelineContext, envelope: WebhookEnvelope) -> 
         )
 
 
+def _contentless_reply(envelope: WebhookEnvelope, language: Language) -> str:
+    """Reply to a message without alphabetic text, acknowledging images first."""
+    if envelope.image is not None:
+        return render_template("image-received", language)
+    return render_template("polite-prompt", language)
+
+
 def remaining_reply_budget(context: PipelineContext, settings: Settings) -> float:
     """Return seconds left in the message reply latency budget."""
     elapsed = time.monotonic() - context.started_at
@@ -800,7 +807,7 @@ async def _process_late_arrival(
                 context.steps.append(
                     {"station": "contentless_pre_screen", "result": "no_content"}
                 )
-                reply = render_template("polite-prompt", detection.language)
+                reply = _contentless_reply(envelope, detection.language)
             else:
                 with (
                     observe_stage("intent"),
@@ -1663,7 +1670,7 @@ async def _run_stations_and_commit(
             context.steps.append(
                 {"station": "contentless_pre_screen", "result": "no_content"}
             )
-            reply = render_template("polite-prompt", detection.language)
+            reply = _contentless_reply(envelope, detection.language)
             outcome_name = "clarified"
         else:
             with (

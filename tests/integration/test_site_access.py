@@ -96,6 +96,9 @@ def test_gate_login_cookie_unlocks_pages_and_staff_auth_still_applies(
     assert 'id="voice-input"' in demo.text
     assert 'id="record-button"' in demo.text
     assert "media-capabilities" in demo.text
+    assert 'data-media-max-attachments="2"' in demo.text
+    assert 'data-media-max-total-bytes="4000000"' in demo.text
+    assert "MB total" in demo.text
 
     login_page = gated_client.get("/login")
     assert login_page.status_code == 200

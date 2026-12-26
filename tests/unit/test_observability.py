@@ -118,7 +118,7 @@ class TestKpiAndTelemetry:
         telemetry.record_usage(
             LlmUsageRecord(
                 prompt_id="reply-composer",
-                prompt_version="v1",
+                prompt_version="v2",
                 provider="gemini",
                 model="gemini-3.1-flash-lite",
                 prompt_tokens=8,
@@ -138,7 +138,7 @@ class TestKpiAndTelemetry:
         assert telemetry.cost_usd == Decimal("0.000030")
         assert telemetry.prompt_versions == {
             "lang-detector": "v1",
-            "reply-composer": "v1",
+            "reply-composer": "v2",
         }
         record = build_kpi_record(
             event_id=1,

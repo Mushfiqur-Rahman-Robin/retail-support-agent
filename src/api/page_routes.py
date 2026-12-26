@@ -83,6 +83,8 @@ def build_page_routes() -> APIRouter:
                 "voice_ready": bool(settings.effective_asr_api_key),
                 "vision_max_image_bytes": settings.vision_max_image_bytes,
                 "voice_max_audio_bytes": settings.voice_max_audio_bytes,
+                "media_max_attachments": settings.media_max_attachments,
+                "media_max_total_bytes": settings.media_max_total_bytes,
             },
         )
 

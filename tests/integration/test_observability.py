@@ -260,8 +260,8 @@ class TestUsageRowsAndMetrics:
                     prompt_versions = json.loads(str(decision_row[1]))
                     assert prompt_versions == {
                         "lang-detector": "v1",
-                        "intent-extractor": "v1",
-                        "reply-composer": "v1",
+                        "intent-extractor": "v2",
+                        "reply-composer": "v2",
                     }
                     usage_rows = await connection.execute(
                         text(
@@ -295,7 +295,8 @@ class TestUsageRowsAndMetrics:
         assert outcomes.count("failed") == 3
         assert outcomes.count("succeeded") == 3
         assert all(int(str(row[5])) == decision_id for row in usage)
-        assert all(str(row[1]) == "v1" for row in usage)
+        expected_versions = {"language": "v1", "intent": "v2", "composer": "v2"}
+        assert all(str(row[1]) == expected_versions[str(row[0])] for row in usage)
         total_cost = sum((Decimal(str(row[4])) for row in usage), Decimal("0"))
         assert total_cost == Decimal("0.000030")
         assert int(str(kpi[0])) == 6

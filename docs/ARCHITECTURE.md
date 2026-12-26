@@ -8,7 +8,7 @@
 
 ## 1. System overview
 
-A modular monolith: one FastAPI service, one PostgreSQL database, one Redis, the payment provider mock, and background workers inside the same service process pool. Seven server rendered pages are served by the same application: the production interface sign-in at `/access` (ED-61), the chat workspace at `/` with text, damage photo and Bangla voice controls, staff login at `/login`, refund approvals at `/approvals`, refund provenance at `/approvals/{action_request_id}/provenance`, analytics at `/analytics`, and policy versions at `/policies`. No separate frontend build, no agent framework, no message broker. Every external capability sits behind an adapter (LLM providers, embeddings, payment provider) so swaps are configuration.
+A modular monolith: one FastAPI service, one PostgreSQL database, one Redis, the payment provider mock, and background workers inside the same service process pool. Seven server rendered pages are served by the same application: the production interface sign-in at `/access` (ED-61), the chat workspace at `/` with text, damage photo and Bangla voice controls supporting every supported input combination (ED-62), staff login at `/login`, refund approvals at `/approvals`, refund provenance at `/approvals/{action_request_id}/provenance`, analytics at `/analytics`, and policy versions at `/policies`. No separate frontend build, no agent framework, no message broker. Every external capability sits behind an adapter (LLM providers, embeddings, payment provider) so swaps are configuration.
 
 ```
                  ┌────────────────────────────────────────────────┐
@@ -84,7 +84,7 @@ Summaries only, full rationale in docs/ENGINEERING_DECISIONS.md.
 3. Order: conversation row claim (SELECT FOR UPDATE), seq logic per FR-03.
 4. Guardrail in: screens, then classifier if uncertain. Block means templated refusal, decision recorded, done.
 5. Identity: normalize phone, load conversation.
-6. Contentless pre-screen: no alphabetic content, templated prompt, zero model calls.
+6. Contentless pre-screen: no alphabetic content, templated prompt, zero model calls. Image-only messages still run the vision check and return the localized image-received template asking for the order details (ED-62).
 7. Language: heuristic tiers, classifier only for mixed, fallback chain.
 8. Intent: extractor with strict schema. Fail closed after one repair attempt.
 9. Route: handler per intent. Handlers verify claims against the database, apply policy facts, and either answer (reads), quote (confirmation gate), execute-and-quote (address change), create request (refund, handover), or refuse.

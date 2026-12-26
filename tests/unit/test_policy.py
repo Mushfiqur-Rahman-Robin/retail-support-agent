@@ -4,6 +4,7 @@ from datetime import date
 
 import pytest
 
+from src.agents.handlers.policy import looks_like_policy_question
 from src.domain.templates import TEMPLATES_ROOT
 from src.policies.facts import (
     PolicyContentError,
@@ -122,3 +123,14 @@ class TestPolicyParser:
         assert "10 days" in text
         assert "5-7 working days" in text
         assert "Base return window" in text
+
+    @pytest.mark.parametrize(
+        "question",
+        [
+            "can I exchange a damaged item?",
+            "damaged item er bodle ki paoa jay?",
+            "এক্সচেঞ্জ করা যাবে কি?",
+        ],
+    )
+    def test_exchange_questions_route_to_policy_facts(self, question: str) -> None:
+        assert looks_like_policy_question(question)

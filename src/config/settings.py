@@ -224,6 +224,8 @@ class Settings(BaseSettings):
     asr_model: str = "whisper-1"
     asr_base_url: str = ""
     voice_max_audio_bytes: int = Field(default=2_000_000, ge=1)
+    media_max_attachments: int = Field(default=2, ge=1, le=2)
+    media_max_total_bytes: int = Field(default=4_000_000, ge=1)
 
     # --- Bonus analytics alerts (ED-51) -------------------------------------
     alert_error_rate_threshold: float = Field(default=0.05, ge=0, le=1)

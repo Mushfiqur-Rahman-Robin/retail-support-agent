@@ -91,7 +91,7 @@ Surfaces in v1:
 |---|---|---|
 | Webhook | `POST /webhook` | The channel provider, one events.jsonl line per call |
 | Interface access | `/access` (shared production gate, ED-61) | Reviewers and staff with the shared access credentials |
-| Demo chat page | `/` (HTML page posting to the webhook, with damage photo and voice message controls) | Reviewers and staff, labeled as a demo |
+| Demo chat page | `/` (HTML page posting to the webhook, with text, damage photo and voice message controls and combined inputs) | Reviewers and staff, labeled as a demo |
 | Approvals | `/approvals` page and `/api/v1/approvals` | Staff with approver role |
 | Refund provenance | `/approvals/{id}/provenance` page and `GET /api/v1/refunds/{id}/provenance` | Staff with viewer role or higher |
 | Analytics | `/analytics` page and `/api/v1/analytics` | Staff with viewer role or higher, customer drilldown admin |
@@ -167,9 +167,11 @@ Each requirement lists acceptance criteria and its source. Sources: S1 to S8 are
 ### 6.1 Message intake and conversation integrity
 
 **FR-01 Webhook contract.** The service exposes `POST /webhook` that accepts one events.jsonl line and returns the reply and any action taken.
-- Accepts the exact envelope fields `event_id`, `tenant`, `from`, `seq`, `sent_at`, `text`. Tolerates extra fields without failing.
+- Accepts the exact envelope fields `event_id`, `tenant`, `from`, `seq`, `sent_at`, `text` and the optional media references `voice_ref` and `image_ref`. Tolerates extra fields without failing.
+- Accepts every supported content combination: text only, image only, voice only, image plus text, voice plus text, voice plus image and voice plus text plus image. Voice plus text combines the transcript with the typed note. Image only asks for order details and never creates a money action on its own (ED-62).
 - Accepts `application/json` and bare text bodies, since callers may post a raw line.
-- Validates: known tenant, phone shaped like a Bangladeshi mobile number after normalization, positive integer `seq`, parseable `sent_at`, non empty `text`. Invalid envelopes get a 4xx with a stable error code, never a crash and never a reply.
+- Validates: known tenant, phone shaped like a Bangladeshi mobile number after normalization, positive integer `seq`, parseable `sent_at`, and at least one non empty content source among `text`, `voice_ref` and `image_ref`. Invalid envelopes get a 4xx with a stable error code, never a crash and never a reply.
+- Caps one event at `MEDIA_MAX_ATTACHMENTS` (default 2, one image and one voice maximum), caps each upload at its per file limit and caps the combined media bytes at `MEDIA_MAX_TOTAL_BYTES` (default 4,000,000) (ED-62).
 - Returns JSON with: `event_id`, `status`, `duplicate`, `language`, `reply`, `actions` (each with type, ids, amounts, status), `policy_version`, `decision_id`.
 - Returns within the reply latency budget for the normal path. Refund execution never blocks the reply (Section 11).
 - Source: S3 intro, "returns the reply and any action taken".
@@ -275,6 +277,7 @@ Each requirement lists acceptance criteria and its source. Sources: S1 to S8 are
 - Three supported registers: Bangla (Bengali script), Banglish (romanized Bengali), English. Detection is per message, not per conversation.
 - Detection is tiered: Bengali script present means Bangla. Latin script with romanized Bengali markers means Banglish. Plain English means English. Low confidence cases fall back to the customer's most recent confident language in the conversation, then to English. The chosen language and confidence are stored on the decision.
 - Banglish replies are written in the same romanized register, not in Bengali script.
+- Bangla replies use natural everyday Bangladeshi Bangla in a warm Dhaka customer support register, not Kolkata or West Bengal literary forms or Indian Bengali slang (ED-62).
 - Numbers, order ids and amounts are rendered in Western digits in all registers, so refs stay unambiguous.
 - Source: S2, client context (support in Bangla, English and Banglish), e01, e02, e04, e09.
 
