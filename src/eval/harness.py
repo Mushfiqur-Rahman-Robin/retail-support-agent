@@ -384,7 +384,7 @@ async def case_ev01(evaluator: Evaluator) -> CaseResult:
         "staff approval" in reply or "pending" in reply, "reply names pending approval"
     )
     require("exchange" in reply, "reply offers exchange")
-    require("photo" in reply, "reply mentions the required photo")
+    require("photo" in reply, "reply mentions the requested photo")
     require(
         response.body.get("policy_version") == "aurora-2026-11-15",
         "policy version recorded",

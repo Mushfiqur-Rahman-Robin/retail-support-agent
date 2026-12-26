@@ -276,6 +276,10 @@ class TestRefundRequestFlow:
         assert "staff approval" in reply
         assert "exchange" in reply
         assert "photo" in reply
+        assert "somvob hole" in reply
+        assert "pathaben" in reply
+        assert "required" not in reply
+        assert "lagbe" not in reply
         assert body["policy_version"] == "aurora-2026-11-15"
         actions = cast(list[dict[str, object]], body["actions"])
         assert actions[0]["type"] == "refund_request"

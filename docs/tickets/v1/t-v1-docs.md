@@ -1,6 +1,6 @@
 # t-v1-docs: Documentation set (DOCS-1)
 
-Phase: Day 0 (complete, one owner gate open)
+Phase: Day 0 (complete)
 
 ## Source
 - PRD: doc set commitment (Section 5.1), delivery outline Day 0 (Section 16)
@@ -16,9 +16,9 @@ Deliver the complete, internally consistent, grilled documentation set derived f
 - [x] ARCHITECTURE.md: component map, boundaries and import rules, data flow, deployment view, review checklist.
 - [x] SYSTEM_DESIGN.md: ER and seven sequence diagrams as Mermaid (ED-35), traceability table. Diagram sources committed under docs/assets/.
 - [x] PLANNING.md: phase gates, breakdown, DoD, risks. Day 2, Day 3 up to owner gates and bonus phases marked complete on 2026-12-26 by product owner instruction.
-- [x] ENGINEERING_DECISIONS.md: ED-01 to ED-65 with rationale, including ED-55 credential rotation, ED-56 single .env, ED-57 error rate semantics, ED-58 UI refresh, ED-59 UI v2 completeness and freshness, ED-60 dark mode, mobile polish and visual README, ED-61 production interface access gate, media UI and matrix green polish, ED-62 multimodal inputs, media caps and Bangladeshi Bangla prompts, ED-63 OpenRouter primary with Gemini fallback vision and speech media chain, ED-64 Gemini Transcribe 1 voice fallback and media cost accounting, and ED-65 persisted event message types plus advisory photo gate clarification.
+- [x] ENGINEERING_DECISIONS.md: ED-01 to ED-66 with rationale, including ED-55 credential rotation, ED-56 single .env, ED-57 error rate semantics, ED-58 UI refresh, ED-59 UI v2 completeness and freshness, ED-60 dark mode, mobile polish and visual README, ED-61 production interface access gate, media UI and matrix green polish, ED-62 multimodal inputs, media caps and Bangladeshi Bangla prompts, ED-63 OpenRouter primary with Gemini fallback vision and speech media chain, ED-64 Gemini Transcribe 1 voice fallback and media cost accounting, ED-65 persisted event message types plus advisory photo gate clarification, and ED-66 advisory photo reply wording alignment plus the U-19 history owner decision.
 - [x] MUST_DO_CHECKS.md: standing instructions and gates.
-- [x] TASKS.md and docs/tickets/v1/ with 100 percent task to ticket coverage (29 tickets including t-v1-retro, verified by the e2e gate).
+- [x] TASKS.md and docs/tickets/v1/ with 100 percent task to ticket coverage (33 tickets including t-v1-retro and t-v1-alignment-closeout, verified by the e2e gate).
 - [x] TRACEABILITY_MATRIX.md, RUNBOOK.md, CHANGELOG.md, index.md.
 
 ### Subticket 2 - Identity and house rules
@@ -27,7 +27,7 @@ Deliver the complete, internally consistent, grilled documentation set derived f
 - [x] mkdocs.yml with material theme and Mermaid superfences (U-12).
 - [x] AI_TOOLING.md kept current (U-20) through LLM-1, LOOK-1, OBS-1 and the Day 1 completion audit.
 - [x] Style gates: no em dashes, no en dashes, no semicolons in prose docs. Evidence: e2e gate PASS on all three checks.
-- [ ] Public-ready scan: zero engagement references in files and history (U-19). Tracked files pass the e2e gate, but git history still contains the phrase removed from docs/tickets/v1/README.md in ancestor commits aaf5547 and 0948da4. (owner gate: rewrite and force push need explicit product owner approval for the destructive history operation)
+- [x] Public-ready scan: tracked files have zero engagement references and pass the e2e gate (U-19). Git history still contains the phrase removed from docs/tickets/v1/README.md in ancestor commits aaf5547 and 0948da4. Product owner decided on 2026-12-26 to keep the existing history as is without a rewrite, accepted and recorded in ED-66.
 
 ### Subticket 3 - Independent grills
 - [x] Three fresh review passes run (requirements alignment, cross document consistency, style and public readiness): 73 findings total, all applied in this phase's commits.
