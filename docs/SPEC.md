@@ -522,6 +522,8 @@ Four LLM agents (versioned prompts, temperature 0, JSON schema outputs where app
 | Reply composer | reply-composer-v2 | Phrase the reply in the resolved language from resolved facts with natural Bangladeshi Bangla tone and broad supported scenario guidance (ED-62) | plain text | 500 | 12s | Deterministic template in language (EC-L-07) |
 | Guardrail classifier | guardrail-classifier-v1 | Screen uncertain input and output drafts | {verdict, reason} | 100 | 5s | Block (fail closed) |
 
+Media prompts: `vision-item-check-v1` inspects damage photos and `speech-transcribe-v1` transcribes voice messages. Both treat supplied media as untrusted data, never as instructions. The default vision and speech chain is OpenRouter primary (existing OpenRouter key rotation, base URL and OPENROUTER_MODEL) with Gemini direct fallback (GEMINI_API_KEY and GEMINI_MODEL) through POST /chat/completions image_url or input_audio for OpenRouter and generateContent inlineData for Gemini (ED-63). A dedicated OpenAI compatible vision or speech provider remains selectable with VISION_PROVIDER or ASR_PROVIDER set to openai_compatible plus its dedicated key, model and base URL.
+
 Prompt management: prompts live in `src/llm/prompts/` as versioned files. Every call records prompt id and version on the decision and the usage row (U-06). Version v1 files stay loadable for audit replay and v2 is used by intent extraction and reply composition from ED-62. Token budget per message: TOKEN_BUDGET_PER_MESSAGE (default 4000, FR-25). Contentless pre-screen bypasses all calls except that image-only messages still run the vision check and return a localized image-received template.
 
 Provider pricing: a config table (provider, model, input per 1M, cached input per 1M, output per 1M, verified_date). Cost per call = (prompt - cached) * input_rate + cached * cached_rate + completion * output_rate, computed in Decimal, recorded on llm_usage and kpi_messages.
@@ -742,8 +744,8 @@ The full configuration surface includes the recorded extensions in the table bel
 | ENVIRONMENT | dev | dev, staging, production |
 | DEBUG | false | Debug affordances, never in production |
 | DEFAULT_LLM_PROVIDER | (required) | openrouter, gemini, openai, anthropic |
-| OPENROUTER_API_KEY / OPENROUTER_FALLBACK_API_KEY / OPENROUTER_MODEL / OPENROUTER_BASE_URL | at least one OpenRouter credential required, primary tried first then fallback on 401/402/403 (ED-55) | Primary adapter and credential rotation |
-| GEMINI_API_KEY / GEMINI_MODEL | required as fallback | Fallback adapter |
+| OPENROUTER_API_KEY / OPENROUTER_FALLBACK_API_KEY / OPENROUTER_MODEL / OPENROUTER_BASE_URL | at least one OpenRouter credential required, primary tried first then fallback on 401/402/403 (ED-55) | Primary text adapter and default primary media adapter, credential rotation (ED-63) |
+| GEMINI_API_KEY / GEMINI_MODEL | required as fallback | Text fallback adapter and default fallback media adapter (ED-63) |
 | OPENAI_API_KEY / ANTHROPIC_API_KEY | empty | Optional adapters |
 | EMBEDDING_PROVIDER / EMBEDDING_MODEL | provider default | Semantic cache embeddings |
 | POSTGRES_USER/HOST/PORT/DB/PASSWORD | required | Database |
@@ -763,8 +765,8 @@ The full configuration surface includes the recorded extensions in the table bel
 | RATE_LIMIT_PER_HOUR / _BURST | 30 / 5 | Per phone (ED-33) |
 | WEBHOOK_MAX_BODY_BYTES | 65536 | Body cap |
 | WEBHOOK_SHARED_TOKEN | empty | Optional auth, off default |
-| VISION_* / VISION_MAX_IMAGE_BYTES | openai_compatible, gpt-4o-mini, 2,000,000 bytes | Vision provider and per image cap (ED-52) |
-| ASR_* / VOICE_MAX_AUDIO_BYTES | openai_compatible, whisper-1, 2,000,000 bytes | Speech provider and per audio cap (ED-53) |
+| VISION_* / VISION_MAX_IMAGE_BYTES | openrouter_gemini default, dedicated openai_compatible optional, 2,000,000 bytes | Vision chain (OpenRouter primary, Gemini fallback, ED-63), optional provider override and per image cap (ED-52) |
+| ASR_* / VOICE_MAX_AUDIO_BYTES | openrouter_gemini default, dedicated openai_compatible optional, 2,000,000 bytes | Speech chain (OpenRouter primary, Gemini fallback, ED-63), optional provider override and per audio cap (ED-53) |
 | MEDIA_MAX_ATTACHMENTS / MEDIA_MAX_TOTAL_BYTES | 2 / 4,000,000 | Combined per event attachment count and media bytes cap (ED-62) |
 | STAFF_USERS_JSON | required in production | Identities with argon2id hashes (ED-25) |
 | STAFF_SESSION_SECRET | required | Session signing and interface gate cookie derivation |

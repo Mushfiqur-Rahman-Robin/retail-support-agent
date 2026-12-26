@@ -139,6 +139,14 @@ Never hand edit schema or destroy volumes to fix migration drift. Stop and ask.
 4. The accent theme is matrix green in both light and dark modes. One design token set in `frontend/static/style.css` drives buttons, focus rings, active navigation, chat bubbles, avatars, meters, vision badges and the `/access` page. Check new UI tokens against that palette rather than reintroducing purple hexes.
 5. Manual test questions live in the gitignored `.test-questions.local.md` sheet. Keep its expected outcomes grounded in the seed data, policy versions and documented contracts, and never commit it.
 
+## 6g. Session lessons (2026-12-26, OpenRouter primary and Gemini fallback media chain)
+
+1. Vision and voice default to the OpenRouter primary and Gemini direct fallback media chain (ED-63), reusing the existing `OPENROUTER_*` and `GEMINI_*` keys and model ids. Dedicated `VISION_*` and `ASR_*` keys apply only to an explicit `openai_compatible` override. UI readiness badges must follow the selected provider logic (`is_vision_provider_ready`, `is_voice_provider_ready`), never legacy dedicated key presence alone.
+2. OpenRouter media requests use `POST /chat/completions` with `image_url` data URLs for images and `input_audio` raw base64 plus format label for audio. Gemini fallback uses `generateContent` with `inlineData` and `mimeType`. Keep the voice upload allowlist mapped to both provider format tables with a test so a new media type cannot silently miss a provider label (ED-63).
+3. OpenRouter audio inputs require at least $0.50 account balance and return HTTP 402 below that. A 402 rotates OpenRouter credentials and then falls back to Gemini. If both providers fail, vision records `unavailable` and voice returns 502 `provider_error` without inserting an event. Never add provider funds or repeat live probes to chase quota. Use MockTransport tests and report provider responses honestly (ED-63).
+4. The speech transcription prompt treats audio as untrusted data and preserves the spoken language. Transcripts still pass through the normal input guardrails before any action. Keep the prompt versioned and loadable for replay.
+5. The damage photo verdict remains advisory per owner instruction (ED-63). Do not make it a hard refund or staff approval gate without a new owner decision, an approved ED update and revised evaluation and load fixtures.
+
 ## 7. Self-maintenance protocol
 
 This file updates itself in the same session a new repeated instruction appears, and prunes what no longer applies. The PRD's U-14 (ask before every push), U-19 (publishable repo), U-20 (AI tooling disclosure upkeep) and the key-name-only secret rule are examples of instructions that arrived in session and became standing.

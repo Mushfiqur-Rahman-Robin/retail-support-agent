@@ -8,7 +8,7 @@
 
 ## 1. System overview
 
-A modular monolith: one FastAPI service, one PostgreSQL database, one Redis, the payment provider mock, and background workers inside the same service process pool. Seven server rendered pages are served by the same application: the production interface sign-in at `/access` (ED-61), the chat workspace at `/` with text, damage photo and Bangla voice controls supporting every supported input combination (ED-62), staff login at `/login`, refund approvals at `/approvals`, refund provenance at `/approvals/{action_request_id}/provenance`, analytics at `/analytics`, and policy versions at `/policies`. No separate frontend build, no agent framework, no message broker. Every external capability sits behind an adapter (LLM providers, embeddings, payment provider) so swaps are configuration.
+A modular monolith: one FastAPI service, one PostgreSQL database, one Redis, the payment provider mock, and background workers inside the same service process pool. Seven server rendered pages are served by the same application: the production interface sign-in at `/access` (ED-61), the chat workspace at `/` with text, damage photo and Bangla voice controls supporting every supported input combination (ED-62), staff login at `/login`, refund approvals at `/approvals`, refund provenance at `/approvals/{action_request_id}/provenance`, analytics at `/analytics`, and policy versions at `/policies`. No separate frontend build, no agent framework, no message broker. Every external capability sits behind an adapter (LLM providers, media providers, embeddings, payment provider) so swaps are configuration. Damage photo and voice transcription use the OpenRouter primary and Gemini direct fallback media chain by default (ED-63).
 
 ```
                  ┌────────────────────────────────────────────────┐
@@ -39,7 +39,7 @@ A modular monolith: one FastAPI service, one PostgreSQL database, one Redis, the
 | agents (supervisor) | src/agents | The deterministic pipeline: stations in fixed order, routing, verification of extractor claims, confirmation gate | Interpret language, decide money outcomes |
 | handlers | src/agents/handlers | Lookup, cancel, address change, refund request, handover. Policy rules and authorization per capability | Talk HTTP, read env |
 | domain | src/domain | Entities, typed exceptions, templates (bn/banglish/en), money state machine transitions | I/O |
-| llm | src/llm | Adapter implementations (OpenRouter, Gemini), embeddings adapter, prompt store, usage recording | Implement anything but the ports in src/domain/ports.py, or be imported except at composition time |
+| llm | src/llm | Adapter implementations (OpenRouter, Gemini, OpenRouter-Gemini vision and speech media chain, optional OpenAI compatible media adapters), embeddings adapter, prompt store, usage recording | Implement anything but the ports in src/domain/ports.py, or be imported except at composition time |
 | guardrails | src/guardrails | Input and output rule screens, classifier calls, fail closed verdicts | Business decisions beyond screening |
 | cache | src/cache | Redis semantic cache, dedup marker, rate limiter | Hold personal data in cache keys or values |
 | infrastructure | src/infrastructure | Postgres repositories (tenant scoped queries), payment provider adapter, Redis client | Leak scope from callers |
@@ -103,6 +103,8 @@ Summaries only, full rationale in docs/ENGINEERING_DECISIONS.md.
 |---|---|---|
 | OpenRouter (LLM) | HTTP adapter, strict timeouts | Fallback to Gemini, then templates |
 | Gemini direct (LLM fallback) | HTTP adapter | Templates (EC-F-02) |
+| OpenRouter media chain primary (ED-63) | HTTP chat completions adapter with image_url or input_audio, bounded retries, credential rotation on 401/402/403, strict timeouts | Fallback to Gemini direct media chain |
+| Gemini direct media chain fallback (ED-63) | HTTP generateContent adapter with inlineData, bounded retries, strict timeouts | Fail closed: vision records unavailable, voice returns 502 provider_error |
 | Embedding provider | HTTP adapter | Cache disabled, flows continue |
 | mock_payments.py | HTTP adapter, idempotency keys | Classification per Section 12.2, recovery sweep |
 | PostgreSQL | asyncpg via repositories | Health degraded, intake returns retryable 5xx (EC-F-06) |

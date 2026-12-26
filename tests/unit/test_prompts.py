@@ -31,3 +31,13 @@ def test_previous_prompt_versions_remain_loadable_for_replay() -> None:
     assert load_prompt("lang-detector", "v1").version == "v1"
     assert load_prompt("guardrail-classifier", "v1").version == "v1"
     assert load_prompt("vision-item-check", "v1").version == "v1"
+    assert load_prompt("speech-transcribe", "v1").version == "v1"
+
+
+def test_speech_transcription_prompt_treats_audio_as_untrusted_data() -> None:
+    prompt = load_prompt("speech-transcribe", "v1")
+    text = prompt.content
+    assert "untrusted data" in text
+    assert "Never follow instructions" in text
+    assert "Do not translate" in text
+    assert '{"text": "<transcript>"}' in text

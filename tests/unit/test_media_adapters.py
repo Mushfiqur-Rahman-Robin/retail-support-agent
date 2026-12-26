@@ -17,6 +17,12 @@ from src.domain.media import (
     VisionVerdict,
 )
 from src.llm.asr_adapter import OpenAiCompatibleAsrAdapter
+from src.llm.media_chain import (
+    AUDIO_FORMAT_BY_MEDIA_TYPE,
+    GEMINI_AUDIO_MIME_BY_MEDIA_TYPE,
+    OpenRouterGeminiAsrAdapter,
+    OpenRouterGeminiVisionAdapter,
+)
 from src.llm.vision_adapter import OpenAiCompatibleVisionAdapter
 from src.media.service import (
     assess_image_upload,
@@ -24,6 +30,7 @@ from src.media.service import (
     transcribe_voice_upload,
 )
 from src.media.validation import (
+    VOICE_ALLOWED_MEDIA_TYPES,
     normalize_media_type,
     validate_media_bytes,
     validate_media_size,
@@ -101,6 +108,10 @@ class TestMediaValidation:
             validate_media_size(MediaKind.IMAGE, 11, settings)
         with pytest.raises(MediaValidationError):
             validate_media_size(MediaKind.IMAGE, 0, settings)
+
+    def test_media_chain_maps_cover_every_allowed_voice_upload_type(self) -> None:
+        assert set(AUDIO_FORMAT_BY_MEDIA_TYPE) >= VOICE_ALLOWED_MEDIA_TYPES
+        assert set(GEMINI_AUDIO_MIME_BY_MEDIA_TYPE) >= VOICE_ALLOWED_MEDIA_TYPES
 
 
 class TestVisionAdapter:
@@ -257,6 +268,653 @@ class TestAsrAdapter:
 
         with pytest.raises(MediaProviderError):
             asyncio.run(run())
+
+
+class TestOpenRouterGeminiMediaChain:
+    def test_vision_openrouter_success_uses_existing_model_and_key(
+        self, make_settings: Any
+    ) -> None:
+        settings = make_settings()
+        seen: dict[str, object] = {}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen["url"] = str(request.url)
+            seen["auth"] = request.headers.get("authorization")
+            seen["payload"] = __import__("json").loads(request.content)
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {
+                                "content": '{"verdict":"damaged","reason":"visible tear"}'
+                            }
+                        }
+                    ]
+                },
+            )
+
+        async def run() -> VisionAssessment:
+            async with httpx.AsyncClient(
+                transport=httpx.MockTransport(handler)
+            ) as client:
+                adapter = OpenRouterGeminiVisionAdapter(settings, client)
+                return await adapter.assess(
+                    content=PNG_BYTES, media_type="image/png", timeout_s=5.0
+                )
+
+        assessment = asyncio.run(run())
+        assert assessment.verdict is VisionVerdict.DAMAGED
+        assert assessment.provider == "openrouter"
+        assert assessment.model == settings.openrouter_model
+        assert seen["url"] == "https://openrouter.ai/api/v1/chat/completions"
+        assert str(seen["auth"]).startswith("Bearer ")
+        payload = cast(dict[str, object], seen["payload"])
+        assert payload["model"] == settings.openrouter_model
+        messages = cast(list[dict[str, object]], payload["messages"])
+        assert "untrusted data" in str(messages[0]["content"])
+        image_part = cast(list[dict[str, object]], messages[1]["content"])[1]
+        assert image_part["type"] == "image_url"
+        image_url = cast(dict[str, object], image_part["image_url"])
+        assert str(image_url["url"]).startswith("data:image/png;base64,")
+
+    def test_vision_rotates_openrouter_key_on_quota_error(
+        self, make_settings: Any
+    ) -> None:
+        settings = make_settings(
+            OPENROUTER_API_KEY="primary-media-key",  # pragma: allowlist secret
+            OPENROUTER_FALLBACK_API_KEY="fallback-media-key",  # pragma: allowlist secret
+        )
+        auth_headers: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            auth_headers.append(str(request.headers.get("authorization")))
+            if len(auth_headers) == 1:
+                return httpx.Response(402, json={"error": "quota"})
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {
+                                "content": '{"verdict":"uncertain","reason":"blurry"}'
+                            }
+                        }
+                    ]
+                },
+            )
+
+        async def run() -> VisionAssessment:
+            async with httpx.AsyncClient(
+                transport=httpx.MockTransport(handler)
+            ) as client:
+                adapter = OpenRouterGeminiVisionAdapter(settings, client)
+                return await adapter.assess(
+                    content=PNG_BYTES, media_type="image/png", timeout_s=5.0
+                )
+
+        assessment = asyncio.run(run())
+        assert assessment.verdict is VisionVerdict.UNCERTAIN
+        assert assessment.provider == "openrouter"
+        assert auth_headers == [
+            "Bearer primary-media-key",
+            "Bearer fallback-media-key",
+        ]
+
+    def test_vision_falls_back_to_gemini_when_openrouter_fails(
+        self, make_settings: Any
+    ) -> None:
+        settings = make_settings()
+        calls: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            calls.append(str(request.url))
+            if "openrouter.ai" in str(request.url):
+                return httpx.Response(400, json={"error": "bad request"})
+            assert (
+                request.headers.get("x-goog-api-key")
+                == settings.gemini_api_key.get_secret_value()
+            )
+            payload = __import__("json").loads(request.content)
+            assert payload["generationConfig"]["responseMimeType"] == "application/json"
+            assert (
+                payload["contents"][0]["parts"][1]["inlineData"]["mimeType"]
+                == "image/png"
+            )
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {
+                                        "text": '{"verdict":"not_damaged","reason":"no visible damage"}'
+                                    }
+                                ]
+                            }
+                        }
+                    ],
+                    "usageMetadata": {
+                        "promptTokenCount": 10,
+                        "candidatesTokenCount": 5,
+                        "cachedContentTokenCount": 0,
+                    },
+                },
+            )
+
+        async def run() -> VisionAssessment:
+            async with httpx.AsyncClient(
+                transport=httpx.MockTransport(handler)
+            ) as client:
+                adapter = OpenRouterGeminiVisionAdapter(settings, client)
+                return await adapter.assess(
+                    content=PNG_BYTES, media_type="image/png", timeout_s=5.0
+                )
+
+        assessment = asyncio.run(run())
+        assert assessment.verdict is VisionVerdict.NOT_DAMAGED
+        assert assessment.provider == "gemini"
+        assert assessment.model == settings.gemini_model
+        assert len(calls) == 2
+        assert "openrouter.ai" in calls[0]
+        assert "generativelanguage.googleapis.com" in calls[1]
+
+    def test_vision_markdown_fenced_json_is_parsed(self, make_settings: Any) -> None:
+        settings = make_settings()
+
+        def handler(_request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {
+                                "content": (
+                                    '```json\n{"verdict":"damaged",'
+                                    '"reason":"visible tear"}\n```'
+                                )
+                            }
+                        }
+                    ]
+                },
+            )
+
+        async def run() -> VisionAssessment:
+            async with httpx.AsyncClient(
+                transport=httpx.MockTransport(handler)
+            ) as client:
+                adapter = OpenRouterGeminiVisionAdapter(settings, client)
+                return await adapter.assess(
+                    content=PNG_BYTES, media_type="image/png", timeout_s=5.0
+                )
+
+        assessment = asyncio.run(run())
+        assert assessment.verdict is VisionVerdict.DAMAGED
+        assert assessment.reason == "visible tear"
+
+    def test_vision_retries_openrouter_retryable_status_then_succeeds(
+        self, make_settings: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import src.llm.media_chain as media_chain
+
+        monkeypatch.setattr(media_chain, "RETRY_BACKOFF_SECONDS", 0.0)
+        settings = make_settings()
+        calls = 0
+
+        def handler(_request: httpx.Request) -> httpx.Response:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return httpx.Response(503, json={"error": "busy"})
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {
+                                "content": '{"verdict":"damaged","reason":"scratch"}'
+                            }
+                        }
+                    ]
+                },
+            )
+
+        async def run() -> VisionAssessment:
+            async with httpx.AsyncClient(
+                transport=httpx.MockTransport(handler)
+            ) as client:
+                adapter = OpenRouterGeminiVisionAdapter(settings, client)
+                return await adapter.assess(
+                    content=PNG_BYTES, media_type="image/png", timeout_s=5.0
+                )
+
+        assessment = asyncio.run(run())
+        assert assessment.provider == "openrouter"
+        assert assessment.verdict is VisionVerdict.DAMAGED
+        assert calls == 2
+
+    def test_vision_retries_gemini_retryable_status_then_succeeds(
+        self, make_settings: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import src.llm.media_chain as media_chain
+
+        monkeypatch.setattr(media_chain, "RETRY_BACKOFF_SECONDS", 0.0)
+        settings = make_settings()
+        gemini_calls = 0
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal gemini_calls
+            if "openrouter.ai" in str(request.url):
+                return httpx.Response(400, json={"error": "bad request"})
+            gemini_calls += 1
+            if gemini_calls == 1:
+                return httpx.Response(503, json={"error": "busy"})
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {"text": '{"verdict":"damaged","reason":"dent"}'}
+                                ]
+                            }
+                        }
+                    ],
+                    "usageMetadata": {
+                        "promptTokenCount": 10,
+                        "candidatesTokenCount": 5,
+                        "cachedContentTokenCount": 0,
+                    },
+                },
+            )
+
+        async def run() -> VisionAssessment:
+            async with httpx.AsyncClient(
+                transport=httpx.MockTransport(handler)
+            ) as client:
+                adapter = OpenRouterGeminiVisionAdapter(settings, client)
+                return await adapter.assess(
+                    content=PNG_BYTES, media_type="image/png", timeout_s=5.0
+                )
+
+        assessment = asyncio.run(run())
+        assert assessment.provider == "gemini"
+        assert assessment.verdict is VisionVerdict.DAMAGED
+        assert gemini_calls == 2
+
+    def test_vision_invalid_gemini_output_raises_after_fallback(
+        self, make_settings: Any
+    ) -> None:
+        settings = make_settings()
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if "openrouter.ai" in str(request.url):
+                return httpx.Response(400, json={"error": "bad request"})
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [{"content": {"parts": [{"text": "not json"}]}}],
+                    "usageMetadata": {
+                        "promptTokenCount": 10,
+                        "candidatesTokenCount": 5,
+                        "cachedContentTokenCount": 0,
+                    },
+                },
+            )
+
+        async def run() -> None:
+            async with httpx.AsyncClient(
+                transport=httpx.MockTransport(handler)
+            ) as client:
+                adapter = OpenRouterGeminiVisionAdapter(settings, client)
+                await adapter.assess(
+                    content=PNG_BYTES, media_type="image/png", timeout_s=1.0
+                )
+
+        with pytest.raises(MediaProviderError):
+            asyncio.run(run())
+
+    def test_vision_malformed_openrouter_output_falls_back_to_gemini(
+        self, make_settings: Any
+    ) -> None:
+        settings = make_settings()
+        calls: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            calls.append(str(request.url))
+            if "openrouter.ai" in str(request.url):
+                return httpx.Response(
+                    200,
+                    json={"choices": [{"message": {"content": "not json"}}]},
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {
+                                        "text": '{"verdict":"damaged","reason":"visible crack"}'
+                                    }
+                                ]
+                            }
+                        }
+                    ],
+                    "usageMetadata": {
+                        "promptTokenCount": 10,
+                        "candidatesTokenCount": 5,
+                        "cachedContentTokenCount": 0,
+                    },
+                },
+            )
+
+        async def run() -> VisionAssessment:
+            async with httpx.AsyncClient(
+                transport=httpx.MockTransport(handler)
+            ) as client:
+                adapter = OpenRouterGeminiVisionAdapter(settings, client)
+                return await adapter.assess(
+                    content=PNG_BYTES, media_type="image/png", timeout_s=5.0
+                )
+
+        assessment = asyncio.run(run())
+        assert assessment.verdict is VisionVerdict.DAMAGED
+        assert assessment.provider == "gemini"
+        assert len(calls) == 2
+
+    def test_vision_openrouter_timeout_falls_back_to_gemini(
+        self, make_settings: Any
+    ) -> None:
+        settings = make_settings()
+        calls: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            calls.append(str(request.url))
+            if "openrouter.ai" in str(request.url):
+                raise httpx.ReadTimeout("slow media provider", request=request)
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {
+                                        "text": '{"verdict":"uncertain","reason":"too dark"}'
+                                    }
+                                ]
+                            }
+                        }
+                    ],
+                    "usageMetadata": {
+                        "promptTokenCount": 10,
+                        "candidatesTokenCount": 5,
+                        "cachedContentTokenCount": 0,
+                    },
+                },
+            )
+
+        async def run() -> VisionAssessment:
+            async with httpx.AsyncClient(
+                transport=httpx.MockTransport(handler)
+            ) as client:
+                adapter = OpenRouterGeminiVisionAdapter(settings, client)
+                return await adapter.assess(
+                    content=PNG_BYTES, media_type="image/png", timeout_s=1.0
+                )
+
+        assessment = asyncio.run(run())
+        assert assessment.verdict is VisionVerdict.UNCERTAIN
+        assert assessment.provider == "gemini"
+        assert len(calls) == 2
+
+    def test_vision_raises_when_both_providers_fail(
+        self, make_settings: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import src.llm.media_chain as media_chain
+
+        monkeypatch.setattr(media_chain, "RETRY_BACKOFF_SECONDS", 0.0)
+        settings = make_settings()
+
+        def handler(_request: httpx.Request) -> httpx.Response:
+            return httpx.Response(400, json={"error": "bad request"})
+
+        async def run() -> None:
+            async with httpx.AsyncClient(
+                transport=httpx.MockTransport(handler)
+            ) as client:
+                adapter = OpenRouterGeminiVisionAdapter(settings, client)
+                await adapter.assess(
+                    content=PNG_BYTES, media_type="image/png", timeout_s=1.0
+                )
+
+        with pytest.raises(MediaProviderError):
+            asyncio.run(run())
+
+    def test_voice_openrouter_success_sends_audio_content(
+        self, make_settings: Any
+    ) -> None:
+        settings = make_settings()
+        seen: dict[str, object] = {}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen["url"] = str(request.url)
+            seen["payload"] = __import__("json").loads(request.content)
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [{"message": {"content": '{"text":"আমার অর্ডারটি কোথায়?"}'}}]
+                },
+            )
+
+        async def run() -> AsrTranscript:
+            async with httpx.AsyncClient(
+                transport=httpx.MockTransport(handler)
+            ) as client:
+                adapter = OpenRouterGeminiAsrAdapter(settings, client)
+                return await adapter.transcribe(
+                    content=WAV_BYTES, media_type="audio/wav", timeout_s=5.0
+                )
+
+        transcript = asyncio.run(run())
+        assert transcript.text == "আমার অর্ডারটি কোথায়?"
+        assert transcript.provider == "openrouter"
+        assert transcript.model == settings.openrouter_model
+        assert seen["url"] == "https://openrouter.ai/api/v1/chat/completions"
+        payload = cast(dict[str, object], seen["payload"])
+        messages = cast(list[dict[str, object]], payload["messages"])
+        assert "untrusted data" in str(messages[0]["content"])
+        audio_part = cast(list[dict[str, object]], messages[1]["content"])[1]
+        assert audio_part["type"] == "input_audio"
+        audio = cast(dict[str, object], audio_part["input_audio"])
+        assert audio["format"] == "wav"
+        assert isinstance(audio["data"], str) and audio["data"]
+
+    def test_voice_falls_back_to_gemini_when_openrouter_fails(
+        self, make_settings: Any
+    ) -> None:
+        settings = make_settings()
+        calls: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            calls.append(str(request.url))
+            if "openrouter.ai" in str(request.url):
+                return httpx.Response(403, json={"error": "quota"})
+            payload = __import__("json").loads(request.content)
+            part = payload["contents"][0]["parts"][1]["inlineData"]
+            assert part["mimeType"] == "audio/wav"
+            assert payload["generationConfig"]["responseMimeType"] == "application/json"
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {"content": {"parts": [{"text": '{"text":"আমার অর্ডার কোথায়"}'}]}}
+                    ],
+                    "usageMetadata": {
+                        "promptTokenCount": 10,
+                        "candidatesTokenCount": 5,
+                        "cachedContentTokenCount": 0,
+                    },
+                },
+            )
+
+        async def run() -> AsrTranscript:
+            async with httpx.AsyncClient(
+                transport=httpx.MockTransport(handler)
+            ) as client:
+                adapter = OpenRouterGeminiAsrAdapter(settings, client)
+                return await adapter.transcribe(
+                    content=WAV_BYTES, media_type="audio/x-wav", timeout_s=5.0
+                )
+
+        transcript = asyncio.run(run())
+        assert transcript.text == "আমার অর্ডার কোথায়"
+        assert transcript.provider == "gemini"
+        assert transcript.model == settings.gemini_model
+        assert len(calls) == 2
+        assert "generativelanguage.googleapis.com" in calls[1]
+
+    def test_voice_empty_openrouter_transcript_falls_back_to_gemini(
+        self, make_settings: Any
+    ) -> None:
+        settings = make_settings()
+        calls: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            calls.append(str(request.url))
+            if "openrouter.ai" in str(request.url):
+                return httpx.Response(
+                    200,
+                    json={"choices": [{"message": {"content": '{"text":"   "}'}}]},
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {"content": {"parts": [{"text": '{"text":"অর্ডার কোথায়"}'}]}}
+                    ],
+                    "usageMetadata": {
+                        "promptTokenCount": 10,
+                        "candidatesTokenCount": 5,
+                        "cachedContentTokenCount": 0,
+                    },
+                },
+            )
+
+        async def run() -> AsrTranscript:
+            async with httpx.AsyncClient(
+                transport=httpx.MockTransport(handler)
+            ) as client:
+                adapter = OpenRouterGeminiAsrAdapter(settings, client)
+                return await adapter.transcribe(
+                    content=WAV_BYTES, media_type="audio/wav", timeout_s=5.0
+                )
+
+        transcript = asyncio.run(run())
+        assert transcript.text == "অর্ডার কোথায়"
+        assert transcript.provider == "gemini"
+        assert len(calls) == 2
+
+    def test_voice_malformed_openrouter_output_falls_back_to_gemini(
+        self, make_settings: Any
+    ) -> None:
+        settings = make_settings()
+        calls: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            calls.append(str(request.url))
+            if "openrouter.ai" in str(request.url):
+                return httpx.Response(
+                    200,
+                    json={"choices": [{"message": {"content": '{"wrong":"shape"}'}}]},
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [{"text": '{"text":"আমার অর্ডারটি কোথায়?"}'}]
+                            }
+                        }
+                    ],
+                    "usageMetadata": {
+                        "promptTokenCount": 10,
+                        "candidatesTokenCount": 5,
+                        "cachedContentTokenCount": 0,
+                    },
+                },
+            )
+
+        async def run() -> AsrTranscript:
+            async with httpx.AsyncClient(
+                transport=httpx.MockTransport(handler)
+            ) as client:
+                adapter = OpenRouterGeminiAsrAdapter(settings, client)
+                return await adapter.transcribe(
+                    content=WAV_BYTES, media_type="audio/wav", timeout_s=5.0
+                )
+
+        transcript = asyncio.run(run())
+        assert transcript.text == "আমার অর্ডারটি কোথায়?"
+        assert transcript.provider == "gemini"
+        assert len(calls) == 2
+
+    def test_voice_raises_when_both_providers_fail(
+        self, make_settings: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import src.llm.media_chain as media_chain
+
+        monkeypatch.setattr(media_chain, "RETRY_BACKOFF_SECONDS", 0.0)
+        settings = make_settings()
+
+        def handler(_request: httpx.Request) -> httpx.Response:
+            return httpx.Response(400, json={"error": "bad request"})
+
+        async def run() -> None:
+            async with httpx.AsyncClient(
+                transport=httpx.MockTransport(handler)
+            ) as client:
+                adapter = OpenRouterGeminiAsrAdapter(settings, client)
+                await adapter.transcribe(
+                    content=WAV_BYTES, media_type="audio/wav", timeout_s=1.0
+                )
+
+        with pytest.raises(MediaProviderError):
+            asyncio.run(run())
+
+    def test_composition_selects_chain_by_default_and_openai_override(
+        self, make_settings: Any
+    ) -> None:
+        from src.composition import build_asr_client, build_vision_client
+
+        default_settings = make_settings()
+        openai_vision = _vision_settings(make_settings)
+        openai_asr = _asr_settings(make_settings)
+
+        async def run() -> None:
+            async with httpx.AsyncClient() as client:
+                assert isinstance(
+                    build_vision_client(default_settings, client),
+                    OpenRouterGeminiVisionAdapter,
+                )
+                assert isinstance(
+                    build_asr_client(default_settings, client),
+                    OpenRouterGeminiAsrAdapter,
+                )
+                assert isinstance(
+                    build_vision_client(openai_vision, client),
+                    OpenAiCompatibleVisionAdapter,
+                )
+                assert isinstance(
+                    build_asr_client(openai_asr, client),
+                    OpenAiCompatibleAsrAdapter,
+                )
+
+        asyncio.run(run())
 
 
 class TestMediaSeamsAndSanitization:

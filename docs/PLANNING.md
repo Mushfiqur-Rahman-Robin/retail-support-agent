@@ -67,6 +67,7 @@ The PRD is approved and locked. This plan turns it into ordered, gated work. Eve
 | README verified on a fresh clone, demo page polish, video script | t-v1-readme-demo |
 | Production interface access gate, chat media controls, matrix green theme and local manual test sheet (2026-12-26, ED-61) | t-v1-access-media-ui |
 | Multimodal input combinations, combined media caps and Bangladeshi Bangla prompt v2 (2026-12-26, ED-62) | t-v1-multimodal-inputs |
+| OpenRouter primary and Gemini fallback for vision and voice using existing multimodal credentials (2026-12-26, ED-63) | t-v1-media-chain |
 
 ### Stretch: bonuses (ED-14, complete)
 
