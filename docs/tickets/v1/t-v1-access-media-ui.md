@@ -31,7 +31,7 @@ The deployed HTML interface is protected from random visitors while the machine 
 
 ## Verification
 - [x] Unit and integration tests cover settings defaults and validation, token round trip, expiry, tamper, open redirect blocking, public path bypass, 303 page gating, login/logout cookie flow, media UI markup present and no purple CSS token. Evidence: tests/unit/test_site_gate.py, tests/unit/test_config.py, tests/integration/test_site_access.py.
-- [x] Local quality gates pass on the final tree. Evidence: recorded in final verification output and docs/CHANGELOG.md.
+- [x] Local quality gates pass on the final tree. Evidence: pytest 537 passed, 1 skipped, 84.09% overall coverage, ruff, format, mypy, pyright, bandit, vulture, pip-audit, mkdocs strict, detect-secrets, node --check and `./e2e_implementation_verification.sh` PASS 58 FAIL 0 WARN 2 SKIP 2 on 2026-12-26, recorded in docs/CHANGELOG.md and TRACEABILITY_MATRIX.md.
 - [x] Browser verification of the gated UI, matrix green theme, media controls and mobile layout. Evidence: Google Chrome headless smoke passed `/access` form login, photo attach (`image_ref` payload), voice attach (`voice_ref` without text), theme toggle persistence, new conversation reset and mobile drawer open/Escape close. Refreshed screenshots were committed under `docs/assets/ui/` including `access-light.png`. No provider credits were spent (webhook and upload calls stubbed in browser only for screenshot and payload smoke).
 
 ## Definition of Done
