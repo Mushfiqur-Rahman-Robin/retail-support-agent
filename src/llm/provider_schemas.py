@@ -137,12 +137,23 @@ class OpenAiChoice(BaseModel):
     message: OpenAiMessage
 
 
+class OpenAiUsage(BaseModel):
+    """Token accounting returned by an OpenAI compatible endpoint."""
+
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+    prompt_tokens: int = Field(default=0, ge=0)
+    completion_tokens: int = Field(default=0, ge=0)
+    prompt_tokens_details: OpenRouterPromptTokensDetails | None = None
+
+
 class OpenAiChatResponse(BaseModel):
     """OpenAI compatible chat completion response for media adapters."""
 
     model_config = ConfigDict(extra="ignore", frozen=True)
 
     choices: tuple[OpenAiChoice, ...] = ()
+    usage: OpenAiUsage | None = None
 
 
 class OpenAiTranscriptionResponse(BaseModel):

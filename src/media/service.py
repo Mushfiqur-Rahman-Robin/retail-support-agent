@@ -13,6 +13,8 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.config import Settings
+from src.config.enums import LlmProvider
+from src.config.pricing import cost_usd, find_pricing, round_usd_cost
 from src.domain.failure_seam import FailureSeam, current_failure_seam
 from src.domain.media import (
     VISION_REASON_MAX_CHARS,
@@ -25,7 +27,7 @@ from src.domain.media import (
     VisionAssessment,
     VisionVerdict,
 )
-from src.domain.ports import AsrPort, VisionPort
+from src.domain.ports import AsrPort, LlmUsageRecord, VisionPort
 from src.guardrails.screens import (
     CONTROL_CHARACTERS,
     DATA_EXTRACTION_PATTERNS,
@@ -44,6 +46,65 @@ VOICE_SEAM_TRANSCRIPT: str = "আমার অর্ডারটি কোথা
 VISIBLE_REFERENCE_PATTERN: re.Pattern[str] = re.compile(
     r"(?:\+?880|0)1[3-9]\d{8}|\bORD-\d+\b", re.IGNORECASE
 )
+
+VISION_PROMPT_ID: str = "vision-item-check"
+VISION_PROMPT_VERSION: str = "v1"
+SPEECH_PROMPT_ID: str = "speech-transcribe"
+SPEECH_PROMPT_VERSION: str = "v1"
+
+
+def build_media_usage_record(
+    *,
+    kind: MediaKind,
+    provider: str,
+    model: str,
+    prompt_tokens: int,
+    completion_tokens: int,
+    cached_tokens: int,
+    latency_ms: int,
+) -> LlmUsageRecord | None:
+    """Build a priced llm_usage record for one successful media call.
+
+    Deterministic seams and optional unpriced provider overrides return None:
+    they do not have a verified pricing row, so they must not fabricate a
+    zero cost row. The default OpenRouter and Gemini models are priced and
+    always produce a record with Decimal cost.
+    """
+    try:
+        provider_enum = LlmProvider(provider)
+    except ValueError:
+        return None
+    pricing = find_pricing(provider_enum, model)
+    if pricing is None:
+        return None
+    try:
+        raw_cost = cost_usd(
+            pricing,
+            prompt_tokens=prompt_tokens,
+            cached_tokens=cached_tokens,
+            completion_tokens=completion_tokens,
+            audio_input=kind is MediaKind.AUDIO,
+        )
+    except ValueError as error:
+        raise MediaProviderError(
+            f"invalid media token accounting for {provider}/{model}: {error}"
+        ) from error
+    return LlmUsageRecord(
+        prompt_id=(SPEECH_PROMPT_ID if kind is MediaKind.AUDIO else VISION_PROMPT_ID),
+        prompt_version=(
+            SPEECH_PROMPT_VERSION if kind is MediaKind.AUDIO else VISION_PROMPT_VERSION
+        ),
+        provider=provider,
+        model=model,
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        cached_tokens=cached_tokens,
+        cost_usd=round_usd_cost(raw_cost),
+        latency_ms=latency_ms,
+        ttft_ms=None,
+        retry_count=0,
+        outcome="succeeded",
+    )
 
 
 async def store_media_upload(

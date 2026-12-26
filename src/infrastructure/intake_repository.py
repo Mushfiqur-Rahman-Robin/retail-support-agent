@@ -8,6 +8,7 @@ the committed result (FR-02).
 """
 
 import json
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any, cast
 
@@ -17,9 +18,12 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 INSERT_EVENT_SQL = text(
     """
     INSERT INTO events (tenant_code, event_id, from_phone_e164, seq, sent_at,
-                        text, status, voice_reference, image_reference)
+                        text, status, voice_reference, image_reference,
+                        message_type, message_kinds)
     VALUES (:tenant_code, :event_id, :from_phone_e164, :seq, :sent_at, :text,
-            'received', :voice_reference, :image_reference)
+            'received', :voice_reference, :image_reference,
+            CAST(:message_type AS message_type),
+            CAST(:message_kinds AS message_kind[]))
     RETURNING id
     """
 )
@@ -27,7 +31,9 @@ INSERT_EVENT_SQL = text(
 SELECT_EVENT_SQL = text(
     """
     SELECT id, tenant_code, event_id, from_phone_e164, seq, sent_at, text,
-           status, voice_reference, image_reference
+           status, voice_reference, image_reference,
+           message_type::text AS message_type,
+           message_kinds::text[] AS message_kinds
     FROM events
     WHERE tenant_code = :tenant_code AND event_id = :event_id
     """
@@ -187,6 +193,8 @@ class StoredEvent:
         "from_phone_e164",
         "id",
         "image_reference",
+        "message_kinds",
+        "message_type",
         "sent_at",
         "seq",
         "status",
@@ -211,6 +219,8 @@ class StoredEvent:
         self.image_reference = (
             None if row.image_reference is None else str(row.image_reference)
         )
+        self.message_type = str(row.message_type)
+        self.message_kinds = tuple(str(kind) for kind in row.message_kinds)
 
 
 class StoredDecision:
@@ -291,6 +301,8 @@ class IntakeRepository:
         text_content: str,
         voice_reference: str | None = None,
         image_reference: str | None = None,
+        message_type: str = "text",
+        message_kinds: Sequence[str] = ("text",),
     ) -> int:
         """Insert one event row, returning its id.
 
@@ -308,6 +320,8 @@ class IntakeRepository:
                 "text": text_content,
                 "voice_reference": voice_reference,
                 "image_reference": image_reference,
+                "message_type": message_type,
+                "message_kinds": list(message_kinds),
             },
         )
         return int(rows.scalar_one())

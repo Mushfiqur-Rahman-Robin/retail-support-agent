@@ -14,7 +14,12 @@ from fastapi.testclient import TestClient
 from src.agents.intent import IntentExtraction
 from src.api.main import create_app
 from src.config import get_settings
-from src.domain.media import MediaProviderError
+from src.domain.media import (
+    AsrTranscript,
+    MediaProviderError,
+    VisionAssessment,
+    VisionVerdict,
+)
 from tests.integration.conftest import OfflineLlmClient
 from tests.integration.test_actions import _create_order, _query
 
@@ -216,11 +221,14 @@ class TestVoiceBonus:
         assert body["language"] == "bn"
         assert body["reply"].strip()
         event_rows = _query(
-            "SELECT text, status::text FROM events WHERE event_id = :event_id",
+            "SELECT text, status::text, message_type::text, "
+            "message_kinds::text[] FROM events WHERE event_id = :event_id",
             {"event_id": event_id},
         )
         assert len(event_rows) == 1
         assert event_rows[0][0] == SEAM_TRANSCRIPT
+        assert event_rows[0][2] == "voice"
+        assert cast(list[str], event_rows[0][3]) == ["voice"]
         steps = _query(
             "SELECT d.steps::text FROM decisions d JOIN events e ON e.id = d.event_id "
             "WHERE e.event_id = :event_id ORDER BY d.id DESC LIMIT 1",
@@ -338,7 +346,8 @@ class TestMultimodalCombinations:
         body = response.json()
         assert body["status"] == "processed"
         rows = _query(
-            "SELECT text, voice_reference FROM events WHERE event_id = :event_id",
+            "SELECT text, voice_reference, message_type::text, "
+            "message_kinds::text[] FROM events WHERE event_id = :event_id",
             {"event_id": event_id},
         )
         assert len(rows) == 1
@@ -346,6 +355,8 @@ class TestMultimodalCombinations:
         assert SEAM_TRANSCRIPT in stored_text
         assert "Please also check ORD-2001" in stored_text
         assert rows[0][1] == audio["reference"]
+        assert rows[0][2] == "mixed"
+        assert cast(list[str], rows[0][3]) == ["text", "voice"]
         steps = _query(
             "SELECT d.steps::text FROM decisions d JOIN events e ON e.id = d.event_id "
             "WHERE e.event_id = :event_id ORDER BY d.id DESC LIMIT 1",
@@ -400,11 +411,18 @@ class TestMultimodalCombinations:
         )
         assert response.status_code == 200, response.text
         rows = _query(
-            "SELECT voice_reference, image_reference FROM events "
-            "WHERE event_id = :event_id",
+            "SELECT voice_reference, image_reference, message_type::text, "
+            "message_kinds::text[] FROM events WHERE event_id = :event_id",
             {"event_id": event_id},
         )
-        assert rows == [(audio["reference"], image["reference"])]
+        assert rows == [
+            (
+                audio["reference"],
+                image["reference"],
+                "mixed",
+                ["image", "voice"],
+            )
+        ]
         steps = _query(
             "SELECT d.steps::text FROM decisions d JOIN events e ON e.id = d.event_id "
             "WHERE e.event_id = :event_id ORDER BY d.id DESC LIMIT 1",
@@ -446,8 +464,8 @@ class TestMultimodalCombinations:
         )
         assert response.status_code == 200, response.text
         rows = _query(
-            "SELECT text, voice_reference, image_reference FROM events "
-            "WHERE event_id = :event_id",
+            "SELECT text, voice_reference, image_reference, message_type::text, "
+            "message_kinds::text[] FROM events WHERE event_id = :event_id",
             {"event_id": event_id},
         )
         assert len(rows) == 1
@@ -455,6 +473,8 @@ class TestMultimodalCombinations:
         assert "Please check ORD-2001" in str(rows[0][0])
         assert rows[0][1] == audio["reference"]
         assert rows[0][2] == image["reference"]
+        assert rows[0][3] == "mixed"
+        assert cast(list[str], rows[0][4]) == ["text", "image", "voice"]
         steps = _query(
             "SELECT d.steps::text FROM decisions d JOIN events e ON e.id = d.event_id "
             "WHERE e.event_id = :event_id ORDER BY d.id DESC LIMIT 1",
@@ -491,10 +511,11 @@ class TestMultimodalCombinations:
         assert "photo" in str(body["reply"]).lower()
         assert "order number" in str(body["reply"]).lower()
         rows = _query(
-            "SELECT text, image_reference FROM events WHERE event_id = :event_id",
+            "SELECT text, image_reference, message_type::text, "
+            "message_kinds::text[] FROM events WHERE event_id = :event_id",
             {"event_id": event_id},
         )
-        assert rows == [("", image["reference"])]
+        assert rows == [("", image["reference"], "image", ["image"])]
         steps = _query(
             "SELECT d.steps::text FROM decisions d JOIN events e ON e.id = d.event_id "
             "WHERE e.event_id = :event_id ORDER BY d.id DESC LIMIT 1",
@@ -997,3 +1018,140 @@ class TestVisionBonus:
             {"order_id": order_id},
         )
         assert audits_after == [(1,)]
+
+
+class _PricedAsr:
+    """Static ASR double returning priced Gemini Transcribe usage."""
+
+    async def transcribe(
+        self, *, content: bytes, media_type: str, timeout_s: float
+    ) -> AsrTranscript:
+        _ = content, media_type, timeout_s
+        return AsrTranscript(
+            text="আমার অর্ডারটি কোথায়?",
+            provider="gemini",
+            model="gemini-transcribe-1",
+            latency_ms=850,
+            prompt_tokens=71,
+            completion_tokens=11,
+            cached_tokens=0,
+        )
+
+
+class _PricedVision:
+    """Static vision double returning priced OpenRouter usage."""
+
+    async def assess(
+        self, *, content: bytes, media_type: str, timeout_s: float
+    ) -> VisionAssessment:
+        _ = content, media_type, timeout_s
+        return VisionAssessment(
+            verdict=VisionVerdict.DAMAGED,
+            reason="visible tear",
+            provider="openrouter",
+            model="google/gemini-2.5-flash-lite",
+            latency_ms=900,
+            prompt_tokens=120,
+            completion_tokens=20,
+            cached_tokens=10,
+        )
+
+
+class TestMediaUsageAndMessageTypes:
+    def test_text_only_event_is_classified_as_text(
+        self, bonus_client: TestClient
+    ) -> None:
+        phone = _phone()
+        event_id, payload = _event(
+            tenant="aurora", phone=phone, text="Where is my order ORD-2001?"
+        )
+        response = bonus_client.post("/webhook", json=payload)
+        assert response.status_code == 200, response.text
+        rows = _query(
+            "SELECT message_type::text, message_kinds::text[] FROM events "
+            "WHERE event_id = :event_id",
+            {"event_id": event_id},
+        )
+        assert rows == [("text", ["text"])]
+
+    def test_media_usage_cost_and_mixed_type_are_persisted(
+        self, bonus_client: TestClient
+    ) -> None:
+        assert bonus_client.app is not None
+        application = cast(Any, bonus_client.app)
+        application.state.asr_client = _PricedAsr()
+        application.state.vision_client = _PricedVision()
+        phone = _phone()
+        audio = _upload(
+            bonus_client,
+            "audio",
+            tenant="aurora",
+            phone=phone,
+            content=WAV_BYTES,
+            media_type="audio/wav",
+        )
+        image = _upload(
+            bonus_client,
+            "images",
+            tenant="aurora",
+            phone=phone,
+            content=PNG_BYTES,
+            media_type="image/png",
+        )
+        event_id, payload = _event(
+            tenant="aurora",
+            phone=phone,
+            text="Please check ORD-2001",
+            voice_ref=str(audio["reference"]),
+            image_ref=str(image["reference"]),
+        )
+        response = bonus_client.post("/webhook", json=payload)
+        assert response.status_code == 200, response.text
+        event_rows = _query(
+            "SELECT message_type::text, message_kinds::text[] FROM events "
+            "WHERE event_id = :event_id",
+            {"event_id": event_id},
+        )
+        assert event_rows == [("mixed", ["text", "image", "voice"])]
+        usage = _query(
+            "SELECT call_type::text, provider, model, prompt_version, "
+            "prompt_tokens, completion_tokens, cached_tokens, cost_usd::text "
+            "FROM llm_usage u JOIN decisions d ON d.id = u.decision_id "
+            "JOIN events e ON e.id = d.event_id "
+            "WHERE e.event_id = :event_id ORDER BY u.id",
+            {"event_id": event_id},
+        )
+        assert usage == [
+            (
+                "speech",
+                "gemini",
+                "gemini-transcribe-1",
+                "v1",
+                71,
+                11,
+                0,
+                "0.000171",
+            ),
+            (
+                "vision",
+                "openrouter",
+                "google/gemini-2.5-flash-lite",
+                "v1",
+                120,
+                20,
+                10,
+                "0.000019",
+            ),
+        ]
+        kpi = _query(
+            "SELECT k.cost_usd::text, k.provider_calls, d.prompt_versions::text "
+            "FROM kpi_messages k JOIN events e ON e.id = k.event_id "
+            "JOIN decisions d ON d.event_id = e.id "
+            "WHERE e.event_id = :event_id ORDER BY d.id DESC LIMIT 1",
+            {"event_id": event_id},
+        )
+        assert len(kpi) == 1
+        assert kpi[0][0] == "0.000190"
+        assert int(str(kpi[0][1])) == 2
+        assert '"vision-item-check": "v1"' in str(kpi[0][2])
+        assert '"speech-transcribe": "v1"' in str(kpi[0][2])

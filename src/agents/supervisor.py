@@ -63,11 +63,13 @@ from src.domain.language import (
     has_alphabetic_content,
 )
 from src.domain.media import VisionAttachment, VoiceAttachment
+from src.domain.message_types import MessageInputKind, MessageType
 from src.domain.ports import (
     AllProvidersDownError,
     ChatMessage,
     InvalidOutputError,
     LlmPort,
+    LlmUsageRecord,
     TokenBudgetExceededError,
 )
 from src.domain.templates import render_template
@@ -132,6 +134,9 @@ class WebhookEnvelope:
     image_ref: str | None = None
     voice: VoiceAttachment | None = None
     image: VisionAttachment | None = None
+    message_type: MessageType = MessageType.TEXT
+    message_kinds: tuple[MessageInputKind, ...] = (MessageInputKind.TEXT,)
+    media_usage: tuple[LlmUsageRecord, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -317,7 +322,9 @@ async def process_delivery(
     always wires it in production. The per message token budget and the
     message telemetry reset here (FR-25, FR-23).
     """
-    with telemetry_session(settings.default_llm_provider.value):
+    with telemetry_session(settings.default_llm_provider.value) as telemetry:
+        for record in envelope.media_usage:
+            telemetry.record_usage(record)
         if llm_client is not None:
             llm_client.reset_budget()
             llm_client = ReplyBudgetLlmClient(
@@ -391,6 +398,8 @@ async def _insert_event_with_dedup(
                 image_reference=(
                     None if envelope.image is None else envelope.image.reference
                 ),
+                message_type=envelope.message_type.value,
+                message_kinds=tuple(kind.value for kind in envelope.message_kinds),
             )
             stored = await repository.get_event(envelope.tenant_code, envelope.event_id)
     except IntegrityError as error:

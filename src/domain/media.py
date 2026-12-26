@@ -58,7 +58,7 @@ class MediaUploadInfo(BaseModel):
 
 
 class AsrTranscript(BaseModel):
-    """One voice transcription with its adapter metadata."""
+    """One voice transcription with its adapter metadata and usage."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -66,10 +66,13 @@ class AsrTranscript(BaseModel):
     provider: str = Field(min_length=1)
     model: str = Field(min_length=1)
     latency_ms: int = Field(ge=0)
+    prompt_tokens: int = Field(default=0, ge=0)
+    completion_tokens: int = Field(default=0, ge=0)
+    cached_tokens: int = Field(default=0, ge=0)
 
 
 class VisionAssessment(BaseModel):
-    """One damage photo assessment from the vision port."""
+    """One damage photo assessment from the vision port with usage."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -78,6 +81,9 @@ class VisionAssessment(BaseModel):
     provider: str = Field(min_length=1)
     model: str = Field(min_length=1)
     latency_ms: int = Field(ge=0)
+    prompt_tokens: int = Field(default=0, ge=0)
+    completion_tokens: int = Field(default=0, ge=0)
+    cached_tokens: int = Field(default=0, ge=0)
 
 
 class VoiceAttachment(BaseModel):
