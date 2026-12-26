@@ -170,6 +170,7 @@ Never hand edit schema or destroy volumes to fix migration drift. Stop and ask.
 5. Recheck the photo gate on every money authorization path, including the automatic quoted confirmation path. A follow-up photo that changes the verdict away from damaged must block auto approval and clear the pending quote until a damaged verdict returns.
 6. Drive the photo gate from the resolved policy fact, not from a hardcoded tenant list, so a published policy containing Photo required takes effect without redeploy for any brand.
 7. Evaluation seed phones share the per-phone burst of five. When a new scenario step adds webhook calls on a seed phone, clear that evaluation rate bucket before a long duplicate chain or use distinct phone fixtures, and verify the live evaluation job in CI rather than only unit tests.
+8. When a text-only damaged claim is blocked for a missing photo and the customer repeats a refund request for the same order, return the localized photo-required reminder instead of an unrelated eligibility refusal. Scope that lookup by tenant, phone and order id so other customers and orders are never affected.
 
 ## 7. Self-maintenance protocol
 

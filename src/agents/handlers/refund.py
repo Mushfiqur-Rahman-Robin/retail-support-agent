@@ -602,6 +602,28 @@ async def handle_refund_request(
             policy_version_id=policy_facts.policy_version_id,
         )
     if not eligible:
+        if (
+            policy_facts.photo_required
+            and vision_input is None
+            and await audit.has_photo_requirement_for_order(
+                tenant_code=tenant_code,
+                phone_e164=phone_e164,
+                order_id=order.order_id,
+            )
+        ):
+            photo_gate = await _photo_gate_outcome(
+                connection,
+                tenant_code=tenant_code,
+                order=order,
+                language=language,
+                facts=facts,
+                check_warranty=check_warranty,
+                policy_facts=policy_facts,
+                vision_input=None,
+                event_db_id=event_db_id,
+            )
+            if photo_gate is not None:
+                return photo_gate
         return _refused_outcome(
             order=order,
             language=language,
