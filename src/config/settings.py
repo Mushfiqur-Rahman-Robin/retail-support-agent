@@ -146,6 +146,7 @@ class Settings(BaseSettings):
     openrouter_base_url: str = ""
     gemini_api_key: SecretStr = SecretStr("")
     gemini_model: str = ""
+    gemini_transcribe_model: str = "gemini-transcribe-1"
     openai_api_key: SecretStr = SecretStr("")
     anthropic_api_key: SecretStr = SecretStr("")
     embedding_provider: LlmProvider | None = None
@@ -374,6 +375,10 @@ class Settings(BaseSettings):
             )
         if not self.gemini_model:
             raise ValueError("GEMINI_MODEL is required for the Gemini fallback adapter")
+        if not self.gemini_transcribe_model:
+            raise ValueError(
+                "GEMINI_TRANSCRIBE_MODEL is required for the Gemini voice fallback"
+            )
         if self.default_llm_provider is LlmProvider.OPENAI and not (
             self.openai_api_key.get_secret_value()
         ):
@@ -395,6 +400,7 @@ class Settings(BaseSettings):
         for provider, model in (
             (LlmProvider.OPENROUTER, self.openrouter_model),
             (LlmProvider.GEMINI, self.gemini_model),
+            (LlmProvider.GEMINI, self.gemini_transcribe_model),
         ):
             if model and find_pricing(provider, model) is None:
                 raise ValueError(

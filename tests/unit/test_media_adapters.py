@@ -1,6 +1,7 @@
 """Unit tests for media validation, adapters and failure seams (BON-2, BON-3)."""
 
 import asyncio
+from decimal import Decimal
 from typing import Any, cast
 
 import httpx
@@ -26,6 +27,7 @@ from src.llm.media_chain import (
 from src.llm.vision_adapter import OpenAiCompatibleVisionAdapter
 from src.media.service import (
     assess_image_upload,
+    build_media_usage_record,
     sanitize_vision_assessment,
     transcribe_voice_upload,
 )
@@ -290,7 +292,12 @@ class TestOpenRouterGeminiMediaChain:
                                 "content": '{"verdict":"damaged","reason":"visible tear"}'
                             }
                         }
-                    ]
+                    ],
+                    "usage": {
+                        "prompt_tokens": 120,
+                        "completion_tokens": 20,
+                        "prompt_tokens_details": {"cached_tokens": 10},
+                    },
                 },
             )
 
@@ -307,6 +314,9 @@ class TestOpenRouterGeminiMediaChain:
         assert assessment.verdict is VisionVerdict.DAMAGED
         assert assessment.provider == "openrouter"
         assert assessment.model == settings.openrouter_model
+        assert assessment.prompt_tokens == 120
+        assert assessment.completion_tokens == 20
+        assert assessment.cached_tokens == 10
         assert seen["url"] == "https://openrouter.ai/api/v1/chat/completions"
         assert str(seen["auth"]).startswith("Bearer ")
         payload = cast(dict[str, object], seen["payload"])
@@ -416,6 +426,8 @@ class TestOpenRouterGeminiMediaChain:
         assert assessment.verdict is VisionVerdict.NOT_DAMAGED
         assert assessment.provider == "gemini"
         assert assessment.model == settings.gemini_model
+        assert assessment.prompt_tokens == 10
+        assert assessment.completion_tokens == 5
         assert len(calls) == 2
         assert "openrouter.ai" in calls[0]
         assert "generativelanguage.googleapis.com" in calls[1]
@@ -706,7 +718,13 @@ class TestOpenRouterGeminiMediaChain:
             return httpx.Response(
                 200,
                 json={
-                    "choices": [{"message": {"content": '{"text":"আমার অর্ডারটি কোথায়?"}'}}]
+                    "choices": [
+                        {"message": {"content": '{"text":"আমার অর্ডারটি কোথায়?"}'}}
+                    ],
+                    "usage": {
+                        "prompt_tokens": 70,
+                        "completion_tokens": 11,
+                    },
                 },
             )
 
@@ -723,6 +741,8 @@ class TestOpenRouterGeminiMediaChain:
         assert transcript.text == "আমার অর্ডারটি কোথায়?"
         assert transcript.provider == "openrouter"
         assert transcript.model == settings.openrouter_model
+        assert transcript.prompt_tokens == 70
+        assert transcript.completion_tokens == 11
         assert seen["url"] == "https://openrouter.ai/api/v1/chat/completions"
         payload = cast(dict[str, object], seen["payload"])
         messages = cast(list[dict[str, object]], payload["messages"])
@@ -733,7 +753,7 @@ class TestOpenRouterGeminiMediaChain:
         assert audio["format"] == "wav"
         assert isinstance(audio["data"], str) and audio["data"]
 
-    def test_voice_falls_back_to_gemini_when_openrouter_fails(
+    def test_voice_falls_back_to_gemini_transcribe_model_when_openrouter_fails(
         self, make_settings: Any
     ) -> None:
         settings = make_settings()
@@ -743,20 +763,34 @@ class TestOpenRouterGeminiMediaChain:
             calls.append(str(request.url))
             if "openrouter.ai" in str(request.url):
                 return httpx.Response(403, json={"error": "quota"})
+            assert settings.gemini_transcribe_model in str(request.url)
             payload = __import__("json").loads(request.content)
-            part = payload["contents"][0]["parts"][1]["inlineData"]
+            part = payload["contents"][0]["parts"][0]["inlineData"]
             assert part["mimeType"] == "audio/wav"
-            assert payload["generationConfig"]["responseMimeType"] == "application/json"
+            assert "systemInstruction" not in payload
+            assert "generationConfig" not in payload
             return httpx.Response(
                 200,
                 json={
                     "candidates": [
-                        {"content": {"parts": [{"text": '{"text":"আমার অর্ডার কোথায়"}'}]}}
+                        {
+                            "content": {
+                                "parts": [
+                                    {
+                                        "text": "আমার অর্ডার কোথায়",
+                                        "audioTranscription": {"languageCode": "bn-BD"},
+                                    }
+                                ]
+                            }
+                        }
                     ],
                     "usageMetadata": {
-                        "promptTokenCount": 10,
-                        "candidatesTokenCount": 5,
-                        "cachedContentTokenCount": 0,
+                        "promptTokenCount": 71,
+                        "candidatesTokenCount": 11,
+                        "promptTokensDetails": [
+                            {"modality": "AUDIO", "tokenCount": 70},
+                            {"modality": "TEXT", "tokenCount": 1},
+                        ],
                     },
                 },
             )
@@ -773,7 +807,9 @@ class TestOpenRouterGeminiMediaChain:
         transcript = asyncio.run(run())
         assert transcript.text == "আমার অর্ডার কোথায়"
         assert transcript.provider == "gemini"
-        assert transcript.model == settings.gemini_model
+        assert transcript.model == settings.gemini_transcribe_model
+        assert transcript.prompt_tokens == 71
+        assert transcript.completion_tokens == 11
         assert len(calls) == 2
         assert "generativelanguage.googleapis.com" in calls[1]
 
@@ -793,13 +829,10 @@ class TestOpenRouterGeminiMediaChain:
             return httpx.Response(
                 200,
                 json={
-                    "candidates": [
-                        {"content": {"parts": [{"text": '{"text":"অর্ডার কোথায়"}'}]}}
-                    ],
+                    "candidates": [{"content": {"parts": [{"text": "অর্ডার কোথায়"}]}}],
                     "usageMetadata": {
-                        "promptTokenCount": 10,
-                        "candidatesTokenCount": 5,
-                        "cachedContentTokenCount": 0,
+                        "promptTokenCount": 71,
+                        "candidatesTokenCount": 11,
                     },
                 },
             )
@@ -835,16 +868,11 @@ class TestOpenRouterGeminiMediaChain:
                 200,
                 json={
                     "candidates": [
-                        {
-                            "content": {
-                                "parts": [{"text": '{"text":"আমার অর্ডারটি কোথায়?"}'}]
-                            }
-                        }
+                        {"content": {"parts": [{"text": "আমার অর্ডারটি কোথায়?"}]}}
                     ],
                     "usageMetadata": {
-                        "promptTokenCount": 10,
-                        "candidatesTokenCount": 5,
-                        "cachedContentTokenCount": 0,
+                        "promptTokenCount": 71,
+                        "candidatesTokenCount": 11,
                     },
                 },
             )
@@ -915,6 +943,81 @@ class TestOpenRouterGeminiMediaChain:
                 )
 
         asyncio.run(run())
+
+
+class TestMediaUsageAccounting:
+    def test_gemini_transcribe_usage_record_uses_verified_pricing(self) -> None:
+        record = build_media_usage_record(
+            kind=MediaKind.AUDIO,
+            provider="gemini",
+            model="gemini-transcribe-1",
+            prompt_tokens=71,
+            completion_tokens=11,
+            cached_tokens=0,
+            latency_ms=850,
+        )
+        assert record is not None
+        assert record.prompt_id == "speech-transcribe"
+        assert record.prompt_version == "v1"
+        assert record.provider == "gemini"
+        assert record.model == "gemini-transcribe-1"
+        assert record.prompt_tokens == 71
+        assert record.completion_tokens == 11
+        assert record.cost_usd == Decimal("0.000171")
+        assert record.outcome == "succeeded"
+
+    def test_openrouter_vision_and_speech_usage_records_use_audio_rate_for_speech(
+        self,
+    ) -> None:
+        vision = build_media_usage_record(
+            kind=MediaKind.IMAGE,
+            provider="openrouter",
+            model="google/gemini-2.5-flash-lite",
+            prompt_tokens=120,
+            completion_tokens=20,
+            cached_tokens=10,
+            latency_ms=900,
+        )
+        speech = build_media_usage_record(
+            kind=MediaKind.AUDIO,
+            provider="openrouter",
+            model="google/gemini-2.5-flash-lite",
+            prompt_tokens=1000,
+            completion_tokens=200,
+            cached_tokens=0,
+            latency_ms=1000,
+        )
+        assert vision is not None and speech is not None
+        assert vision.prompt_id == "vision-item-check"
+        assert speech.prompt_id == "speech-transcribe"
+        assert vision.cost_usd == Decimal("0.000019")
+        assert speech.cost_usd == Decimal("0.000380")
+
+    def test_seam_and_unpriced_override_do_not_fabricate_usage_rows(self) -> None:
+        assert (
+            build_media_usage_record(
+                kind=MediaKind.AUDIO,
+                provider="seam",
+                model="seam-voice",
+                prompt_tokens=0,
+                completion_tokens=0,
+                cached_tokens=0,
+                latency_ms=0,
+            )
+            is None
+        )
+        assert (
+            build_media_usage_record(
+                kind=MediaKind.AUDIO,
+                provider="openai_compatible",
+                model="whisper-1",
+                prompt_tokens=10,
+                completion_tokens=5,
+                cached_tokens=0,
+                latency_ms=100,
+            )
+            is None
+        )
 
 
 class TestMediaSeamsAndSanitization:

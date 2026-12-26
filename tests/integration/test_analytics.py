@@ -681,6 +681,8 @@ class TestProvenanceAndDecisionAudit:
         assert body["final_state"] == "succeeded"
         assert body["order"]["order_id"] == order_id
         assert body["requesting_event"]["text"]
+        assert body["requesting_event"]["message_type"] == "text"
+        assert body["requesting_event"]["message_kinds"] == ["text"]
         assert body["policy_version"]["version"] == 2
         assert body["decision"]["id"] == decision_id
         assert body["provider_calls"]
@@ -695,6 +697,8 @@ class TestProvenanceAndDecisionAudit:
         decision_body = decision.json()
         assert decision_body["decision"]["id"] == decision_id
         assert decision_body["event"]["event_id"]
+        assert decision_body["event"]["message_type"] == "text"
+        assert decision_body["event"]["message_kinds"] == ["text"]
         assert decision_body["policy_version"]["version"] == 2
         assert any(
             str(action["id"]) == action_id
@@ -722,6 +726,8 @@ class TestProvenanceAndDecisionAudit:
         assert page.headers.get("cache-control") == "no-store"
         assert "Refund provenance" in page.text
         assert order_id in page.text
+        assert "Message type" in page.text
+        assert "text · text" in page.text
         assert "Audit timeline" in page.text
         assert "refund_request_created" in page.text
         scoped_token = _login(analytics_client, "analyst")

@@ -1,15 +1,17 @@
 """LLM pricing table with verified rates (ED-07, ED-23).
 
-Every rate below was verified against the providers' published price lists on
-2026-12-25 (the OpenRouter row was rechecked when the Gemini direct row was
-replaced) and is recorded with that ``verified_date`` so staleness is visible
-in the data itself, not in a comment. Rates are USD per 1M tokens and all cost
-arithmetic is Decimal (ED-23): no float ever touches a price.
+Every rate below was verified against the providers' published price lists
+on 2026-12-25 or 2026-12-26 (the OpenRouter row was rechecked for audio
+input pricing when media cost accounting landed) and is recorded with that
+``verified_date`` so staleness is visible in the data itself, not in a
+comment. Rates are USD per 1M tokens and all cost arithmetic is Decimal
+(ED-23): no float ever touches a price.
 
 Built-in rows carry only the models this deployment pins (ED-07: OpenRouter
-flash-lite class primary, Gemini direct fallback, Gemini embeddings for the
-semantic cache). Choosing a model without a pricing row fails at startup, so
-cost accounting can never silently report zero.
+flash-lite class primary, Gemini direct fallback, Gemini Transcribe 1 voice
+fallback, Gemini embeddings for the semantic cache). Choosing a model
+without a pricing row fails at startup, so cost accounting can never
+silently report zero.
 """
 
 from datetime import date
@@ -28,6 +30,9 @@ smoke call proved gemini-2.5-flash-lite is closed to new Gemini direct users
 2.5 model for the primary path.
 """
 
+VERIFIED_MEDIA_ON: date = date(2026, 12, 26)
+"""Date the media audio input and Gemini Transcribe 1 rates were verified."""
+
 USD_RECORD_QUANTUM: Decimal = Decimal("0.000001")
 """Six decimal places, the llm_usage cost_usd column precision (SPEC 6)."""
 
@@ -44,6 +49,9 @@ class LlmModelPricing(BaseModel):
     input_usd_per_million_tokens: Decimal = Field(ge=Decimal("0"))
     cached_input_usd_per_million_tokens: Decimal = Field(ge=Decimal("0"))
     output_usd_per_million_tokens: Decimal = Field(ge=Decimal("0"))
+    audio_input_usd_per_million_tokens: Decimal | None = Field(
+        default=None, ge=Decimal("0")
+    )
     verified_date: date
 
 
@@ -54,7 +62,8 @@ BUILTIN_LLM_PRICING: tuple[LlmModelPricing, ...] = (
         input_usd_per_million_tokens=Decimal("0.10"),
         cached_input_usd_per_million_tokens=Decimal("0.01"),
         output_usd_per_million_tokens=Decimal("0.40"),
-        verified_date=VERIFIED_ON,
+        audio_input_usd_per_million_tokens=Decimal("0.30"),
+        verified_date=VERIFIED_MEDIA_ON,
     ),
     LlmModelPricing(
         provider=LlmProvider.GEMINI,
@@ -63,6 +72,15 @@ BUILTIN_LLM_PRICING: tuple[LlmModelPricing, ...] = (
         cached_input_usd_per_million_tokens=Decimal("0.025"),
         output_usd_per_million_tokens=Decimal("1.50"),
         verified_date=VERIFIED_ON,
+    ),
+    LlmModelPricing(
+        provider=LlmProvider.GEMINI,
+        model="gemini-transcribe-1",
+        input_usd_per_million_tokens=Decimal("1.25"),
+        cached_input_usd_per_million_tokens=Decimal("0"),
+        output_usd_per_million_tokens=Decimal("7.50"),
+        audio_input_usd_per_million_tokens=Decimal("1.25"),
+        verified_date=VERIFIED_MEDIA_ON,
     ),
     LlmModelPricing(
         provider=LlmProvider.GEMINI,
@@ -92,12 +110,16 @@ def cost_usd(
     prompt_tokens: int,
     cached_tokens: int,
     completion_tokens: int,
+    *,
+    audio_input: bool = False,
 ) -> Decimal:
     """Cost of one call in USD from the SPEC Section 8 formula.
 
     (prompt - cached) at the input rate, plus cached tokens at the cached
     rate, plus completion tokens at the output rate, all per 1M tokens.
-    Cached tokens above the prompt total are a bookkeeping defect and raise.
+    Audio prompt calls use the verified audio input rate when the model has
+    one. Cached tokens above the prompt total are a bookkeeping defect and
+    raise.
     """
     if cached_tokens > prompt_tokens:
         raise ValueError(
@@ -105,8 +127,11 @@ def cost_usd(
             f"prompt={prompt_tokens} cached={cached_tokens}"
         )
     uncached_tokens = prompt_tokens - cached_tokens
+    input_rate = pricing.input_usd_per_million_tokens
+    if audio_input and pricing.audio_input_usd_per_million_tokens is not None:
+        input_rate = pricing.audio_input_usd_per_million_tokens
     return (
-        Decimal(uncached_tokens) * pricing.input_usd_per_million_tokens
+        Decimal(uncached_tokens) * input_rate
         + Decimal(cached_tokens) * pricing.cached_input_usd_per_million_tokens
         + Decimal(completion_tokens) * pricing.output_usd_per_million_tokens
     ) / TOKENS_PER_MILLION

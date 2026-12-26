@@ -40,6 +40,7 @@ class TestDefaults:
         assert settings.debug is False
         assert settings.openrouter_base_url == ""
         assert settings.openrouter_fallback_api_key.get_secret_value() == ""
+        assert settings.gemini_transcribe_model == "gemini-transcribe-1"
         assert settings.openai_api_key.get_secret_value() == ""
         assert settings.anthropic_api_key.get_secret_value() == ""
         assert settings.embedding_provider is None
@@ -514,9 +515,10 @@ class TestPricing:
         models = {(entry.provider, entry.model) for entry in BUILTIN_LLM_PRICING}
         assert (LlmProvider.OPENROUTER, "google/gemini-2.5-flash-lite") in models
         assert (LlmProvider.GEMINI, "gemini-3.1-flash-lite") in models
+        assert (LlmProvider.GEMINI, "gemini-transcribe-1") in models
         assert (LlmProvider.GEMINI, "gemini-embedding-001") in models
         for entry in BUILTIN_LLM_PRICING:
-            assert entry.verified_date.isoformat() == "2026-12-25"
+            assert entry.verified_date.isoformat() in {"2026-12-25", "2026-12-26"}
 
     def test_find_pricing_returns_the_matching_row(self) -> None:
         openrouter_row = find_pricing(
@@ -526,11 +528,21 @@ class TestPricing:
         assert openrouter_row.input_usd_per_million_tokens == Decimal("0.10")
         assert openrouter_row.cached_input_usd_per_million_tokens == Decimal("0.01")
         assert openrouter_row.output_usd_per_million_tokens == Decimal("0.40")
+        assert openrouter_row.audio_input_usd_per_million_tokens == Decimal("0.30")
+        assert openrouter_row.verified_date.isoformat() == "2026-12-26"
         gemini_row = find_pricing(LlmProvider.GEMINI, "gemini-3.1-flash-lite")
         assert gemini_row is not None
         assert gemini_row.input_usd_per_million_tokens == Decimal("0.25")
         assert gemini_row.cached_input_usd_per_million_tokens == Decimal("0.025")
         assert gemini_row.output_usd_per_million_tokens == Decimal("1.50")
+        assert gemini_row.verified_date.isoformat() == "2026-12-25"
+        transcribe_row = find_pricing(LlmProvider.GEMINI, "gemini-transcribe-1")
+        assert transcribe_row is not None
+        assert transcribe_row.input_usd_per_million_tokens == Decimal("1.25")
+        assert transcribe_row.cached_input_usd_per_million_tokens == Decimal("0")
+        assert transcribe_row.output_usd_per_million_tokens == Decimal("7.50")
+        assert transcribe_row.audio_input_usd_per_million_tokens == Decimal("1.25")
+        assert transcribe_row.verified_date.isoformat() == "2026-12-26"
 
     def test_find_pricing_returns_none_for_unknown_model(self) -> None:
         assert find_pricing(LlmProvider.OPENAI, "gpt-unknown") is None
@@ -553,6 +565,33 @@ class TestPricing:
         row = find_pricing(LlmProvider.GEMINI, "gemini-3.1-flash-lite")
         assert row is not None
         assert cost_usd(row, 0, 0, 0) == Decimal("0")
+
+    def test_audio_input_rate_applies_to_speech_media_calls(self) -> None:
+        row = find_pricing(LlmProvider.OPENROUTER, "google/gemini-2.5-flash-lite")
+        assert row is not None
+        cost = cost_usd(
+            row,
+            prompt_tokens=1000,
+            cached_tokens=600,
+            completion_tokens=200,
+            audio_input=True,
+        )
+        expected = (
+            Decimal(400) * Decimal("0.30")
+            + Decimal(600) * Decimal("0.01")
+            + Decimal(200) * Decimal("0.40")
+        ) / Decimal(1_000_000)
+        assert cost == expected
+
+    def test_gemini_transcribe_1_cost_matches_verified_rates(self) -> None:
+        cost = cost_usd_for_call(
+            LlmProvider.GEMINI,
+            "gemini-transcribe-1",
+            prompt_tokens=71,
+            cached_tokens=0,
+            completion_tokens=11,
+        )
+        assert round_usd_cost(cost) == Decimal("0.000171")
 
     def test_cached_tokens_may_not_exceed_prompt_tokens(self) -> None:
         row = find_pricing(LlmProvider.OPENROUTER, "google/gemini-2.5-flash-lite")
@@ -691,6 +730,15 @@ class TestProviderSelectionAndTimeouts:
         with pytest.raises(ValidationError) as error_info:
             Settings(_env_file=None)
         assert "EMBEDDING_MODEL" in str(error_info.value)
+
+    def test_unpriced_gemini_transcribe_model_fails_at_startup(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("GEMINI_TRANSCRIBE_MODEL", "gemini-unknown-transcribe")
+        with pytest.raises(ValidationError) as error_info:
+            Settings(_env_file=None)
+        assert "gemini-unknown-transcribe" in str(error_info.value)
+        assert "pricing table" in str(error_info.value)
 
     def test_agent_timeouts_derive_from_the_llm_timeout_base(
         self, monkeypatch: pytest.MonkeyPatch

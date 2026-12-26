@@ -45,6 +45,9 @@
       <div><dt>Reason</dt><dd>{{ action.reason }}</dd></div>
       <div><dt>Status</dt><dd><span class="badge badge--neutral">{{ action.status }}</span></dd></div>
       <div><dt>Requesting event</dt><dd>{{ provenance.requesting_event.event_id if provenance.requesting_event else "unavailable" }}</dd></div>
+      {% if provenance.requesting_event %}
+      <div><dt>Message type</dt><dd>{{ provenance.requesting_event.message_type }} · {{ provenance.requesting_event.message_kinds|join(", ") }}</dd></div>
+      {% endif %}
       {% if action.vision_verdict %}
       <div><dt>Photo check</dt><dd><span class="badge badge--vision">{{ action.vision_verdict }}</span> {{ action.vision_reason or "" }}</dd></div>
       {% endif %}

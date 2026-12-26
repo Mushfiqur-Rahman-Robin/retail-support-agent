@@ -34,6 +34,8 @@ CALL_TYPE_BY_PROMPT_ID: dict[str, str] = {
     "reply-composer": "composer",
     "guardrail-classifier": "guardrail_in",
     "embedding": "embedding",
+    "vision-item-check": "vision",
+    "speech-transcribe": "speech",
 }
 """Prompt id to the bounded llm_call_type enum; unknown ids fail loudly."""
 

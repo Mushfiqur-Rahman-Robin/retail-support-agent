@@ -63,10 +63,13 @@ from src.domain.media import (
     VisionAttachment,
     VoiceAttachment,
 )
+from src.domain.message_types import classify_message_inputs
 from src.domain.phone import normalize_bangladeshi_phone
+from src.domain.ports import LlmUsageRecord
 from src.domain.templates import render_template
 from src.media.service import (
     assess_image_upload,
+    build_media_usage_record,
     load_media_content,
     transcribe_voice_upload,
 )
@@ -398,6 +401,11 @@ def _normalize_envelope(event: WebhookEventIn) -> WebhookEnvelope:
                 f"{settings.webhook_text_max_chars} characters after trimming"
             ],
         )
+    message_type, message_kinds = classify_message_inputs(
+        has_text=bool(text_content),
+        has_image=event.image_ref is not None,
+        has_voice=event.voice_ref is not None,
+    )
     return WebhookEnvelope(
         event_id=event.event_id,
         tenant_code=tenant_code,
@@ -407,6 +415,8 @@ def _normalize_envelope(event: WebhookEventIn) -> WebhookEnvelope:
         text_content=text_content,
         voice_ref=event.voice_ref,
         image_ref=event.image_ref,
+        message_type=message_type,
+        message_kinds=message_kinds,
     )
 
 
@@ -443,6 +453,7 @@ async def _resolve_media(
         )
     voice_upload = None
     image_upload = None
+    media_usage: list[LlmUsageRecord] = []
     if envelope.voice_ref is not None:
         voice_upload = await load_media_content(
             engine,
@@ -520,6 +531,17 @@ async def _resolve_media(
                     f"{settings.webhook_text_max_chars} characters"
                 ],
             )
+        voice_usage = build_media_usage_record(
+            kind=MediaKind.AUDIO,
+            provider=transcript.provider,
+            model=transcript.model,
+            prompt_tokens=transcript.prompt_tokens,
+            completion_tokens=transcript.completion_tokens,
+            cached_tokens=transcript.cached_tokens,
+            latency_ms=transcript.latency_ms,
+        )
+        if voice_usage is not None:
+            media_usage.append(voice_usage)
         envelope = replace(
             envelope,
             text_content=combined_text,
@@ -540,6 +562,17 @@ async def _resolve_media(
             media_type=image_upload.media_type,
             timeout_s=settings.fast_llm_timeout_s,
         )
+        image_usage = build_media_usage_record(
+            kind=MediaKind.IMAGE,
+            provider=assessment.provider,
+            model=assessment.model,
+            prompt_tokens=assessment.prompt_tokens,
+            completion_tokens=assessment.completion_tokens,
+            cached_tokens=assessment.cached_tokens,
+            latency_ms=assessment.latency_ms,
+        )
+        if image_usage is not None:
+            media_usage.append(image_usage)
         envelope = replace(
             envelope,
             image_ref=None,
@@ -553,7 +586,7 @@ async def _resolve_media(
                 latency_ms=assessment.latency_ms,
             ),
         )
-    return envelope
+    return replace(envelope, media_usage=tuple(media_usage))
 
 
 def _response_for(

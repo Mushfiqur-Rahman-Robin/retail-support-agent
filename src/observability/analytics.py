@@ -205,7 +205,8 @@ PROVENANCE_ORDER_SQL = text(
 PROVENANCE_EVENT_SQL = text(
     """
     SELECT id, event_id, tenant_code, from_phone_e164, seq, sent_at, text,
-           received_at, status
+           received_at, status, message_type::text AS message_type,
+           message_kinds::text[] AS message_kinds
     FROM events
     WHERE id = :event_db_id
     """
@@ -293,7 +294,8 @@ DECISION_SCOPED_SQL = text(
 DECISION_EVENT_SQL = text(
     """
     SELECT id, event_id, tenant_code, from_phone_e164, seq, sent_at, text,
-           received_at, status
+           received_at, status, message_type::text AS message_type,
+           message_kinds::text[] AS message_kinds
     FROM events
     WHERE id = :event_db_id
     """
