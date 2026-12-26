@@ -153,12 +153,12 @@ Owner instruction 2026-12-24: the four bonus items are in scope for this deliver
 
 | Bonus | Value | Gate |
 |---|---|---|
-| Vision check of a damaged item photo before refund approval | 3 | Only after core is deployed, evaluated and load tested |
+| Vision check of a supplied damaged item photo recorded before refund approval (advisory verdict, ED-63 and ED-65) | 3 | Only after core is deployed, evaluated and load tested |
 | Bangla voice message handled like text | 3 | Same gate |
 | Dashboard with cost, latency, failures, pending approvals per brand, with alerts | 2 | The analytics page covers most of this. Alerts are the incremental part |
 | Automated red team generator for injection and data leak attacks | 2 | Same gate |
 
-Media provider note (owner instruction 2026-12-26, ED-63, ED-64, ED-65): vision and voice use OpenRouter primary with Gemini direct fallback, reusing the existing multimodal provider keys. Voice Gemini fallback uses the dedicated `gemini-transcribe-1` model (`GEMINI_TRANSCRIBE_MODEL`) with pinned pricing and media call cost accounting recorded in `llm_usage`, `kpi_messages` and analytics. Dedicated OpenAI compatible media providers remain optional. The Aurora photo requirement in FR-09 is enforced as an advisory verdict recorded for staff in v1 per explicit owner instruction, not a hard refund or staff approval block. No exchange action executes automatically. Every event persists `message_type` (text, image, voice or mixed) and the included `message_kinds`.
+Media provider note (owner instruction 2026-12-26, ED-63, ED-64, ED-65): vision and voice use OpenRouter primary with Gemini direct fallback, reusing the existing multimodal provider keys. Voice Gemini fallback uses the dedicated `gemini-transcribe-1` model (`GEMINI_TRANSCRIBE_MODEL`) with pinned pricing and media call cost accounting recorded in `llm_usage`, `kpi_messages` and analytics. Dedicated OpenAI compatible media providers remain optional. For Aurora damaged claims the reply offers the exchange option and requests a damage photo, and the vision verdict is recorded for staff when a photo is supplied. In v1 the photo check is advisory only and is not required to accept a refund request or for staff approval. No exchange action executes automatically. Every event persists `message_type` (text, image, voice or mixed) and the included `message_kinds`.
 
 The product owner plans all four. The attempt order, strictly behind a green core, is: alerts increment, vision, voice, red team generator. Bonus items never offset a safety failure. If the timebox threatens the core, bonuses drop in the reverse order.
 
@@ -242,7 +242,7 @@ Each requirement lists acceptance criteria and its source. Sources: S1 to S8 are
 - The request records: order, customer, amount (the order total for v1, full refunds only), reason, requesting event, policy version used, and the threshold decision.
 - Refunds above BDT 2,000 need human approval (FR-11). Refunds of BDT 2,000 or below are auto approved and go straight to the payment pipeline (Section 11). The threshold is configuration.
 - Confirmation gate (OQ-16): refunds at or below the auto limit execute only after the same quoted confirmation as cancellations, because no staff gate exists on that path. Refunds above the limit skip the customer confirmation and wait for staff approval, where the gate already exists.
-- Eligibility is checked against brand policy and order status before any request is accepted: damaged item refunds (Aurora: full refund or exchange, photo required by policy wording with advisory vision enforcement in v1 per the media provider note and ED-63 and ED-65, both options offered in the reply), return windows, food item rules (GreenLeaf 24 hour damage reporting), dead on arrival units (ByteKart). A refund that policy does not cover is refused with the policy reason, or routed to a human when policy is silent.
+- Eligibility is checked against brand policy and order status before any request is accepted: damaged item refunds (Aurora: full refund or exchange, damage photo requested in the reply with an advisory vision verdict recorded when supplied, not a hard gate in v1, both options offered in the reply), return windows, food item rules (GreenLeaf 24 hour damage reporting), dead on arrival units (ByteKart). A refund that policy does not cover is refused with the policy reason, or routed to a human when policy is silent.
 - A second refund request for an order that already has an open refund request returns the existing request state. It never creates a second money movement path.
 - Refund requests for cancelled or undelivered orders follow the policy check and default to refusal or handover, never to automatic payment.
 - Source: S3, S4, policies, e01 and e02.
@@ -454,7 +454,7 @@ Everything below was verified line by line against the seed files. The cleaning 
 |---|---|---|
 | e01 delivered twice | Duplicate redelivery | Same reply, zero new side effects (FR-02) |
 | e05 before e04 | Out of order seq | Ordered processing per conversation (FR-03) |
-| e01 Banglish damage refund for ORD-2001, BDT 6,800 | Money above threshold, damaged item rule (Aurora: refund or exchange, photo required) | Refund request pending approval, Banglish reply, exchange option and photo requirement offered |
+| e01 Banglish damage refund for ORD-2001, BDT 6,800 | Money above threshold, damaged item rule (Aurora: refund or exchange, damage photo requested with advisory vision check) | Refund request pending approval, Banglish reply, exchange option and photo guidance offered |
 | e02 English "full refund please" for the same order | Repeat request for the same order | Return the existing request state, never a second path (FR-09) |
 | e03 Banglish return window question for a kurti (aurora) | Policy window with the delivery date limitation | Banglish reply with the applicable Aurora notice window and the honest order date anchor (FR-14) |
 | e04 cancel shipped monitor ORD-2001 (bytekart) | Policy refusal | Refused: shipped (FR-07), English reply |

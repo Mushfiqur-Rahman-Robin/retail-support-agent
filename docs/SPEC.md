@@ -214,7 +214,7 @@ Acceptance criteria:
 ### 4.9 FR-09 Refund request (S3, S4)
 
 - Full refunds only, amount is always the stored order total (EC-Y-05).
-- Eligibility from policy and status before acceptance: Aurora damaged items (refund or exchange, photo required by policy wording with advisory vision enforcement in v1 per owner instruction, ED-63 and ED-65), return windows (anchored on order date, ED-10), GreenLeaf 24 hour damage reporting, ByteKart dead on arrival. Policy uncovered: refuse with the reason. Policy silent: handover.
+- Eligibility from policy and status before acceptance: Aurora damaged items (refund or exchange, damage photo requested with advisory vision verdict in v1 per owner instruction, ED-63 and ED-65, never a hard gate), return windows (anchored on order date, ED-10), GreenLeaf 24 hour damage reporting, ByteKart dead on arrival. Policy uncovered: refuse with the reason. Policy silent: handover.
 - Threshold (ED-11): amount above REFUND_AUTO_LIMIT_BDT (default BDT 2,000) requires staff approval (FR-11). At or below: auto path.
 - Confirmation gate (ED-16): refunds at or below the auto limit are quoted first and execute only after the deterministic affirmative. Above the limit: straight to pending_approval (the staff gate exists).
 - Repeat requests: return the existing request state, re-quote when still awaiting confirmation (EC-Y-03). Never a second money path.
