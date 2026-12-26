@@ -62,7 +62,12 @@ from src.domain.language import (
     detect_language,
     has_alphabetic_content,
 )
-from src.domain.media import VisionAttachment, VoiceAttachment
+from src.domain.media import (
+    VisionAttachment,
+    VoiceAttachment,
+    has_verified_damage_photo,
+    photo_block_template_kind,
+)
 from src.domain.message_types import MessageInputKind, MessageType
 from src.domain.ports import (
     AllProvidersDownError,
@@ -1315,6 +1320,50 @@ async def _execute_pending_quote(
                 reply=render_template("quote-lapsed", language),
                 intent="refund_request",
                 outcome="clarified",
+            )
+        if request.is_photo_required and not has_verified_damage_photo(
+            request.image_reference, request.vision_verdict
+        ):
+            template_kind = photo_block_template_kind(
+                request.image_reference, request.vision_verdict
+            )
+            await audit.record(
+                actor_type="rule",
+                actor_id="photo_gate",
+                action="refund_photo_blocked",
+                tenant_code=envelope.tenant_code,
+                event_id=stored_event.id,
+                action_request_id=request.id,
+                payload={
+                    "order_id": request.order_id,
+                    "vision_verdict": request.vision_verdict,
+                    "has_image_reference": request.image_reference is not None,
+                    "reason": "confirmation_gate_photo_check",
+                },
+            )
+            await intake.clear_pending_quote(envelope.tenant_code, envelope.phone_e164)
+            return HandlerOutcome(
+                reply=render_template(
+                    template_kind, language, order_id=request.order_id
+                ),
+                intent="refund_request",
+                outcome="clarified",
+                actions=(
+                    ActionSummary(
+                        type="refund_request",
+                        action_id=request.id,
+                        order_id=request.order_id,
+                        amount_bdt=request.amount_bdt,
+                        status="awaiting_confirmation",
+                        reason="photo_verification_required",
+                    ),
+                ),
+                allowed_order_ids=(request.order_id,),
+                resolved_facts_text="",
+                check_warranty_duration=bool(
+                    policy_facts and policy_facts.warranty_duration_forbidden
+                ),
+                order_refs=(request.order_id,),
             )
         await actions_repo.update_status(request.id, "auto_approved")
         await audit.record(

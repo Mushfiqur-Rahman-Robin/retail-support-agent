@@ -97,11 +97,17 @@ def _create_order(
 PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
 
 
-def _upload_image(client: TestClient, *, tenant: str, phone: str) -> str:
+def _upload_image(
+    client: TestClient,
+    *,
+    tenant: str,
+    phone: str,
+    content: bytes = PNG_BYTES,
+) -> str:
     """Upload one tiny valid damage photo and return its reference."""
     response = client.post(
         "/api/v1/media/images",
-        content=PNG_BYTES,
+        content=content,
         headers={
             "X-Tenant-Code": tenant,
             "X-Customer-Phone": phone,

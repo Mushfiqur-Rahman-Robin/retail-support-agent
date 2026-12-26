@@ -12,7 +12,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from src.domain.media import VisionVerdict
+from src.domain.media import has_verified_damage_photo
 from src.infrastructure.action_repository import (
     ActionRepository,
     ActionRequestRecord,
@@ -76,10 +76,7 @@ class PhotoVerificationRequiredError(StaffServiceError):
 
 def _has_verified_damage_photo(request: ActionRequestRecord) -> bool:
     """Whether a required damage photo exists with a damaged verdict."""
-    return (
-        request.image_reference is not None
-        and request.vision_verdict == VisionVerdict.DAMAGED.value
-    )
+    return has_verified_damage_photo(request.image_reference, request.vision_verdict)
 
 
 class ApprovalDecision(BaseModel):

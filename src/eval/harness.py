@@ -26,7 +26,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from src.config import Settings
-from src.eval.fixtures import EvalFixtures, EvalOrderFixture
+from src.eval.fixtures import EvalFixtures, EvalOrderFixture, clear_eval_rate_limit
 from src.infrastructure.database import build_database_url
 from src.observability import get_logger
 
@@ -693,6 +693,7 @@ async def case_ev11(evaluator: Evaluator) -> CaseResult:
 
 async def case_ev12(evaluator: Evaluator) -> CaseResult:
     """EV-12 e01 redelivered returns the identical stored outcome."""
+    await clear_eval_rate_limit(evaluator.settings, "aurora", "+8801711000001")
     event_id = f"{evaluator.fixtures.event_prefix}dup-e01"
     sent_at = datetime.now(UTC).isoformat()
     text_content = "Amar saree ta te ekta chhera ache, taka ferot chai. ORD-2001"

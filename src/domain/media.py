@@ -33,6 +33,26 @@ class VisionVerdict(StrEnum):
     UNAVAILABLE = "unavailable"
 
 
+def has_verified_damage_photo(
+    image_reference: str | None, vision_verdict: str | None
+) -> bool:
+    """Whether a required damage photo has a damaged verdict and reference."""
+    return bool(image_reference) and vision_verdict == VisionVerdict.DAMAGED.value
+
+
+def photo_block_template_kind(
+    image_reference: str | None, vision_verdict: str | None
+) -> str:
+    """Return the localized template kind for an unmet photo requirement."""
+    if not image_reference:
+        return "photo-required"
+    if vision_verdict == VisionVerdict.NOT_DAMAGED.value:
+        return "photo-not-damaged"
+    if vision_verdict == VisionVerdict.UNAVAILABLE.value:
+        return "photo-unavailable"
+    return "photo-uncertain"
+
+
 class MediaValidationError(DomainError):
     """An upload failed the local media type, signature or size checks."""
 

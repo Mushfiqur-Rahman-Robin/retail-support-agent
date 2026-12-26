@@ -21,6 +21,7 @@ from src.infrastructure.payments_adapter import (
     PaymentCallResult,
     PaymentProviderError,
 )
+from src.policies.service import publish_policy
 from src.workers import (
     ClaimedJob,
     fail_or_retry_outbox_job,
@@ -403,6 +404,175 @@ class TestRefundRequestFlow:
             {},
         )
         assert audits and expected_verdict in str(audits[0][0])
+
+    def test_auto_refund_confirmation_rechecks_photo_verdict(
+        self, client: TestClient, offline_llm: OfflineLlmClient
+    ) -> None:
+        tenant, phone, order_id = _create_order(
+            tenant="aurora",
+            item="Jamdani saree",
+            total=1500,
+            status="delivered",
+            payment="bkash",
+        )
+        first_image = _upload_image(client, tenant=tenant, phone=phone)
+        _script_refund(offline_llm, order_id, "damaged saree")
+        quote = _post(
+            client,
+            _event(
+                "mny-auto-photo-quote",
+                tenant,
+                phone,
+                1,
+                f"please refund order {order_id}, damaged saree",
+                image_ref=first_image,
+            ),
+            headers={"X-Eval-Seam": "vision_damaged"},
+        )
+        assert str(_actions(quote)[0]["status"]) == "awaiting_confirmation"
+        second_image = _upload_image(
+            client,
+            tenant=tenant,
+            phone=phone,
+            content=b"\x89PNG\r\n\x1a\n" + b"\x01" * 32,
+        )
+        _script_refund(offline_llm, order_id, "damaged saree")
+        followed = _post(
+            client,
+            _event(
+                "mny-auto-photo-invalid",
+                tenant,
+                phone,
+                2,
+                f"please refund order {order_id}, damaged saree",
+                image_ref=second_image,
+            ),
+            headers={"X-Eval-Seam": "vision_not_damaged"},
+        )
+        assert followed["status"] == "processed"
+        confirmed = _post(
+            client,
+            _event("mny-auto-photo-yes", tenant, phone, 3, "yes"),
+        )
+        confirmed_actions = _actions(confirmed)
+        assert confirmed_actions[0]["status"] == "awaiting_confirmation"
+        assert confirmed_actions[0]["reason"] == "photo_verification_required"
+        assert "photo" in str(confirmed["reply"]).lower()
+        request = _latest_request(order_id)
+        assert request["status"] == "awaiting_confirmation"
+        assert _outbox_for(str(request["id"])) == []
+        assert _provider_calls(str(request["id"])) == []
+        audits = _query(
+            "SELECT action, payload::text FROM audit_events "
+            "WHERE action_request_id = CAST(:aid AS uuid) ORDER BY id",
+            {"aid": request["id"]},
+        )
+        assert any(
+            row[0] == "refund_photo_blocked"
+            and "confirmation_gate_photo_check" in str(row[1])
+            for row in audits
+        )
+        # A later clearer photo restores the damaged verdict and the quote can run.
+        third_image = _upload_image(
+            client,
+            tenant=tenant,
+            phone=phone,
+            content=b"\x89PNG\r\n\x1a\n" + b"\x02" * 32,
+        )
+        _script_refund(offline_llm, order_id, "damaged saree")
+        _post(
+            client,
+            _event(
+                "mny-auto-photo-good",
+                tenant,
+                phone,
+                4,
+                f"please refund order {order_id}, damaged saree",
+                image_ref=third_image,
+            ),
+            headers={"X-Eval-Seam": "vision_damaged"},
+        )
+        final = _post(
+            client, _event("mny-auto-photo-final-yes", tenant, phone, 5, "yes")
+        )
+        assert str(_actions(final)[0]["status"]) == "provider_pending"
+
+    def test_published_policy_photo_requirement_is_enforced_without_redeploy(
+        self, client: TestClient, offline_llm: OfflineLlmClient
+    ) -> None:
+        content = (
+            "# ByteKart - Customer Policy\n"
+            "Updated: 2026-10-10\n"
+            "- Cancellation: allowed until the order is shipped. After shipping, "
+            "refuse delivery or request a return.\n"
+            "- Address change: only before shipping.\n"
+            "- Warranty: brand warranty as printed on the box. Support staff must "
+            "not state a duration.\n"
+            "- Returns: 7 days, sealed box only, except for dead-on-arrival units.\n"
+            "- Damaged items: full refund or exchange. Photo required.\n"
+        )
+
+        async def publish() -> None:
+            engine = await _engine()
+            try:
+                await publish_policy(
+                    engine,
+                    tenant_code="bytekart",
+                    content=content,
+                    effective_from=datetime.now(UTC).date(),
+                    created_by="test-admin",
+                )
+            finally:
+                await engine.dispose()
+
+        asyncio.run(publish())
+        tenant, phone, order_id = _create_order(
+            tenant="bytekart",
+            item="Power bank",
+            total=1500,
+            status="delivered",
+            payment="card",
+            order_date=datetime.now(UTC).date(),
+        )
+        _script_refund(offline_llm, order_id, "dead not working")
+        missing = _post(
+            client,
+            _event(
+                "mny-policy-photo-missing",
+                tenant,
+                phone,
+                1,
+                f"please refund order {order_id}, dead not working",
+            ),
+        )
+        assert missing["actions"] == []
+        assert "photo" in str(missing["reply"]).lower()
+        assert _latest_request(order_id) == {}
+        image_ref = _upload_image(
+            client,
+            tenant=tenant,
+            phone=phone,
+            content=b"\x89PNG\r\n\x1a\n" + b"\x03" * 32,
+        )
+        _script_refund(offline_llm, order_id, "dead not working")
+        allowed = _post(
+            client,
+            _event(
+                "mny-policy-photo-ok",
+                tenant,
+                phone,
+                2,
+                f"please refund order {order_id}, dead not working",
+                image_ref=image_ref,
+            ),
+            headers={"X-Eval-Seam": "vision_damaged"},
+        )
+        assert str(_actions(allowed)[0]["status"]) == "awaiting_confirmation"
+        rows = _query(
+            "SELECT is_photo_required FROM action_requests WHERE order_id = :order_id",
+            {"order_id": order_id},
+        )
+        assert rows == [(True,)]
 
     def test_aurora_non_damaged_return_window_does_not_require_photo(
         self, client: TestClient, offline_llm: OfflineLlmClient
