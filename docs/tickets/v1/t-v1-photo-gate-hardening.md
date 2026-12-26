@@ -37,7 +37,7 @@ Enforce the client data pack Aurora policy as a hard damage photo gate. Damage p
 ## Verification
 - [x] Integration tests cover missing photo blocked and photo follow-up accepted, all three unconfirmed verdicts blocked with audit rows, non damaged return window without photo, staff approval blocked for missing or unconfirmed photo, approval succeeds with verified photo, reject allowed, queue page badge and disabled approve, provenance field, and migration upgrade and downgrade. Evidence: tests/integration/test_money.py, tests/integration/test_bonus_media.py, tests/integration/test_staff_approvals.py, tests/integration/test_analytics.py, tests/integration/test_migrations.py.
 - [x] Full local verification on 2026-12-26 after the audit fixes: pytest 610 passed, 1 skipped, 84.21% overall coverage, ruff, format, mypy, pyright, bandit, vulture, pip-audit, mkdocs strict, detect-secrets and node --check green, and `./e2e_implementation_verification.sh` PASS 59 FAIL 0 WARN 1 SKIP 2.
-- [x] Local dev stack rebuilt on the updated code and reports healthy database and redis, migration 0006 applied. CI run 51965436563 passed on ee31bde including the live 39 case evaluation gate. Committed eval and load reports remain prior-tree evidence because live report regeneration was not run locally to preserve provider credits.
+- [x] Local dev stack rebuilt on the updated code and reports healthy database and redis, migration 0006 applied. CI run 51969906011 passed on 406a7bf including the live 39 case evaluation gate. Committed eval and load reports remain prior-tree evidence because live report regeneration was not run locally to preserve provider credits.
 
 ## Definition of Done
 - [x] All subticket checkboxes checked with evidence
