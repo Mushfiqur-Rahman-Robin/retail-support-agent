@@ -27,7 +27,7 @@ Remove every remaining customer-facing contradiction with the advisory damage ph
 
 ## Verification
 - [x] Unit and integration tests cover the advisory reply wording, full pytest 593 passed, 1 skipped, 84.54% overall coverage. Evidence: tests/integration/test_money.py, tests/integration/test_actions.py.
-- [x] Ruff, format, mypy, pyright, bandit, vulture, pip-audit, mkdocs strict, detect-secrets and node --check green, and `./e2e_implementation_verification.sh` PASS 58 FAIL 0 WARN 2 SKIP 2 on 2026-12-26.
+- [x] Ruff, format, mypy, pyright, bandit, vulture, pip-audit, mkdocs strict, detect-secrets and node --check green, and `./e2e_implementation_verification.sh` PASS 59 FAIL 0 WARN 1 SKIP 2 on 2026-12-26.
 - [x] Tracked U-19 scan green with no rewrite performed, and local dev stack healthy after verification.
 
 ## Definition of Done
