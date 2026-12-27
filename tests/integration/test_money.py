@@ -449,6 +449,36 @@ class TestRefundRequestFlow:
             {"tenant": tenant, "phone": phone},
         )
         assert handovers == [("photo_required_no_photo",)]
+        from src.agents.supervisor import LanguageClassification
+
+        offline_llm.structured_results.append(
+            LanguageClassification(language="banglish", confidence=0.95)
+        )
+        offline_llm.structured_results.append(
+            IntentExtraction(
+                intent="refund_request", order_refs=[], claim="damaged saree"
+            )
+        )
+        image_ref = _upload_image(client, tenant=tenant, phone=phone)
+        followup = _post(
+            client,
+            _event(
+                "mny-no-photo-3",
+                tenant,
+                phone,
+                3,
+                "ei chobi ta dekhun, refund chai",
+                image_ref=image_ref,
+            ),
+            headers={"X-Eval-Seam": "vision_damaged"},
+        )
+        assert str(_actions(followup)[0]["status"]) == "pending_approval"
+        rows = _query(
+            "SELECT is_photo_required, vision_verdict::text FROM action_requests "
+            "WHERE order_id = :order_id ORDER BY created_at DESC LIMIT 1",
+            {"order_id": order_id},
+        )
+        assert rows == [(True, "damaged")]
 
     @pytest.mark.parametrize(
         "seam,expected_verdict",

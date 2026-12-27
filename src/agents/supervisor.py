@@ -1763,6 +1763,13 @@ async def _run_stations_and_commit(
                 ) = _merge_outcomes([outcome])
                 context.steps.append(
                     {
+                        "station": "intent",
+                        "intent": "handover",
+                        "order_refs": [order_id],
+                    }
+                )
+                context.steps.append(
+                    {
                         "station": "photo_gate",
                         "result": "customer_no_photo_handover",
                         "order_id": order_id,
