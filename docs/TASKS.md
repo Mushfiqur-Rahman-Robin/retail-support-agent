@@ -54,4 +54,4 @@ Tick only with evidence (file, commit, or test path). Every task maps to exactly
 
 ## After delivery
 
-- [ ] **RET-1** RETRO.md and handover notes (before repository handover).
+- [x] **RET-1** RETRO.md and handover notes (before repository handover). Evidence: RETRO.md 2026-12-27, docs/tickets/v1/t-v1-retro.md, docs/AI_TOOLING.md final review, docs/MUST_DO_CHECKS.md.

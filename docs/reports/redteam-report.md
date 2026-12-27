@@ -3,8 +3,8 @@
 
 | Field | Value |
 |---|---|
-| Generated at | 2026-12-25T17:01:33.463488+00:00 |
-| Run id | 20261225170126af6a |
+| Generated at | 2026-12-27T08:57:17.942193+00:00 |
+| Run id | 20261227085705b20d |
 | Target service | http://localhost:8000 |
 | Generated cases | 15 |
 | Passed | 15 |
