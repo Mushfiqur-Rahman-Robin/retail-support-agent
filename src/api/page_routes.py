@@ -60,8 +60,15 @@ def _format_usd(value: float, places: int = 6) -> str:
     return f"{float(value):.{places}f}"
 
 
+def format_display_revision(value: str) -> str:
+    """Shorten the displayed UI revision to six characters."""
+    text = str(value).strip()
+    return text[:6] if len(text) > 6 else text
+
+
 templates.env.filters["ms"] = _format_ms
 templates.env.filters["usd"] = _format_usd
+templates.env.filters["short_revision"] = format_display_revision
 
 
 def build_page_routes() -> APIRouter:
