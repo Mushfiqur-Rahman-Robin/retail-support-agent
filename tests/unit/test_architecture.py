@@ -78,6 +78,9 @@ class TestModuleBoundaries:
         assert "client_max_body_size 2m;" in site
         assert "limit_req zone=media_zone" in site
         assert "zone=media_zone:10m" in zone
+        assert "listen 443 ssl http2;" in site
+        assert "http2 on;" not in site
+        assert ".well-known/acme-challenge/" in site
 
     def test_dev_compose_sets_the_seed_ingest_flag_and_uvicorn_app_exists(
         self,

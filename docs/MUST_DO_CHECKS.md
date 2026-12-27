@@ -178,6 +178,7 @@ Never hand edit schema or destroy volumes to fix migration drift. Stop and ask.
 2. Browser CORS stays in the application layer through typed Settings and exact origins. Never use a wildcard with credentials and never add CORS headers ad hoc in nginx. Reject wildcards, URL credentials, paths, queries, fragments and invalid ports at startup and require at least one explicit origin in production.
 3. Keep localhost and production origins explicit in CORS_ALLOWED_ORIGINS so local browser testing and the live subdomain both work. Resolve the allowlist at request time through ConfiguredCorsOrigins so module level app creation never reads Settings during import and unit tests stay isolated from the owner .env.
 4. Production .env on the server must carry CORS_ALLOWED_ORIGINS alongside the interface gate and provider keys. deploy/check-env.sh verifies the key name without printing values, and the server file stays untracked with mode 600.
+5. Check the VPS nginx version before enabling a site template. nginx 1.18.0 on the shared VPS rejects the newer `http2 on` directive, so the site uses `listen 443 ssl http2` and serves `/.well-known/acme-challenge/` from `/var/www/html` so certbot webroot issuance and renewal survive the HTTP to HTTPS redirect.
 
 ## 7. Self-maintenance protocol
 
