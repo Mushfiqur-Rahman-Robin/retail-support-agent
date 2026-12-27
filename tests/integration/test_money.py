@@ -400,6 +400,56 @@ class TestRefundRequestFlow:
         assert "photo" in str(repeat["reply"]).lower()
         assert _latest_request(order_id) == {}
 
+    def test_customer_without_photo_is_acknowledged_and_handed_over(
+        self, client: TestClient, offline_llm: OfflineLlmClient
+    ) -> None:
+        tenant, phone, order_id = _create_order(
+            tenant="aurora",
+            item="Jamdani saree",
+            total=6800,
+            status="delivered",
+            payment="bkash",
+            order_date=datetime.now(UTC).date() - timedelta(days=30),
+        )
+        _script_refund(offline_llm, order_id, "damaged saree")
+        first = _post(
+            client,
+            _event(
+                "mny-no-photo-1",
+                tenant,
+                phone,
+                1,
+                f"Amar saree ta te ekta chhera ache, taka ferot chai. {order_id}",
+            ),
+        )
+        assert first["actions"] == []
+        assert "photo" in str(first["reply"]).lower()
+        second = _post(
+            client,
+            _event(
+                "mny-no-photo-2",
+                tenant,
+                phone,
+                2,
+                "amar kache ekhon chobi nei",
+            ),
+        )
+        reply = str(second["reply"]).lower()
+        assert "photo" in reply or "chobi" in reply
+        assert "order number" not in reply
+        assert "order number" not in str(second["reply"])
+        assert any(
+            str(action.get("type")) == "handover"
+            for action in cast(list[dict[str, object]], second["actions"])
+        )
+        assert _latest_request(order_id) == {}
+        handovers = _query(
+            "SELECT reason FROM handovers WHERE tenant_code = :tenant "
+            "AND phone_e164 = :phone ORDER BY id DESC LIMIT 1",
+            {"tenant": tenant, "phone": phone},
+        )
+        assert handovers == [("photo_required_no_photo",)]
+
     @pytest.mark.parametrize(
         "seam,expected_verdict",
         [

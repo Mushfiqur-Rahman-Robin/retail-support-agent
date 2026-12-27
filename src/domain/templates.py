@@ -39,6 +39,7 @@ TEMPLATE_KINDS: tuple[str, ...] = (
     "refund-status",
     "refund-refused",
     "photo-required",
+    "photo-cannot-provide",
     "photo-not-damaged",
     "photo-uncertain",
     "photo-unavailable",
