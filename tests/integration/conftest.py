@@ -326,6 +326,7 @@ def applied_schema() -> Iterator[None]:
         ("STAFF_SESSION_SECRET", "integration-placeholder-signing-secret"),
         ("SITE_ACCESS_USERNAME", ""),
         ("SITE_ACCESS_PASSWORD", ""),
+        ("CORS_ALLOWED_ORIGINS", ""),
     ):
         os.environ[key] = value
     get_settings.cache_clear()

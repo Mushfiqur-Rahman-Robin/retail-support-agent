@@ -21,6 +21,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
@@ -39,6 +40,13 @@ from src.agents.supervisor import (
     record_media_collision,
 )
 from src.api.analytics_routes import build_analytics_routes
+from src.api.cors import (
+    CORS_ALLOW_HEADERS,
+    CORS_ALLOW_METHODS,
+    CORS_EXPOSE_HEADERS,
+    CORS_PREFLIGHT_MAX_AGE_SECONDS,
+    ConfiguredCorsOrigins,
+)
 from src.api.errors import (
     ApiError,
     api_error_handler,
@@ -199,6 +207,15 @@ def create_app() -> FastAPI:
         RequestValidationError, request_validation_error_handler
     )
     application.add_exception_handler(Exception, unhandled_error_handler)
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=ConfiguredCorsOrigins(),
+        allow_credentials=True,
+        allow_methods=list(CORS_ALLOW_METHODS),
+        allow_headers=list(CORS_ALLOW_HEADERS),
+        expose_headers=list(CORS_EXPOSE_HEADERS),
+        max_age=CORS_PREFLIGHT_MAX_AGE_SECONDS,
+    )
     application.include_router(_build_routes())
     application.include_router(build_site_access_routes())
     application.include_router(build_staff_routes())

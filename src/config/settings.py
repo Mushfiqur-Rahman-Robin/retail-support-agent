@@ -16,6 +16,8 @@ fails loudly instead of silently changing behavior.
 
 import json
 from functools import lru_cache
+from typing import Annotated
+from urllib.parse import urlsplit
 
 import pydantic
 from pydantic import (
@@ -28,7 +30,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from src.config.enums import Environment, LlmProvider, MediaProvider, StaffRole
 from src.config.pricing import find_pricing
@@ -82,6 +84,39 @@ BUILTIN_BANGLISH_LEXICON: tuple[str, ...] = (
     "erkmn",
 )
 """Romanized Bengali markers for register detection (SPEC 10 tier two)."""
+
+
+def _normalize_cors_origin(origin: str) -> str:
+    """Validate one explicit HTTP origin and return its canonical form."""
+    if "*" in origin:
+        raise ValueError("CORS_ALLOWED_ORIGINS must not contain wildcards")
+    parts = urlsplit(origin)
+    if parts.scheme.lower() not in {"http", "https"} or not parts.netloc:
+        raise ValueError(
+            "CORS_ALLOWED_ORIGINS entries must be explicit http or https origins"
+        )
+    if parts.username is not None or parts.password is not None:
+        raise ValueError("CORS_ALLOWED_ORIGINS entries must not include credentials")
+    if parts.path or parts.query or parts.fragment:
+        raise ValueError(
+            "CORS_ALLOWED_ORIGINS entries must not include a path, query or fragment"
+        )
+    try:
+        hostname = parts.hostname
+        port = parts.port
+    except ValueError as error:
+        raise ValueError(
+            "CORS_ALLOWED_ORIGINS entries must have a valid host and port"
+        ) from error
+    if not hostname:
+        raise ValueError("CORS_ALLOWED_ORIGINS entries must have a host")
+    normalized_host = hostname.lower()
+    if ":" in normalized_host:
+        normalized_host = f"[{normalized_host}]"
+    normalized = f"{parts.scheme.lower()}://{normalized_host}"
+    if port is not None:
+        normalized = f"{normalized}:{port}"
+    return normalized
 
 
 class StaffUserSpec(BaseModel):
@@ -214,6 +249,9 @@ class Settings(BaseSettings):
     site_access_username: str = ""
     site_access_password: SecretStr = SecretStr("")
 
+    # --- Browser CORS policy (ED-68) ----------------------------------------
+    cors_allowed_origins: Annotated[tuple[str, ...], NoDecode] = ()
+
     # --- Bonus media adapters (ED-52, ED-53, ED-63) -------------------------
     vision_provider: MediaProvider = MediaProvider.OPENROUTER_GEMINI
     vision_api_key: SecretStr = SecretStr("")
@@ -289,6 +327,54 @@ class Settings(BaseSettings):
     def normalize_site_access_username(cls, value: str) -> str:
         """Trim surrounding whitespace from the shared interface username."""
         return value.strip()
+
+    @field_validator("cors_allowed_origins", mode="before")
+    @classmethod
+    def parse_cors_allowed_origins(cls, value: object) -> tuple[str, ...]:
+        """Parse a comma separated list or JSON array of exact origins."""
+        if value is None:
+            return ()
+        if isinstance(value, str):
+            raw = value.strip()
+            if not raw:
+                return ()
+            if raw.startswith("["):
+                try:
+                    decoded = json.loads(raw)
+                except json.JSONDecodeError as error:
+                    raise ValueError(
+                        "CORS_ALLOWED_ORIGINS must be a comma separated list "
+                        "or JSON array of origins"
+                    ) from error
+                try:
+                    items = TypeAdapter(list[str]).validate_python(decoded)
+                except pydantic.ValidationError as error:
+                    raise ValueError(
+                        "CORS_ALLOWED_ORIGINS JSON value must be a list of origins"
+                    ) from error
+            else:
+                items = raw.split(",")
+        elif isinstance(value, (list, tuple)):
+            try:
+                items = TypeAdapter(list[str]).validate_python(value)
+            except pydantic.ValidationError as error:
+                raise ValueError(
+                    "CORS_ALLOWED_ORIGINS entries must be strings"
+                ) from error
+        else:
+            raise ValueError(
+                "CORS_ALLOWED_ORIGINS must be a comma separated list "
+                "or JSON array of origins"
+            )
+        normalized: list[str] = []
+        for item in items:
+            stripped = item.strip()
+            if not stripped:
+                continue
+            origin = _normalize_cors_origin(stripped)
+            if origin not in normalized:
+                normalized.append(origin)
+        return tuple(normalized)
 
     @model_validator(mode="after")
     def validate_site_access_pair(self) -> "Settings":
@@ -451,6 +537,11 @@ class Settings(BaseSettings):
             raise ValueError(
                 "SITE_ACCESS_USERNAME and SITE_ACCESS_PASSWORD are required in "
                 "production to protect the interface (ED-61)"
+            )
+        if not self.cors_allowed_origins:
+            raise ValueError(
+                "CORS_ALLOWED_ORIGINS must list at least one explicit origin in "
+                "production (ED-68)"
             )
         return self
 

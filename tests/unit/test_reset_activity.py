@@ -38,6 +38,7 @@ def test_reset_target_accepts_local_dev_only(
                 ),
                 "SITE_ACCESS_USERNAME": "site_access_user",
                 "SITE_ACCESS_PASSWORD": "d" * 64,
+                "CORS_ALLOWED_ORIGINS": ("https://assignment.mushfiqurrahmanrobin.com"),
             },
             "ENVIRONMENT=dev",
         ),
@@ -67,6 +68,7 @@ def test_reset_refuses_production_before_touching_the_database(
         ),
         SITE_ACCESS_USERNAME="site_access_user",
         SITE_ACCESS_PASSWORD="d" * 64,
+        CORS_ALLOWED_ORIGINS=("https://assignment.mushfiqurrahmanrobin.com"),
     )
     with pytest.raises(RuntimeError, match="ENVIRONMENT=dev"):
         asyncio.run(reset_demo_activity(settings))

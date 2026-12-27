@@ -112,7 +112,7 @@ Summaries only, full rationale in docs/ENGINEERING_DECISIONS.md.
 
 ## 7. Deployment view
 
-Single VPS: nginx (TLS, only public entrypoint) → app container (uvicorn) on 127.0.0.1, postgres and redis containers with no published ports, mock-payments container internal. Images immutable by SHA from GHCR. deploy.sh pulls by tag, runs migrations, health checks, auto rollback on failure. Production requires the shared interface gate credentials (ED-61), so the HTML review surface is not open to random visitors while `/webhook`, `/health` and `/version` stay reachable for integrations and deploy verification. compose files: docker-compose.dev.yml (dev with published debug ports) and docker-compose.prod.yml (isolated, named project, log rotation, mem limits). Scale out path documented in the SCALING deliverable (Day 3).
+Single VPS: nginx (TLS, only public entrypoint) → app container (uvicorn) on 127.0.0.1:18010, postgres and redis containers with no published ports, mock-payments container internal. Images immutable by SHA from GHCR. deploy.sh pulls by tag, runs migrations, health checks, auto rollback on failure. Production requires the shared interface gate credentials (ED-61), so the HTML review surface is not open to random visitors while `/webhook`, `/health` and `/version` stay reachable for integrations and deploy verification. Browser CORS uses an exact allowlist from `CORS_ALLOWED_ORIGINS` covering localhost and the production subdomain, never a wildcard (ED-68). compose files: docker-compose.dev.yml (dev with published debug ports) and docker-compose.prod.yml (isolated, named project, log rotation, mem limits). Scale out path documented in the SCALING deliverable (Day 3).
 
 ## 8. Non-goals
 
