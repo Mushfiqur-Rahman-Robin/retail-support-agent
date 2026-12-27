@@ -196,6 +196,7 @@ class TestTemplates:
             "unknown-status",
             "clarify",
             "handover-confirm",
+            "photo-cannot-provide",
             "confirmation-quote",
         ):
             for language in Language:

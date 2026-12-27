@@ -39,7 +39,7 @@ from src.agents.handlers.policy import (
     handle_policy_question,
     looks_like_policy_question,
 )
-from src.agents.handlers.refund import handle_refund_request
+from src.agents.handlers.refund import customer_has_no_photo, handle_refund_request
 from src.agents.intent import (
     IntentExtraction,
     IntentItem,
@@ -1723,6 +1723,53 @@ async def _run_stations_and_commit(
         outcome_name = "clarified"
         pending_handled = True
 
+    if (
+        not pending_handled
+        and not contentless
+        and policy_facts is not None
+        and policy_facts.photo_required
+        and customer_has_no_photo(envelope.text_content)
+    ):
+        fallback_refs_for_photo = await repository.get_last_referenced_order_refs(
+            envelope.tenant_code, envelope.phone_e164
+        )
+        audit = AuditRepository(connection)
+        for order_id in fallback_refs_for_photo:
+            if await audit.has_photo_requirement_for_order(
+                tenant_code=envelope.tenant_code,
+                phone_e164=envelope.phone_e164,
+                order_id=order_id,
+            ):
+                outcome = await handle_handover(
+                    connection,
+                    tenant_code=envelope.tenant_code,
+                    phone_e164=envelope.phone_e164,
+                    language=detection.language,
+                    reason="photo_required_no_photo",
+                    text=envelope.text_content,
+                    event_db_id=stored_event.id,
+                    policy_version_id=policy_facts.policy_version_id,
+                    reply_template="photo-cannot-provide",
+                )
+                (
+                    reply,
+                    intent,
+                    outcome_name,
+                    actions,
+                    allowed_ids,
+                    facts_text,
+                    check_warranty,
+                    _order_refs,
+                ) = _merge_outcomes([outcome])
+                context.steps.append(
+                    {
+                        "station": "photo_gate",
+                        "result": "customer_no_photo_handover",
+                        "order_id": order_id,
+                    }
+                )
+                pending_handled = True
+                break
     if not pending_handled:
         if contentless:
             context.steps.append(

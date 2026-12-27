@@ -44,6 +44,7 @@ async def handle_handover(
     text: str,
     event_db_id: int,
     policy_version_id: int | None,
+    reply_template: str = "handover-confirm",
 ) -> HandlerOutcome:
     """Create or acknowledge the handover record and reply in language."""
     repository = HandoverRepository(connection)
@@ -85,7 +86,7 @@ async def handle_handover(
                     "policy_version_id": policy_version_id,
                 },
             )
-    reply = render_template("handover-confirm", language)
+    reply = render_template(reply_template, language)
     return HandlerOutcome(
         reply=reply,
         intent="handover",

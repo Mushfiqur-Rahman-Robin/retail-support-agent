@@ -41,6 +41,34 @@ from src.infrastructure.intake_repository import IntakeRepository
 from src.infrastructure.orders_repository import OwnedOrder
 from src.policies.facts import PolicyFacts
 
+NO_PHOTO_PHRASES: tuple[str, ...] = (
+    "chobi nei",
+    "chobi nai",
+    "photo nei",
+    "photo nai",
+    "amar kache ekhon chobi nei",
+    "no photo",
+    "no picture",
+    "no image",
+    "don't have a photo",
+    "do not have a photo",
+    "don't have photo",
+    "do not have photo",
+    "cannot provide a photo",
+    "can't provide a photo",
+    "cannot send a photo",
+    "can't send a photo",
+    "chobi dite parbo na",
+    "chobi dite parchi na",
+    "photo dite parbo na",
+    "photo dite parchi na",
+    "ছবি নেই",
+    "ছবি নাই",
+    "ছবি দিতে পারব না",
+    "ছবি দিতে পারছি না",
+)
+"""Phrases where a customer says they do not have a damage photo."""
+
 DAMAGE_KEYWORDS: tuple[str, ...] = (
     "damage",
     "damaged",
@@ -140,6 +168,12 @@ REFUSAL_REASONS: dict[str, dict[Language, str]] = {
     },
 }
 """Localized policy refusal reasons (the customer sees the reason stated)."""
+
+
+def customer_has_no_photo(text: str) -> bool:
+    """Whether the customer says they have no damage photo to provide."""
+    normalized = " ".join(text.casefold().split())
+    return any(phrase in normalized for phrase in NO_PHOTO_PHRASES)
 
 
 def _claim_is_damage(claim_text: str) -> bool:
