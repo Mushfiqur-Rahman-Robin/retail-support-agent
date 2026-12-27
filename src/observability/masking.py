@@ -48,6 +48,9 @@ CONTENT_KEY_MARKERS: tuple[str, ...] = (
 )
 """Key names whose string values are truncated in exports (message content)."""
 
+GENERATED_ID_KEYS: frozenset[str] = frozenset({"request_id", "trace_id", "span_id"})
+"""Generated telemetry identifiers that must never be phone-masked."""
+
 
 def mask_phone(phone: str) -> str:
     """Render a phone number as +880****last4, never exposing more digits."""
@@ -93,6 +96,8 @@ def sanitize_value(value: object, *, key: str = "") -> object:
     if isinstance(value, SecretStr):
         return REDACTED_VALUE
     if isinstance(value, str):
+        if key in GENERATED_ID_KEYS:
+            return value
         masked = mask_phone_in_text(value)
         if key and _is_content_key(key):
             return truncate_text(masked)

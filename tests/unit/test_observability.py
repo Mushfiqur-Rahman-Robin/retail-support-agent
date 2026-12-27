@@ -71,6 +71,19 @@ class TestMasking:
         assert truncate_text("short") == "short"
         assert truncate_text("secret", 0) == ""
 
+    def test_generated_telemetry_ids_are_not_phone_masked(self) -> None:
+        request_id = "ac80019906914760930ef6463d52c2b0"
+        record = sanitize_record(
+            {
+                "request_id": request_id,
+                "trace_id": "0" * 16 + "01990691476" + "0" * 11,
+                "span_id": "01990691476" + "0" * 5,
+            }
+        )
+        assert record["request_id"] == request_id
+        assert record["trace_id"] == "0" * 16 + "01990691476" + "0" * 11
+        assert record["span_id"] == "01990691476" + "0" * 5
+
     def test_sanitize_record_masks_phones_truncates_text_and_redacts_secrets(
         self,
     ) -> None:
