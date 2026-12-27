@@ -25,5 +25,10 @@ def test_configured_cors_origins_collection_reads_settings(
             "https://assignment.mushfiqurrahmanrobin.com",
         ]
         assert len(origins) == 2
+        assert origins[0] == "http://localhost:8000"
+        assert origins[0:2] == (
+            "http://localhost:8000",
+            "https://assignment.mushfiqurrahmanrobin.com",
+        )
     finally:
         get_settings.cache_clear()

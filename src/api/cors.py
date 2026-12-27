@@ -7,7 +7,8 @@ The collection resolves Settings at request time so the application factory
 never reads configuration during module import.
 """
 
-from collections.abc import Collection, Iterator
+from collections.abc import Iterator, Sequence
+from typing import overload
 
 from src.config import get_settings
 
@@ -29,8 +30,18 @@ CORS_PREFLIGHT_MAX_AGE_SECONDS: int = 600
 """Browser preflight cache lifetime in seconds."""
 
 
-class ConfiguredCorsOrigins(Collection[str]):
+class ConfiguredCorsOrigins(Sequence[str]):
     """Exact CORS origins read from the typed settings at request time."""
+
+    @overload
+    def __getitem__(self, index: int) -> str: ...
+
+    @overload
+    def __getitem__(self, index: slice) -> tuple[str, ...]: ...
+
+    def __getitem__(self, index: int | slice) -> str | tuple[str, ...]:
+        """Return one configured origin or a slice of origins."""
+        return get_settings().cors_allowed_origins[index]
 
     def __contains__(self, origin: object) -> bool:
         """Return whether one exact origin is configured and never wildcard."""
