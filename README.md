@@ -30,7 +30,11 @@ The UI uses a matrix green accent palette, a light sidebar with one-line descrip
 
 <img src="docs/assets/ui/analytics-light.png" alt="Analytics dashboard with verdict summary and brand cards" width="100%">
 
-<img src="docs/assets/ui/approvals-light.png" alt="Refund approvals page" width="100%">
+<img src="docs/assets/ui/approvals-light.png" alt="Refund approvals page showing a pending refund with photo required verified" width="100%">
+
+<img src="docs/assets/ui/approvals-mobile-light.png" alt="Refund approvals mobile layout" width="320">
+
+<img src="docs/assets/ui/refund-provenance-light.png" alt="Refund provenance audit chain with photo check, decision, approval and provider timeline" width="100%">
 
 <img src="docs/assets/ui/policies-dark.png" alt="Policy versions page in dark mode" width="100%">
 
@@ -46,7 +50,7 @@ The AI Agent Chat page posts the message to the real agent pipeline and shows th
 | Human handover | aurora | `+8801711000001` | `I want to talk to a human. This is the third time!` | Creates a handover record and sends an empathetic confirmation in the customer's language |
 | Repeat refund request | aurora | `+8801711000001` | `Amar saree ta te ekta chhera ache, taka ferot chai. ORD-2001` again | Returns the existing request state, never opens a second money path |
 
-The chat screenshot shows the damaged saree exchange flow in the live chat workspace with the agent response panel reporting language `banglish`, policy version `aurora-2026-11-15`, decision id and the `pending_approval` action card. The photo and voice controls sit above the composer and use the same backend media endpoints described below.
+The chat screenshot shows the damaged saree exchange flow in the live chat workspace with the agent response panel reporting language `banglish`, policy version `aurora-2026-11-15`, decision id and the `pending_approval` action card. The photo and voice controls sit above the composer and use the same backend media endpoints described below. The approvals and provenance screenshots show the above-limit ORD-2001 refund after the damage photo was verified, including the `photo required · verified` badge, the damaged vision verdict, the pending age, amount and the full audit chain with the immutable idempotency key.
 
 ## How the AI agent works
 
