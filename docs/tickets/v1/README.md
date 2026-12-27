@@ -37,6 +37,7 @@ One ticket per TASKS.md task. A task is done only when its ticket's subtickets a
 | ALN-1 | t-v1-alignment-closeout.md | ED-66, FR-09, advisory photo reply wording alignment and U-19 history owner decision |
 | PHG-1 | t-v1-photo-gate-hardening.md | ED-67, FR-09, FR-11, FR-19, hard damage photo gate at intake and staff approval per client data pack |
 | DEP-1 | t-v1-deployment-hardening.md | ED-68, FR-01, FR-22, ED-05, ED-61, strict CORS allowlist and production host port 18010 |
+| CLN-1 | t-v1-safe-cleanup.md | ED-70, guarded two-week VPS cleanup with exact allowlist and systemd timer |
 | RET-1 | t-v1-retro.md | ED-31, PRD Section 16 after delivery row |
 
 Every PRD FR (01 to 26), every U mandate (01 to 20), and every companion deliverable (D1 to D5) maps to at least one ticket. FR-15 policy versioning is owned by t-v1-policy together with FR-14. The full matrix lives in docs/TRACEABILITY_MATRIX.md.

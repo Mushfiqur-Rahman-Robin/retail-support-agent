@@ -190,6 +190,28 @@ Refund flow in plain terms. A customer message becomes a decision and an `action
 
 Postgres volume: nightly pg_dump to the host, restorable test monthly. Never commit dumps. Seed data is versioned in the repository.
 
+## 10b. Guarded two-week production cleanup (ED-70)
+
+`scripts/cleanup_vps_retail_support.py` removes only the fixed Retail Support Agent production footprint. It defaults to dry-run, requires `--yes --confirm-name retail-support-agent`, runs only as root on the expected VPS hostname, refuses symlinks or unexpected paths and never runs global Docker prune. It removes only containers `rsa-prod-app`, `rsa-prod-payments`, `rsa-prod-redis` and `rsa-prod-db`, the `retail-support-agent-internal` network, volumes `retail-support-agent-postgres-data` and `retail-support-agent-redis-data`, images from the exact `ghcr.io/mushfiqur-rahman-robin/retail-support-agent` repository, the one nginx site symlink and file, the rate-limit file, the certbot certificate `assignment.mushfiqurrahmanrobin.com`, the single `github-actions-retail-support-agent` line from `authorized_keys`, the VPS repo deploy key files, the `ghcr.io` Docker auth entry, the cleanup unit files and project folders `/home/mushfiq/retail-support-agent` and `/home/mushfiq/retail-support-agent-nginx`. Other projects, containers, volumes, nginx sites, certificates and SSH keys are untouched.
+
+Review the dry-run first:
+
+```
+python3 /home/mushfiq/retail-support-agent/scripts/cleanup_vps_retail_support.py
+```
+
+Install the one-shot cleanup timer after the dry-run looks right. The included timer is set for 2027-01-10 04:00 UTC, two weeks after the 2026-12-27 deployment. Edit the timer date if the delivery date moves so the live URL remains up for the required 7 days after delivery.
+
+```
+sudo cp /home/mushfiq/retail-support-agent/deploy/systemd/retail-support-agent-cleanup.service /etc/systemd/system/
+sudo cp /home/mushfiq/retail-support-agent/deploy/systemd/retail-support-agent-cleanup.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now retail-support-agent-cleanup.timer
+systemctl list-timers --all | grep retail-support-agent
+```
+
+After the cleanup runs, also remove the GitHub deploy key with `gh api -X DELETE repos/Mushfiqur-Rahman-Robin/retail-support-agent/keys/174622169` from your local machine, delete the Namecheap A record for `assignment.mushfiqurrahmanrobin.com`, and remove local `~/.ssh/rsa_deploy_ed25519` and `~/.ssh/rsa_repo_deploy_ed25519` when no longer needed. Never use global docker prune, system prune, nginx site wildcard deletion or certbot bulk deletion.
+
 ## 11. Evaluation, load and chaos reports
 
 The committed reports live in `docs/reports/`: `data-cleaning-report.md` (ingestion), `eval-report.md` (39 case evaluation plus generated red team section), `redteam-report.md` (15 generated attack results), `load-test-report.md` (50 user Locust run with invariant checks) and `chaos-drill.log` (kill mid refund recovery timeline). Regenerate them with the commands in Section 2 and check each report lists failures honestly before a release. The CI evaluation job in `.github/workflows/cicd.yml` blocks the image build when the suite fails. Live deployment and rollback remain owner gated until the VPS, DNS subdomain and repository secrets are supplied.

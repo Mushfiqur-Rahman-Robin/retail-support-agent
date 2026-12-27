@@ -181,6 +181,7 @@ Never hand edit schema or destroy volumes to fix migration drift. Stop and ask.
 5. Check the VPS nginx version before enabling a site template. nginx 1.18.0 on the shared VPS rejects the newer `http2 on` directive, so the site uses `listen 443 ssl http2` and serves `/.well-known/acme-challenge/` from `/var/www/html` so certbot webroot issuance and renewal survive the HTTP to HTTPS redirect.
 6. A private GHCR package cannot be pulled by the VPS without credentials. The Deploy workflow grants `packages: read` and logs the remote Docker client in with the short-lived `GITHUB_TOKEN` before `deploy.sh`, so no persistent registry secret is stored and the image stays private. Never make the package public or add a long-lived PAT without an explicit owner decision.
 7. Verify a live deployment with `/health` revision, a previous-tag rollback drill and a restore to the release tag, and keep other nginx sites checked before declaring success. The first production deploy e1c2cbb and rollback drill to cc8695e both passed on 2026-12-27.
+8. Shared VPS cleanup is allowlist only. Never use global docker prune, wildcard nginx or certbot deletion or broad authorized_keys edits. The cleanup helper defaults to dry-run, requires explicit confirmation, root and expected hostname, validates exact paths and removes only the fixed `retail-support-agent` names and the one SSH key line whose comment is `github-actions-retail-support-agent`. Other projects on the server stay untouched.
 
 ## 7. Self-maintenance protocol
 

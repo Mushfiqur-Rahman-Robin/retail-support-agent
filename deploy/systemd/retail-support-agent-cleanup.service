@@ -1,0 +1,8 @@
+[Unit]
+Description=Retail Support Agent guarded VPS cleanup (retail-support-agent only)
+After=network.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /home/mushfiq/retail-support-agent/scripts/cleanup_vps_retail_support.py --yes --confirm-name retail-support-agent
+TimeoutStartSec=300

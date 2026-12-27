@@ -1,0 +1,11 @@
+[Unit]
+Description=Retail Support Agent cleanup two weeks after production deployment
+
+[Timer]
+OnCalendar=2027-01-10 04:00:00 UTC
+Persistent=false
+AccuracySec=1m
+Unit=retail-support-agent-cleanup.service
+
+[Install]
+WantedBy=timers.target
