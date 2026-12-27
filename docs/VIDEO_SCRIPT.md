@@ -1,6 +1,6 @@
 # Demo video script
 
-Target length: 3 to 4 minutes. Screen recording with the compose stack already healthy and the demo page open at http://localhost:8000. Sign in at `/access` first if the shared interface gate is enabled in `.env` (never show the password field value on screen).
+Target length: 3 to 4 minutes. Screen recording of the live production deployment at https://assignment.mushfiqurrahmanrobin.com or the healthy local compose stack at http://localhost:8000. Sign in at `/access` first (never show the password field value on screen).
 
 ## 1. Opening (20 seconds)
 
@@ -30,4 +30,4 @@ Alternatively, open the evaluation report and show the zero leaks and zero doubl
 
 ## 6. Close (15 seconds)
 
-Say: "The evaluation suite passes 39 of 39 cases, the 50 user load test passes its invariants with a 10 second p95 budget, and every report is reproducible from the repository. Live deployment is ready for the VPS, DNS subdomain and repository secrets from the product owner." End on the reports directory or the README.
+Say: "The evaluation suite passes 39 of 39 cases with zero leaks and zero double refunds, the red team passes 15 of 15 generated attacks, and the 50 user load test passes 3415 requests with zero failures and a 4600 millisecond p95 inside the 10 second budget. Live production is deployed at assignment.mushfiqurrahmanrobin.com with TLS, exact CORS, Logfire telemetry and a verified rollback drill." End on the reports directory or the README.
