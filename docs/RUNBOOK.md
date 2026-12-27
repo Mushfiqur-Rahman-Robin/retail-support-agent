@@ -63,7 +63,7 @@ The same `.env` file holds local and production configuration. There is no separ
 
 First-time host setup (never touch other projects on a shared VPS): create the project folder beside the existing applications, clone the repository there, copy the deployment files into the existing nginx configuration carefully (site block plus the http-context rate-limit file), add a DNS A record for the chosen subdomain at the registrar, and issue the TLS certificate with certbot. The nginx site file in `deploy/nginx/retail-support-agent.conf` carries `SUBDOMAIN_PLACEHOLDER`. Replace it with the chosen subdomain and keep the existing sites untouched. The site uses `listen 443 ssl http2` for nginx 1.18 compatibility and serves `/.well-known/acme-challenge/` from `/var/www/html` so certbot webroot issuance and renewal work through the HTTP redirect. Certbot can edit only the new site block. Then fill `.env`, run `./deploy/check-env.sh`, and trigger the Deploy workflow with the 40 character image SHA.
 
-Manual deployment from GitHub Actions: open the `Deploy` workflow, run it with `image_tag` set to the 40 character commit SHA, and watch the deploy, health verification and automatic rollback step. Directly on the server:
+Manual deployment from GitHub Actions: open the `Deploy` workflow, run it with `image_tag` set to the 40 character commit SHA, and watch the deploy, health verification and automatic rollback step. The workflow has `packages: read` permission and logs the VPS Docker client in to `ghcr.io` with the short-lived `GITHUB_TOKEN` before running `deploy.sh`, so the private image can be pulled without a persistent registry secret on the host (ED-69). Directly on the server:
 
 ```
 # on the server, first time
