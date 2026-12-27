@@ -54,7 +54,7 @@ SYSTEMD_UNITS = (
 )
 GITHUB_DEPLOY_KEY_REMINDER = (
     "Run from your local machine: gh api -X DELETE "
-    "repos/Mushfiqur-Rahman-Robin/retail-support-agent/keys/174622169"
+    "repos/Mushfiqur-Rahman-Robin/retail-support-agent/keys/174622169"  # pragma: allowlist secret
 )
 
 
