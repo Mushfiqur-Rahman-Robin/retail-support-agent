@@ -383,9 +383,13 @@ function updateChatContext() {
 
 function nextSequence(tenant, phone) {
   const key = `${tenant}:${phone}`;
-  const next = (conversationSequences.get(key) || 0) + 1;
-  conversationSequences.set(key, next);
-  return next;
+  return (conversationSequences.get(key) || 0) + 1;
+}
+
+function commitSequence(tenant, phone, seq) {
+  const key = `${tenant}:${phone}`;
+  const current = conversationSequences.get(key) || 0;
+  if (seq > current) conversationSequences.set(key, seq);
 }
 
 function appendChatBubble(stream, role, content, attachmentLabel) {
@@ -857,7 +861,6 @@ function setupChat() {
         event_id: eventId,
         tenant,
         from: phone,
-        seq: nextSequence(tenant, phone),
         sent_at: new Date().toISOString(),
       };
       if (message) {
@@ -879,6 +882,8 @@ function setupChat() {
           phone,
         );
       }
+      const sequence = nextSequence(tenant, phone);
+      payload.seq = sequence;
       const response = await fetch("/webhook", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -897,6 +902,7 @@ function setupChat() {
         }
         return;
       }
+      commitSequence(tenant, phone, sequence);
       appendChatBubble(stream, "assistant", String(body.reply || ""));
       renderChatResult(result, body, { image: hasImage, voice: hasVoice });
       messageInput.value = "";
