@@ -116,7 +116,7 @@ services:
       # never .env; ED-41 APP_REVISION key).
       APP_REVISION: ${IMAGE_TAG}
     ports:
-      - "127.0.0.1:18000:8000"
+      - "127.0.0.1:18010:8000"
     depends_on:
       postgres:
         condition: service_healthy

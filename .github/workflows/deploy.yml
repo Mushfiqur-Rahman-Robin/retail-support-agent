@@ -79,7 +79,7 @@ jobs:
         run: |
           short="${IMAGE_TAG:0:7}"
           ssh -i ~/.ssh/id_ed25519 -o BatchMode=yes "$VPS_USER@$VPS_HOST" \
-            "curl -fsS http://127.0.0.1:18000/health | grep -F '$short'"
+            "curl -fsS http://127.0.0.1:18010/health | grep -F '$short'"
           if [ -n "$LIVE_URL" ]; then
             curl -fsS "${LIVE_URL%/}/health" | grep -F "$short"
           fi
@@ -94,7 +94,7 @@ jobs:
           path="${DEPLOY_PATH:-/opt/retail-support-agent}"
           short="${PREVIOUS_TAG:0:7}"
           if ssh -i ~/.ssh/id_ed25519 -o BatchMode=yes "$VPS_USER@$VPS_HOST" \
-            "curl -fsS http://127.0.0.1:18000/health | grep -F '$short'"; then
+            "curl -fsS http://127.0.0.1:18010/health | grep -F '$short'"; then
             echo "Previous tag is healthy after automatic rollback"
           else
             echo "Automatic rollback did not restore the previous tag; explicit redeploy"

@@ -172,6 +172,13 @@ Never hand edit schema or destroy volumes to fix migration drift. Stop and ask.
 7. Evaluation seed phones share the per-phone burst of five. When a new scenario step adds webhook calls on a seed phone, clear that evaluation rate bucket before a long duplicate chain or use distinct phone fixtures, and verify the live evaluation job in CI rather than only unit tests.
 8. When a text-only damaged claim is blocked for a missing photo and the customer repeats a refund request for the same order, return the localized photo-required reminder instead of an unrelated eligibility refusal. Scope that lookup by tenant, phone and order id so other customers and orders are never affected.
 
+## 6k. Session lessons (2026-12-27, deployment hardening)
+
+1. Inspect the shared VPS before choosing a production host port. Port 127.0.0.1:18000 was already bound by kake-dekhabo-api and 18001 by its staging API, so retail support production uses 127.0.0.1:18010 across compose, nginx, deploy script and Deploy workflow with an architecture test preventing 18000 from returning.
+2. Browser CORS stays in the application layer through typed Settings and exact origins. Never use a wildcard with credentials and never add CORS headers ad hoc in nginx. Reject wildcards, URL credentials, paths, queries, fragments and invalid ports at startup and require at least one explicit origin in production.
+3. Keep localhost and production origins explicit in CORS_ALLOWED_ORIGINS so local browser testing and the live subdomain both work. Resolve the allowlist at request time through ConfiguredCorsOrigins so module level app creation never reads Settings during import and unit tests stay isolated from the owner .env.
+4. Production .env on the server must carry CORS_ALLOWED_ORIGINS alongside the interface gate and provider keys. deploy/check-env.sh verifies the key name without printing values, and the server file stays untracked with mode 600.
+
 ## 7. Self-maintenance protocol
 
 This file updates itself in the same session a new repeated instruction appears, and prunes what no longer applies. The PRD's U-14 (ask before every push), U-19 (publishable repo), U-20 (AI tooling disclosure upkeep) and the key-name-only secret rule are examples of instructions that arrived in session and became standing.

@@ -71,6 +71,7 @@ class TestDefaults:
         assert settings.site_access_username == ""
         assert settings.site_access_password.get_secret_value() == ""
         assert settings.site_access_enabled is False
+        assert settings.cors_allowed_origins == ()
         assert settings.llm_call_timeout_s == 12
         assert settings.seed_ingest_on_start is True
         assert settings.outbox_claim_batch == 10
@@ -467,9 +468,32 @@ class TestProductionHardening:
         )
         monkeypatch.setenv("SITE_ACCESS_USERNAME", " site_access_user ")
         monkeypatch.setenv("SITE_ACCESS_PASSWORD", "a" * 64)
+        monkeypatch.setenv(
+            "CORS_ALLOWED_ORIGINS",
+            "https://assignment.mushfiqurrahmanrobin.com",
+        )
         settings = Settings(_env_file=None)
         assert settings.site_access_username == "site_access_user"
         assert settings.site_access_enabled is True
+        assert settings.cors_allowed_origins == (
+            "https://assignment.mushfiqurrahmanrobin.com",
+        )
+
+    def test_production_requires_explicit_cors_origins(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("ENVIRONMENT", "production")
+        monkeypatch.setenv("REDIS_URL", "redis://redis:6379/0")
+        monkeypatch.setenv(
+            "STAFF_USERS_JSON",
+            '[{"username":"tanvir_admin","role":"admin","active":true,'
+            '"password_hash":"$argon2id$x"}]',
+        )
+        monkeypatch.setenv("SITE_ACCESS_USERNAME", "site_access_user")
+        monkeypatch.setenv("SITE_ACCESS_PASSWORD", "a" * 64)
+        with pytest.raises(ValidationError) as error_info:
+            Settings(_env_file=None)
+        assert "CORS_ALLOWED_ORIGINS" in str(error_info.value)
 
 
 class TestSiteAccessGateSettings:
@@ -503,6 +527,65 @@ class TestSiteAccessGateSettings:
         settings = Settings(_env_file=None)
         assert settings.site_access_username == "site_access_user"
         assert settings.site_access_enabled is True
+
+
+class TestCorsSettings:
+    def test_comma_separated_origins_normalize_and_deduplicate(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv(
+            "CORS_ALLOWED_ORIGINS",
+            " http://LOCALHOST:8000 , https://Assignment.MushfiqurRahmanRobin.com,"
+            "http://localhost:8000 ",
+        )
+        settings = Settings(_env_file=None)
+        assert settings.cors_allowed_origins == (
+            "http://localhost:8000",
+            "https://assignment.mushfiqurrahmanrobin.com",
+        )
+
+    def test_json_array_origins_are_accepted(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv(
+            "CORS_ALLOWED_ORIGINS",
+            '["https://assignment.mushfiqurrahmanrobin.com"]',
+        )
+        settings = Settings(_env_file=None)
+        assert settings.cors_allowed_origins == (
+            "https://assignment.mushfiqurrahmanrobin.com",
+        )
+
+    @pytest.mark.parametrize(
+        "origin",
+        [
+            "*",
+            "https://*.mushfiqurrahmanrobin.com",
+            "ftp://example.com",
+            "https://user:pass@example.com",  # pragma: allowlist secret
+            "https://example.com/path",
+            "https://example.com?query=1",
+            "https://example.com#fragment",
+            "https://example.com:notaport",
+        ],
+    )
+    def test_invalid_origins_fail_at_startup(
+        self, monkeypatch: pytest.MonkeyPatch, origin: str
+    ) -> None:
+        monkeypatch.setenv("CORS_ALLOWED_ORIGINS", origin)
+        with pytest.raises(ValidationError) as error_info:
+            Settings(_env_file=None)
+        assert "CORS_ALLOWED_ORIGINS" in str(error_info.value)
+
+    def test_malformed_json_and_non_string_entries_fail(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("CORS_ALLOWED_ORIGINS", '["https://example.com"')
+        with pytest.raises(ValidationError):
+            Settings(_env_file=None)
+        monkeypatch.setenv("CORS_ALLOWED_ORIGINS", "[123]")
+        with pytest.raises(ValidationError):
+            Settings(_env_file=None)
 
 
 # ---------------------------------------------------------------------------

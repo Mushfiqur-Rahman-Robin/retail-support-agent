@@ -437,6 +437,7 @@ Acceptance criteria:
 - Login rate limited. Logins and staff actions audited.
 - Customers never authenticate (FR-04 identity is the only customer identity model).
 - Production interface gate (ED-61): SITE_ACCESS_USERNAME and SITE_ACCESS_PASSWORD protect every HTML page with a signed `/access` sign-in cookie, while `/health`, `/version`, `/webhook`, static assets and APIs keep their documented boundaries.
+- Browser CORS (ED-68): CORS_ALLOWED_ORIGINS lists exact http or https origins. Empty allows no cross-origin browser access in local dev. Wildcards, credentials in URLs, paths, queries and fragments are rejected at startup. Allowed origins receive exact Access-Control-Allow-Origin and Access-Control-Allow-Credentials headers with GET, POST, DELETE and OPTIONS methods and Authorization, Content-Type, X-Request-ID and X-Webhook-Token request headers. Production startup requires at least one explicit origin.
 
 Acceptance criteria:
 
@@ -776,6 +777,7 @@ The full configuration surface includes the recorded extensions in the table bel
 | STAFF_SESSION_SECRET | required | Session signing and interface gate cookie derivation |
 | STAFF_SESSION_TTL_MINUTES | 240 | Session and interface gate cookie life |
 | SITE_ACCESS_USERNAME / SITE_ACCESS_PASSWORD | empty in dev, required in production | Shared HTML interface sign-in gate, both set together, password at least 32 chars (ED-61) |
+| CORS_ALLOWED_ORIGINS | empty in dev, required in production | Exact browser origins separated by commas or a JSON array, localhost and production subdomain examples in `.env.example` (ED-68) |
 | LLM_CALL_TIMEOUT_S | 12 | Base LLM timeout (per agent constants derive from it, Section 8) |
 | SEED_INGEST_ON_START | true | Ingest at startup |
 | OUTBOX_CLAIM_BATCH / _LEASE_S / _PRUNE_INTERVAL_S / _RETENTION_HOURS | 10 / 60 / 600 / 24 | Outbox ops (ED-34) |

@@ -54,6 +54,19 @@ class TestModuleBoundaries:
         assert ".env.production" not in deploy_script
         assert 'ENV_FILE="${1:-.env}"' in check_env
         assert ".env.production" not in check_env
+        assert "CORS_ALLOWED_ORIGINS" in check_env
+
+    def test_production_host_port_avoids_other_vps_projects(self) -> None:
+        files = (
+            ROOT / "docker-compose.prod.yml",
+            ROOT / "deploy" / "nginx" / "retail-support-agent.conf",
+            ROOT / "deploy" / "deploy.sh",
+            ROOT / ".github" / "workflows" / "deploy.yml",
+        )
+        for path in files:
+            text = path.read_text(encoding="utf-8")
+            assert "18010" in text, path
+            assert "18000" not in text, path
 
     def test_nginx_caps_media_uploads_and_rate_limits_media_route(self) -> None:
         site = (ROOT / "deploy" / "nginx" / "retail-support-agent.conf").read_text(
