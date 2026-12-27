@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: read
+  packages: read
 
 concurrency:
   group: production-deploy
@@ -55,6 +56,23 @@ jobs:
             ssh-keyscan -H "$VPS_HOST" > ~/.ssh/known_hosts
           fi
           chmod 644 ~/.ssh/known_hosts
+      - name: Authenticate remote Docker to GHCR
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+        run: |
+          if [[ ! "$GHCR_USER" =~ ^[A-Za-z0-9-]+$ ]]; then
+            echo "unexpected GitHub actor value" >&2
+            exit 1
+          fi
+          if [ -z "$GHCR_TOKEN" ]; then
+            echo "GITHUB_TOKEN is unavailable for GHCR login" >&2
+            exit 1
+          fi
+          printf '%s' "$GHCR_TOKEN" | ssh -i ~/.ssh/id_ed25519 -o BatchMode=yes "$VPS_USER@$VPS_HOST" \
+            "docker login ghcr.io -u '$GHCR_USER' --password-stdin"
       - name: Deploy over SSH
         id: deploy
         env:

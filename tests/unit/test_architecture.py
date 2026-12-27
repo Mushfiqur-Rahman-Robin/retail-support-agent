@@ -36,6 +36,9 @@ class TestModuleBoundaries:
         assert "PREVIOUS_TAG" in workflow
         assert "UPDATE_PREVIOUS_REVISION='false'" in workflow
         assert "bash deploy/rollback.sh" not in workflow
+        assert "packages: read" in workflow
+        assert "docker login ghcr.io" in workflow
+        assert "--password-stdin" in workflow
 
     def test_prod_compose_runs_idempotent_seed_ingestion_at_startup(self) -> None:
         compose = (ROOT / "docker-compose.prod.yml").read_text(encoding="utf-8")
